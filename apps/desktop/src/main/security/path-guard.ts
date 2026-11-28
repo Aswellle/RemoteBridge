@@ -1,6 +1,7 @@
 import path from 'path';
 import os from 'os';
-import { realpathSync } from 'fs';
+import { realpathSync, fstatSync } from 'fs';
+import { readlink } from 'fs/promises';
 import { getBlockedDirsForPlatform } from '@remotebridge/shared';
 import type { PathValidationResult } from '@remotebridge/shared';
 import log from '../logger';
@@ -134,62 +135,76 @@ function isPathInWhitelist(resolvedPath: string, allowedDirs: string[]): boolean
 
 // ===== V2: TOCTOU 加固 =====
 /**
+ * 句柄级校验能力。
+ *
+ * - `fd-path`：平台提供 fd → 真实路径的查询（当前仅 Linux 的 /proc/self/fd），
+ *   可以在文件已打开后重新校验白名单，关闭 check/use 之间的替换窗口。
+ * - `type-only`：Node 未暴露跨平台 fd → 路径 API（Windows/macOS），只能确认
+ *   句柄仍指向常规文件/目录；路径授权仍依赖打开前的 validatePath，
+ *   不宣称具备完整 TOCTOU 防护。
+ */
+export type HandleValidationMode = 'fd-path' | 'type-only';
+
+export function getHandleValidationMode(
+  platform: NodeJS.Platform = os.platform(),
+): HandleValidationMode {
+  return platform === 'linux' ? 'fd-path' : 'type-only';
+}
+
+/**
  * 验证已打开的文件句柄仍然指向白名单内的路径（TOCTOU 防护）。
- * 在 fs.open() 之后调用，使用 fstat 检查文件是否被篡改。
+ * 必须在 fs.open() 之后、读取/写入之前调用，并继续使用同一个句柄读取，
+ * 不要重新按路径打开。
+ *
+ * - 非常规文件（设备、FIFO 等）一律拒绝。
+ * - Linux：通过 /proc/self/fd/<fd> 取真实路径并重新检查白名单；无法读取时 fail-closed。
+ * - Windows/macOS：仅校验句柄类型（见 HandleValidationMode）。
  *
  * @param fd - 已打开的文件描述符（来自 fs.open）
  * @param allowedDirs - 当前白名单目录列表
- * @returns true 表示安全，false 表示路径在 check 和 use 之间被篡改
-export async function validatePathTOCTOU(fd: number, allowedDirs: AllowedDirectory[]): Promise<boolean> {
+ * @returns true 表示通过当前平台能力校验，false 表示拒绝
+ */
+export async function validatePathTOCTOU(
+  fd: number,
+  allowedDirs: AllowedDirectory[],
+): Promise<boolean> {
+  let stat: ReturnType<typeof fstatSync>;
   try {
     // 使用 fstat 获取已打开文件的真实信息（不受后续 symlink 替换影响）
-    const stat = await fs.fstat(fd);
-
-    // 确保仍然是常规文件（不是被替换为 symlink/device）
-    if (!stat.isFile() && !stat.isDirectory()) {
-      log.warn(`TOCTOU: 文件句柄非常规文件类型 (mode: ${stat.mode})`);
-      return false;
-    }
-
-    // 尝试通过 /proc/self/fd/<fd> 获取真实路径（Linux）
-    let realFdPath: string | null = null;
-    try {
-      realFdPath = await fs.readlink(`/proc/self/fd/${fd}`);
-    } catch {
-      // 非 Linux 平台或 /proc 不可用 — 跳过路径重校验
-    }
-
-    if (realFdPath) {
-      const resolvedReal = path.resolve(realFdPath);
-      const activeAllowed = allowedDirs.filter(d => d.is_active).map(d => d.path);
-      if (!isPathInWhitelist(resolvedReal, activeAllowed)) {
-        log.warn(`TOCTOU: 文件句柄真实路径不在白名单内 (${resolvedReal})`);
-        return false;
-      }
-    }
-
-    return true;
+    stat = fstatSync(fd);
   } catch (err) {
     log.error(`TOCTOU: fstat 校验失败: ${err}`);
     return false;
   }
-}
-      // 解析 /proc/self/fd 返回的路径（可能是相对路径）
-      const resolvedReal = path.resolve(realFdPath);
 
-      // 重新校验白名单
-      const activeAllowed = allowedDirs.filter(d => d.is_active).map(d => d.path);
-      if (!isPathInWhitelist(resolvedReal, activeAllowed)) {
-        log.warn(`TOCTOU: 文件句柄真实路径不在白名单内 (${resolvedReal})`);
-        return false;
-      }
-    }
-
-    return true;
-  } catch (err) {
-    log.error(`TOCTOU: fstat 校验失败: ${err}`);
+  // 确保仍然是常规文件（不是被替换为 symlink/device/FIFO）
+  if (!stat.isFile() && !stat.isDirectory()) {
+    log.warn(`TOCTOU: 文件句柄非常规文件类型 (mode: ${stat.mode})`);
     return false;
   }
+
+  if (getHandleValidationMode() === 'type-only') {
+    return true;
+  }
+
+  let realFdPath: string;
+  try {
+    realFdPath = await readlink(`/proc/self/fd/${fd}`);
+  } catch (err) {
+    // Linux 上无法解析句柄路径时不能放行
+    log.error(`TOCTOU: 无法读取文件句柄真实路径: ${err}`);
+    return false;
+  }
+
+  // 已删除文件会带 " (deleted)" 后缀，必然不在白名单内 → 拒绝
+  const resolvedReal = path.resolve(realFdPath);
+  const activeAllowed = allowedDirs.filter(d => d.is_active).map(d => d.path);
+  if (!isPathInWhitelist(resolvedReal, activeAllowed)) {
+    log.warn(`TOCTOU: 文件句柄真实路径不在白名单内 (${resolvedReal})`);
+    return false;
+  }
+
+  return true;
 }
 
 /**

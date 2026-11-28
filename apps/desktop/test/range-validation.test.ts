@@ -33,6 +33,7 @@ vi.mock('../src/main/security/path-guard', () => ({
     allowed: Boolean(testDir && filePath.startsWith(testDir)),
     reason: undefined,
   }),
+  validatePathTOCTOU: async () => true,
 }));
 
 import { startFileServer, stopFileServer } from '../src/main/file-server/server';

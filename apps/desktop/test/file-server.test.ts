@@ -6,6 +6,7 @@ import fs from 'fs';
 // var: hoisted above imports, read at test-execution time (not at factory time)
 var testDir = '';
 var testFilePath = '';
+var toctouAllowed = true;
 
 // vi.hoisted: these vi.fn() instances exist during the hoist phase so
 // vi.mock factories can reference them safely
@@ -40,6 +41,7 @@ vi.mock('../src/main/security/path-guard', () => ({
     allowed: Boolean(testDir && filePath.startsWith(testDir)),
     reason: undefined,
   }),
+  validatePathTOCTOU: async () => toctouAllowed,
 }));
 
 import { startFileServer, stopFileServer } from '../src/main/file-server/server';
@@ -62,6 +64,7 @@ beforeEach(() => {
   mocks.validateDownloadToken.mockReset();
   mocks.markTokenUsed.mockReset();
   mocks.insertAccessLog.mockReset();
+  toctouAllowed = true;
 });
 
 function get(endpoint: string, headers?: Record<string, string>): Promise<Response> {
@@ -133,6 +136,14 @@ describe('/download — token validation (TST-H4)', () => {
     await get('/download?token=order');
     // markTokenUsed must be called after statFile succeeds
     expect(mocks.markTokenUsed).toHaveBeenCalledOnce();
+  });
+
+  it('returns 403 and does not consume the token when handle-level TOCTOU validation fails', async () => {
+    toctouAllowed = false;
+    allowToken(testFilePath);
+    const res = await get('/download?token=toctou');
+    expect(res.status).toBe(403);
+    expect(mocks.markTokenUsed).not.toHaveBeenCalled();
   });
 });
 

@@ -1,11 +1,11 @@
-import { createReadStream } from 'fs';
 import fs from 'fs/promises';
+import type { FileHandle } from 'fs/promises';
 import path from 'path';
 import { WSMessageType, encodeFileChunkFrame } from '@remotebridge/shared';
 import type { CmdFetchFilePayload, CmdCancelTransferPayload } from '@remotebridge/shared';
 import { getRelayClient } from './client';
 import db from '../db/client';
-import { validatePath } from '../security/path-guard';
+import { validatePath, validatePathTOCTOU } from '../security/path-guard';
 import { logAccess } from '../security/audit-logger';
 import { validateDownloadToken, markTokenUsed } from '../file-server/token-manager';
 import { getContentTypeForExt } from '../file-server/server';
@@ -66,8 +66,16 @@ export function setupFileTunnelHandler(): void {
     const abortController = new AbortController();
     registerTransferController(transferId, abortController);
 
+    // TOCTOU: 句柄在 createReadStream 之后由流自动关闭；早退/异常路径由 cleanup 关闭
+    let handle: FileHandle | null = null;
+    let streamCreated = false;
     const cleanup = () => {
       unregisterTransferController(transferId);
+      if (handle && !streamCreated) {
+        const toClose = handle;
+        handle = null;
+        void toClose.close().catch(() => {});
+      }
     };
 
     try {
@@ -92,8 +100,31 @@ export function setupFileTunnelHandler(): void {
       // 3. 消费令牌
       markTokenUsed(token);
 
-      // 4. 计算字节范围（含端点）
-      const stat = await fs.stat(filePath);
+      // 4. 打开文件并做句柄级校验（TOCTOU）：校验与读取必须使用同一句柄，
+      //    不能在 open 之后重新按路径打开。
+      let openedHandle: FileHandle;
+      try {
+        openedHandle = await fs.open(filePath, 'r');
+        handle = openedHandle;
+      } catch {
+        sendError('FS_ERROR', '文件系统访问失败');
+        cleanup();
+        return;
+      }
+
+      if (!(await validatePathTOCTOU(openedHandle.fd, allowedDirs as any))) {
+        sendError('PATH_FORBIDDEN', '路径不在白名单中');
+        cleanup();
+        return;
+      }
+
+      // 5. 计算字节范围（含端点）
+      const stat = await openedHandle.stat();
+      if (!stat.isFile()) {
+        sendError('PATH_FORBIDDEN', '不是常规文件');
+        cleanup();
+        return;
+      }
       const totalSize = stat.size;
 
       // PR-04: Strict range validation — reject unsatisfiable ranges instead of clamping
@@ -139,7 +170,8 @@ export function setupFileTunnelHandler(): void {
       }
 
       // 6. 流式读取并分块回传
-      const stream = createReadStream(filePath, { start, end, highWaterMark: CHUNK_SIZE });
+      const stream = openedHandle.createReadStream({ start, end, highWaterMark: CHUNK_SIZE });
+      streamCreated = true;
       let seq = 0;
       let sentBytes = 0;
       const rangeLength = end - start + 1;

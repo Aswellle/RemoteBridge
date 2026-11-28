@@ -1,9 +1,9 @@
 import Fastify, { FastifyRequest, FastifyReply } from 'fastify';
-import { createReadStream } from 'fs';
-import { stat as statFile } from 'fs/promises';
+import { open } from 'fs/promises';
+import type { FileHandle } from 'fs/promises';
 import path from 'path';
 import { validateDownloadToken, markTokenUsed } from './token-manager';
-import { validatePath } from '../security/path-guard';
+import { validatePath, validatePathTOCTOU } from '../security/path-guard';
 import { db } from '../db/client';
 import log from '../logger';
 
@@ -95,65 +95,90 @@ export async function startFileServer(): Promise<number> {
       return reply.code(403).send({ error: 'Access denied' });
     }
 
-    // 3. 先确认文件存在，再消耗 token（SEC-M1 + PERF-M1）
-    let stat: Awaited<ReturnType<typeof statFile>>;
+    // 3. 打开文件后再做最终校验：路径检查无法覆盖 open 与 read 之间的替换窗口，
+    //    因此对已打开的句柄做 TOCTOU 校验，并始终使用同一个句柄读取。
+    let handle: FileHandle;
     try {
-      stat = await statFile(filePath);
+      handle = await open(filePath, 'r');
     } catch {
       return reply.code(404).send({ error: 'File not found' });
     }
 
-    // 4. 标记 token 为已使用（文件已确认存在）
-    markTokenUsed(token);
-
-    // 5. 写访问日志
-    db.insertAccessLog({
-      clientId,
-      action: 'DOWNLOAD',
-      path: filePath,
-      status: 'OK',
-    });
-
-    const fileName = path.basename(filePath);
-    const rangeHeader = request.headers.range;
-
-    // 6. 设置响应头
-    const etag = `"${stat.size}-${stat.mtimeMs}"`;
-    reply.header('ETag', etag);
-    reply.header('Last-Modified', stat.mtime.toUTCString());
-    reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`);
-    reply.header('Accept-Ranges', 'bytes');
-    if (rangeHeader) {
-      // Range 请求（断点续传）
-      const parts = rangeHeader.replace(/bytes=/, '').split('-');
-      const start = parseInt(parts[0], 10);
-      const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
-      // PR-04: 严格 Range 校验 — 起点 >= fileSize 也必须 416
-      if (isNaN(start) || isNaN(end) || start < 0 || start >= stat.size || end >= stat.size || start > end) {
-        reply.code(416);
-        reply.header('Content-Range', `bytes */${stat.size}`);
-        return reply.send({ error: "Invalid Range header" });
+    try {
+      if (!(await validatePathTOCTOU(handle.fd, allowedDirs as any))) {
+        await handle.close();
+        return reply.code(403).send({ error: 'Access denied' });
       }
-      const chunkSize = end - start + 1;
 
-      reply.code(206);
-      reply.header('Content-Type', 'application/octet-stream');
-      reply.header('Content-Range', `bytes ${start}-${end}/${stat.size}`);
-      reply.header('Content-Length', chunkSize);
-      // PR-05: 安全响应头
-      reply.header('X-Content-Type-Options', 'nosniff');
-      reply.header('Referrer-Policy', 'no-referrer');
-      reply.header('Content-Security-Policy', 'sandbox');
+      let stat: Awaited<ReturnType<FileHandle['stat']>>;
+      try {
+        stat = await handle.stat();
+      } catch {
+        await handle.close();
+        return reply.code(404).send({ error: 'File not found' });
+      }
+      if (!stat.isFile()) {
+        await handle.close();
+        return reply.code(403).send({ error: 'Not a regular file' });
+      }
 
-      return reply.send(createReadStream(filePath, { start, end }));
-    } else {
-      // 完整文件
-      // PR-05: 安全响应头
-      reply.header('X-Content-Type-Options', 'nosniff');
-      reply.header('Referrer-Policy', 'no-referrer');
-      reply.header('Content-Security-Policy', 'sandbox');
-      reply.header('Content-Length', stat.size);
-      return reply.send(createReadStream(filePath));
+      // 4. 文件已确认存在且通过句柄校验，再消耗 token（SEC-M1 + PERF-M1）
+      markTokenUsed(token);
+
+      // 5. 写访问日志
+      db.insertAccessLog({
+        clientId,
+        action: 'DOWNLOAD',
+        path: filePath,
+        status: 'OK',
+      });
+
+      const fileName = path.basename(filePath);
+      const rangeHeader = request.headers.range;
+
+      // 6. 设置响应头
+      const etag = `"${stat.size}-${stat.mtimeMs}"`;
+      reply.header('ETag', etag);
+      reply.header('Last-Modified', stat.mtime.toUTCString());
+      reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`);
+      reply.header('Accept-Ranges', 'bytes');
+      if (rangeHeader) {
+        // Range 请求（断点续传）
+        const parts = rangeHeader.replace(/bytes=/, '').split('-');
+        const start = parseInt(parts[0], 10);
+        const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+        // PR-04: 严格 Range 校验 — 起点 >= fileSize 也必须 416
+        if (isNaN(start) || isNaN(end) || start < 0 || start >= stat.size || end >= stat.size || start > end) {
+          await handle.close();
+          reply.code(416);
+          reply.header('Content-Range', `bytes */${stat.size}`);
+          return reply.send({ error: "Invalid Range header" });
+        }
+        const chunkSize = end - start + 1;
+
+        reply.code(206);
+        reply.header('Content-Type', 'application/octet-stream');
+        reply.header('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+        reply.header('Content-Length', chunkSize);
+        // PR-05: 安全响应头
+        reply.header('X-Content-Type-Options', 'nosniff');
+        reply.header('Referrer-Policy', 'no-referrer');
+        reply.header('Content-Security-Policy', 'sandbox');
+
+        return reply.send(handle.createReadStream({ start, end, autoClose: true }));
+      } else {
+        // 完整文件
+        // PR-05: 安全响应头
+        reply.header('X-Content-Type-Options', 'nosniff');
+        reply.header('Referrer-Policy', 'no-referrer');
+        reply.header('Content-Security-Policy', 'sandbox');
+        reply.header('Content-Length', stat.size);
+        return reply.send(handle.createReadStream({ autoClose: true }));
+      }
+    } catch (err) {
+      // 流已交给 Fastify 时由 autoClose 关闭句柄；这里只清理早退/异常路径
+      await handle.close().catch(() => {});
+      throw err;
     }
   });
 
@@ -182,70 +207,95 @@ export async function startFileServer(): Promise<number> {
       return reply.code(403).send({ error: 'Access denied' });
     }
 
-    // 3. 先确认文件存在，再消耗 token（SEC-M1 + PERF-M1）
-    let stat: Awaited<ReturnType<typeof statFile>>;
+    // 3. 打开文件后再做最终校验：路径检查无法覆盖 open 与 read 之间的替换窗口，
+    //    因此对已打开的句柄做 TOCTOU 校验，并始终使用同一个句柄读取。
+    let handle: FileHandle;
     try {
-      stat = await statFile(filePath);
+      handle = await open(filePath, 'r');
     } catch {
       return reply.code(404).send({ error: 'File not found' });
     }
 
-    // 4. 标记 token 为已使用（文件已确认存在）
-    markTokenUsed(token);
-
-    // 5. 写访问日志
-    db.insertAccessLog({
-      clientId,
-      action: 'PREVIEW',
-      path: filePath,
-      status: 'OK',
-    });
-    const fileName = path.basename(filePath);
-    const ext = path.extname(fileName).slice(1).toLowerCase();
-    const rangeHeader = request.headers.range;
-    // 6. 支持 Range 请求（用于大文本文件分段加载）
-    if (rangeHeader) {
-      const parts = rangeHeader.replace(/bytes=/, '').split('-');
-      const start = parseInt(parts[0], 10);
-      const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
-      // PR-04: 严格 Range 校验 — 起点 >= fileSize 也必须 416
-      if (isNaN(start) || isNaN(end) || start < 0 || start >= stat.size || end >= stat.size || start > end) {
-        reply.code(416);
-        reply.header('Content-Range', `bytes */${stat.size}`);
-        return reply.send({ error: "Invalid Range header" });
+    try {
+      if (!(await validatePathTOCTOU(handle.fd, allowedDirs as any))) {
+        await handle.close();
+        return reply.code(403).send({ error: 'Access denied' });
       }
-      const chunkSize = end - start + 1;
 
-      reply.code(206);
-      reply.header('Content-Type', ACTIVE_CONTENT_EXTS[ext] === true ? 'application/octet-stream' : getContentTypeForExt(ext));
-      reply.header('Content-Range', `bytes ${start}-${end}/${stat.size}`);
-      reply.header('Content-Length', chunkSize);
+      let stat: Awaited<ReturnType<FileHandle['stat']>>;
+      try {
+        stat = await handle.stat();
+      } catch {
+        await handle.close();
+        return reply.code(404).send({ error: 'File not found' });
+      }
+      if (!stat.isFile()) {
+        await handle.close();
+        return reply.code(403).send({ error: 'Not a regular file' });
+      }
+
+      // 4. 文件已确认存在且通过句柄校验，再消耗 token（SEC-M1 + PERF-M1）
+      markTokenUsed(token);
+
+      // 5. 写访问日志
+      db.insertAccessLog({
+        clientId,
+        action: 'PREVIEW',
+        path: filePath,
+        status: 'OK',
+      });
+      const fileName = path.basename(filePath);
+      const ext = path.extname(fileName).slice(1).toLowerCase();
+      const rangeHeader = request.headers.range;
+      // 6. 支持 Range 请求（用于大文本文件分段加载）
+      if (rangeHeader) {
+        const parts = rangeHeader.replace(/bytes=/, '').split('-');
+        const start = parseInt(parts[0], 10);
+        const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+        // PR-04: 严格 Range 校验 — 起点 >= fileSize 也必须 416
+        if (isNaN(start) || isNaN(end) || start < 0 || start >= stat.size || end >= stat.size || start > end) {
+          await handle.close();
+          reply.code(416);
+          reply.header('Content-Range', `bytes */${stat.size}`);
+          return reply.send({ error: "Invalid Range header" });
+        }
+        const chunkSize = end - start + 1;
+
+        reply.code(206);
+        reply.header('Content-Type', ACTIVE_CONTENT_EXTS[ext] === true ? 'application/octet-stream' : getContentTypeForExt(ext));
+        reply.header('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+        reply.header('Content-Length', chunkSize);
+        // PR-05: 安全响应头
+        reply.header('X-Content-Type-Options', 'nosniff');
+        reply.header('Referrer-Policy', 'no-referrer');
+        reply.header('Content-Security-Policy', 'sandbox');
+
+        return reply.send(handle.createReadStream({ start, end, autoClose: true }));
+      }
+
+      // 7. 设置 Content-Type / Content-Disposition（无 Range）
+      const etag = `"${stat.size}-${stat.mtimeMs}"`;
+      reply.header('ETag', etag);
+      reply.header('Last-Modified', stat.mtime.toUTCString());
+      if (ACTIVE_CONTENT_EXTS[ext] === true) {
+        reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`);
+        reply.header('Content-Type', 'application/octet-stream');
+      } else {
+        reply.header('Content-Type', getContentTypeForExt(ext));
+      }
+      reply.header('Accept-Ranges', 'bytes');
+      reply.header('Cache-Control', 'no-store'); // 预览内容不缓存
       // PR-05: 安全响应头
       reply.header('X-Content-Type-Options', 'nosniff');
       reply.header('Referrer-Policy', 'no-referrer');
       reply.header('Content-Security-Policy', 'sandbox');
-
-      return reply.send(createReadStream(filePath, { start, end }));
+      reply.header('Content-Length', stat.size);
+      return reply.send(handle.createReadStream({ autoClose: true }));
+    } catch (err) {
+      // 流已交给 Fastify 时由 autoClose 关闭句柄；这里只清理早退/异常路径
+      await handle.close().catch(() => {});
+      throw err;
     }
-
-    // 7. 设置 Content-Type / Content-Disposition（无 Range）
-    const etag = `"${stat.size}-${stat.mtimeMs}"`;
-    reply.header('ETag', etag);
-    reply.header('Last-Modified', stat.mtime.toUTCString());
-    if (ACTIVE_CONTENT_EXTS[ext] === true) {
-      reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`);
-      reply.header('Content-Type', 'application/octet-stream');
-    } else {
-      reply.header('Content-Type', getContentTypeForExt(ext));
-    }
-    reply.header('Accept-Ranges', 'bytes');
-    reply.header('Cache-Control', 'no-store'); // 预览内容不缓存
-    // PR-05: 安全响应头
-    reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('Referrer-Policy', 'no-referrer');
-    reply.header('Content-Security-Policy', 'sandbox');
-    reply.header('Content-Length', stat.size);
-    return reply.send(createReadStream(filePath));
   });
 
   // 启动服务器（仅监听本地）
