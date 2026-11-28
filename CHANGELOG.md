@@ -10,6 +10,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **上传断点续传**：`UPLOAD_START` 可声明 `resumable`。WebSocket 临时断线后 Host
+  暂停上传并保留临时文件 10 分钟（最多 10 个，同时释放并发槽位），客户端重连后通过
+  `CMD_UPLOAD_RESUME` / `RESP_UPLOAD_RESUME` 从 Host 已写入的字节处继续；Host 在续传前
+  重读临时文件重建 SHA-256，最终仍校验整份文件。取消或会话吊销立即删除暂停文件；
+  页面刷新（File 对象丢失）与 Host 进程重启不支持续传
 - **上传完整性校验**：Web 端在发送前按 256KB 分块计算整份文件 SHA-256（shared 新增
   纯 TS 增量实现，不额外缓冲整份文件），通过 `UPLOAD_START.integrity` 声明；Host
   按实际写入顺序累计摘要，在关闭临时文件之后、任何 rename 之前比对，不匹配时删除
