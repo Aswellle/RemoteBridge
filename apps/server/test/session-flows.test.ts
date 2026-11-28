@@ -226,15 +226,20 @@ describe('会话内多场景验证 (P1-14)', () => {
 
       const ready = await readyPromise;
       expect(ready.resourceId).toBeTruthy();
+      // 服务端签发的是 UUID；先固定格式再做 URL 拼接，避免把 Host 返回的
+      // 任意字符串直接当成路径拼进测试请求。
+      const resourceId = String(ready.resourceId);
+      expect(resourceId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      const resourceUrl = `${API_BASE}/proxy/resource/${encodeURIComponent(resourceId)}`;
 
-      const first = await fetch(`${API_BASE}/proxy/resource/${ready.resourceId}`, {
+      const first = await fetch(resourceUrl, {
         headers: { Cookie: `rb_access=${session.accessToken}` },
       });
       expect(first.status).toBe(200);
       const body = Buffer.from(await first.arrayBuffer());
       expect(body.equals(FILE)).toBe(true);
 
-      const second = await fetch(`${API_BASE}/proxy/resource/${ready.resourceId}`, {
+      const second = await fetch(resourceUrl, {
         headers: { Cookie: `rb_access=${session.accessToken}` },
       });
       expect(second.status).toBe(404);

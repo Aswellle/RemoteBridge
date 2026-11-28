@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   clearAll,
   registerClient,
-  registerHost,
   setConnMeta,
 } from '../src/ws/connection-registry';
 import { relayToClientFromHost } from '../src/ws/relay';
