@@ -10,6 +10,9 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **传输中心重试**：失败的下载可直接重新发起授权；失败的上传会在内存中保留 File
+  引用 10 分钟（最多 10 个），显示重试按钮并用原有目录/冲突策略重新上传。用户取消、
+  退出会话或页面刷新后不保留
 - **上传断点续传**：`UPLOAD_START` 可声明 `resumable`。WebSocket 临时断线后 Host
   暂停上传并保留临时文件 10 分钟（最多 10 个，同时释放并发槽位），客户端重连后通过
   `CMD_UPLOAD_RESUME` / `RESP_UPLOAD_RESUME` 从 Host 已写入的字节处继续；Host 在续传前
