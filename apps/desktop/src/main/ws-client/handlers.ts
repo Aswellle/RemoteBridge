@@ -275,6 +275,9 @@ async function abortUploadTransfer(
 
 // PH1: 并发上传上限与内存配额
 const MAX_CONCURRENT_UPLOADS = 5;
+// 公平性：单个 Client/Session 不能占满全部槽位，否则其他客户端要等到超时才释放
+const MAX_CONCURRENT_UPLOADS_PER_CLIENT = 3;
+const MAX_CONCURRENT_UPLOADS_PER_SESSION = 3;
 const MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MB per file cap
 
 // V2: Finalize streaming upload — close stream, atomic rename, notify
@@ -525,6 +528,26 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
       client?.send({
         type: WSMessageType.RESP_UPLOAD_ERROR,
         payload: { uploadId, code: 'DUPLICATE_UPLOAD_ID', message: '上传任务 ID 已存在', clientId, sessionId },
+      });
+      return;
+    }
+
+    // 单个 Client/Session 的并发上限：全局槽位还没满也要限制，
+    // 防止一个客户端把其他客户端的上传名额挤占掉
+    let clientUploads = 0;
+    let sessionUploads = 0;
+    for (const transfer of uploadTransfers.values()) {
+      if (clientId && transfer.clientId === clientId) clientUploads++;
+      if (sessionId && transfer.sessionId === sessionId) sessionUploads++;
+    }
+    if (
+      (clientId && clientUploads >= MAX_CONCURRENT_UPLOADS_PER_CLIENT) ||
+      (sessionId && sessionUploads >= MAX_CONCURRENT_UPLOADS_PER_SESSION)
+    ) {
+      log.warn(`上传配额已满（客户端/会话），拒绝 uploadId: ${uploadId}`);
+      client?.send({
+        type: WSMessageType.RESP_UPLOAD_ERROR,
+        payload: { uploadId, code: 'QUOTA_EXCEEDED', message: '该客户端的上传任务已达上限，请稍后重试', clientId, sessionId },
       });
       return;
     }
