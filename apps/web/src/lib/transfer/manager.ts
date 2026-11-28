@@ -7,7 +7,7 @@
  * with transfer lifecycle (pending → streaming → completed | failed | cancelled).
  */
 
-import { BaseTransferManager } from '@remotebridge/shared';
+import { BaseTransferManager, isTerminalTransferState } from '@remotebridge/shared';
 import type { TransferRecord, TransferEvent, TransferState } from '@remotebridge/shared';
 
 // Re-export shared types
@@ -72,22 +72,34 @@ export class WebTransferManager extends BaseTransferManager {
     }
   }
 
-  /** Override cancel to also abort fetch */
+  /** Override cancel to also abort fetch and release preview Blob */
   override cancel(transferId: string, reason?: string): boolean {
     this.abort(transferId);
-    return super.cancel(transferId, reason as any);
+    const cancelled = super.cancel(transferId, reason as any);
+    const state = this.get(transferId)?.state;
+    if (cancelled || (state && isTerminalTransferState(state))) {
+      this.revokePreviewUrl(transferId);
+      this.webRecords.delete(transferId);
+    }
+    return cancelled;
   }
 
-  /** Override complete to clean up web record */
+  /** Override complete to clean up web record once the transfer is terminal */
   override complete(transferId: string): void {
     super.complete(transferId);
-    this.webRecords.delete(transferId);
+    const state = this.get(transferId)?.state;
+    if (!state || isTerminalTransferState(state)) {
+      this.webRecords.delete(transferId);
+    }
   }
 
-  /** Override fail to clean up web record */
+  /** Override fail to clean up web record once the transfer is terminal */
   override fail(transferId: string, error: string, code?: string): void {
     super.fail(transferId, error, code);
-    this.webRecords.delete(transferId);
+    const state = this.get(transferId)?.state;
+    if (!state || isTerminalTransferState(state)) {
+      this.webRecords.delete(transferId);
+    }
   }
 
   /** Clean up preview URL Blob */
