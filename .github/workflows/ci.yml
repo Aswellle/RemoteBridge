@@ -8,6 +8,7 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
@@ -61,6 +62,11 @@ jobs:
       - name: Test web (with coverage)
         run: pnpm --filter @remotebridge/web test:coverage
 
+      # 打包冒烟：验证 bundle-relay.mjs 能把中继打成单文件（依赖 apps/server/dist），
+      # 避免本地中继嵌入安装包的问题只在 release 时暴露。
+      - name: Bundle relay (packaging smoke)
+        run: pnpm --filter @remotebridge/desktop bundle:relay
+
       # 依赖审计放在最后：公告库更新导致 audit 失败时，构建、类型检查和
       # 测试结果仍然可见，不会因为一个外部公告把整条流水线跳过。
       # 只审计生产依赖；高危/严重漏洞中断构建。使用官方 registry
@@ -73,6 +79,7 @@ jobs:
   # desktop test suite end-to-end on the target deployment platform.
   test-windows:
     runs-on: windows-latest
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
@@ -92,3 +99,48 @@ jobs:
 
       - name: Test desktop (Windows)
         run: pnpm --filter @remotebridge/desktop test
+
+  # .nvmrc 是 Node 22，而主流水线跑 Node 20；该 job 在 PR 上用 Node 22
+  # 复跑构建、类型检查与测试，防止只在新 Node 版本可用的 API 混入。
+  test-node22:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    if: github.event_name == 'pull_request'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared package
+        run: pnpm --filter @remotebridge/shared build
+
+      - name: Build all packages
+        run: pnpm build
+
+      - name: Typecheck
+        run: |
+          pnpm --filter @remotebridge/shared exec tsc --noEmit
+          pnpm --filter @remotebridge/server exec tsc --noEmit
+          pnpm --filter @remotebridge/desktop exec tsc --noEmit
+          pnpm --filter @remotebridge/web exec tsc --noEmit
+
+      - name: Test shared
+        run: pnpm --filter @remotebridge/shared test
+
+      - name: Test server
+        run: pnpm --filter @remotebridge/server test
+
+      - name: Test desktop
+        run: pnpm --filter @remotebridge/desktop test
+
+      - name: Test web
+        run: pnpm --filter @remotebridge/web test
