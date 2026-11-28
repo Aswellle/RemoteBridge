@@ -11,7 +11,7 @@ import { beginFileTransfer, endFileTransfer, cancelFileTransfer } from '../ws/fi
 import type { NormalizedFileChunk } from '../ws/file-tunnel';
 import { WSMessageType, parseRangeHeader, validateRangeAgainstSize } from '@remotebridge/shared';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
+import { waitForDrainOrClose } from '../utils/http-drain';
 // reply.hijack() 之后 @fastify/cors 的钩子不再执行，流式响应必须手动补 CORS 头，
 // 否则浏览器拦截代理下载/预览（curl/Node 不校验 CORS，API 级测试无感）
 import { corsHeadersFor } from '../utils/cors';
@@ -125,9 +125,13 @@ async function tunnelFromHost(
           }
 
           if (chunk.data.length > 0) {
+            if (finished || raw.destroyed) return;
             const ok = raw.write(chunk.data);
             if (!ok) {
-              await once(raw, 'drain');
+              // 客户端可能在等待 drain 期间断开：close/error 也必须结束等待，
+              // 否则 onChunk 永远不返回，传输槽位与 Promise 会泄漏
+              await waitForDrainOrClose(raw);
+              if (finished || raw.destroyed) return;
             }
           }
           if (chunk.eof) {
