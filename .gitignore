@@ -8,6 +8,20 @@ dist/
 out/
 *.tsbuildinfo
 
+# Native addon build artifacts (node-gyp writes config.gypi into the cwd)
+/build/
+apps/server/build/
+apps/server/dev/
+
+# Test coverage and local screenshot captures
+coverage/
+scripts/.test-shots*/
+/ui-*.png
+/index.png
+
+# Editor crash/backup files such as handler.ts#FC2E
+*#[0-9A-F][0-9A-F][0-9A-F][0-9A-F]
+
 # Environment
 .env
 .env.local
