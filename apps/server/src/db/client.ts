@@ -56,7 +56,9 @@ export function initDatabase(): void {
       expires_at    INTEGER NOT NULL,
       created_at    INTEGER NOT NULL DEFAULT (unixepoch()),
       revoked_at    INTEGER,
-      last_active_at INTEGER
+      last_active_at INTEGER,
+      refresh_version INTEGER NOT NULL DEFAULT 0,
+      refresh_rotated_at INTEGER
     );
 
     CREATE TABLE IF NOT EXISTS messages (
@@ -93,6 +95,10 @@ export function initDatabase(): void {
   // CREATE TABLE 已包含 pin_hmac TEXT（新库自带此列），此 ALTER TABLE 仅用于预迁移库（pre-existing databases）；
   // 列已存在时 SQLite 会报错，catch 忽略；NULL 表示旧记录，connect 路由降级为 bcrypt-only。
   try { sqlite.exec('ALTER TABLE hosts ADD COLUMN pin_hmac TEXT'); } catch {}
+
+  // Refresh token 轮换版本：预迁移库补列，版本从 0 开始，旧 token（无 ver 声明）按 0 处理
+  try { sqlite.exec('ALTER TABLE sessions ADD COLUMN refresh_version INTEGER NOT NULL DEFAULT 0'); } catch {}
+  try { sqlite.exec('ALTER TABLE sessions ADD COLUMN refresh_rotated_at INTEGER'); } catch {}
   // P1-06: Index for exact HMAC lookup (avoids full table scan + bcrypt on every host)
   try { sqlite.exec('CREATE INDEX IF NOT EXISTS idx_hosts_pin_hmac ON hosts(pin_hmac) WHERE pin_hmac IS NOT NULL AND pin_hmac != \'\''); } catch {}
 

@@ -33,6 +33,12 @@ export const sessions = sqliteTable('sessions', {
     .default(sql`(unixepoch())`),
   revokedAt: integer('revoked_at'),
   lastActiveAt: integer('last_active_at'),
+  /** Refresh token 轮换版本；每次成功轮换 +1，旧版本在宽限期后视为重放 */
+  refreshVersion: integer('refresh_version')
+    .notNull()
+    .default(0),
+  /** 最近一次轮换时间（秒），用于并发刷新的宽限窗口 */
+  refreshRotatedAt: integer('refresh_rotated_at'),
 });
 
 // ===== messages 表 =====

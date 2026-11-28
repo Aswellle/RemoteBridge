@@ -18,6 +18,10 @@ import { resourceRegistry } from './resource-registry';
 import { dropPendingResourcesForSession } from '../ws/pending-resources';
 import { rejectPendingRequestsForSession } from '../ws/pending-requests';
 import { RATE_LIMIT_CONFIG, WSMessageType } from '@remotebridge/shared';
+import {
+  evaluateRefreshRotation,
+  normalizeRefreshVersion,
+} from '../utils/refresh-rotation';
 import type { ApiResponse, RegisterHostRequest, GeneratePinResponse, ConnectRequest, ConnectResponse } from '@remotebridge/shared';
 const isProd = process.env.NODE_ENV === 'production';
 
@@ -35,6 +39,65 @@ function clearCookies(reply: FastifyReply): void {
     `rb_access=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`,
     `rb_refresh=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`,
   ]);
+}
+
+/**
+ * Refresh token 重放：旧版本的 refresh token 在宽限期外再次出现，说明凭据可能已泄露。
+ * 与 Host 主动吊销一样，立即终止会话、取消传输、失效资源并断开现有 WS。
+ */
+async function revokeSessionForRefreshReuse(params: {
+  sessionId: string;
+  hostId: string;
+  clientId: string;
+  now: number;
+}): Promise<void> {
+  const { sessionId, hostId, clientId, now } = params;
+
+  await db.update(sessions)
+    .set({ revokedAt: now })
+    .where(eq(sessions.id, sessionId));
+
+  const transferIds = getSessionTransferIds(sessionId);
+  cancelTransfersBySession(sessionId, 'session_revoked');
+  resourceRegistry.invalidateSession(sessionId);
+  dropPendingResourcesForSession(sessionId);
+  rejectPendingRequestsForSession(sessionId);
+
+  const hostWs = getHostSocket(hostId);
+  if (hostWs) {
+    for (const transferId of transferIds) {
+      sendWSMessage(hostWs, {
+        type: WSMessageType.CMD_CANCEL_TRANSFER,
+        payload: { transferId, reason: 'session_revoked' },
+        timestamp: Date.now(),
+      });
+    }
+  }
+
+  try {
+    await db.insert(securityLogs).values({
+      id: randomUUID(),
+      hostId,
+      clientId,
+      eventType: 'REVOKE',
+      detail: JSON.stringify({ sessionId, reason: 'refresh_token_reuse' }),
+      createdAt: now,
+    });
+  } catch {
+    // 审计日志失败不阻止吊销
+  }
+
+  try {
+    notifyAndDisconnectClient(
+      clientId,
+      WSMessageType.SESSION_REVOKED,
+      { sessionId, reason: 'refresh_token_reuse', timestamp: Date.now() },
+      4003,
+      'Session revoked',
+    );
+  } catch {
+    // 客户端可能已离线
+  }
 }
 
 function parseCookieValue(cookieHeader: string | undefined, name: string): string | undefined {
@@ -285,7 +348,7 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
     // PIN 验证成功，创建会话
     const sessionId = randomUUID();
     const accessToken = signClientAccessToken(clientId, sessionId, matchedHost.id);
-    const refreshToken = signClientRefreshToken(clientId, sessionId, matchedHost.id);
+    const refreshToken = signClientRefreshToken(clientId, sessionId, matchedHost.id, 0);
     const expiresAt = Math.floor(Date.now() / 1000) + 2 * 60 * 60; // 2 小时
 
     await db.insert(sessions).values({
@@ -412,7 +475,90 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
       });
     }
 
-    // 签发新的 access token（并轮换 refresh token）
+    // 轮换 refresh token：token 携带会话内的版本号，成功刷新后版本 +1。
+    // 旧版本在宽限期外再次出现视为重放（凭据泄露），立即吊销整个会话。
+    const currentVersion = normalizeRefreshVersion(session[0].refreshVersion);
+    const presentedVersion = normalizeRefreshVersion(payload.ver);
+    let decision = evaluateRefreshRotation({
+      presentedVersion,
+      currentVersion,
+      rotatedAt: session[0].refreshRotatedAt ?? null,
+      now,
+    });
+    const newExpiresAt = Math.floor(Date.now() / 1000) + 2 * 60 * 60;
+
+    if (decision === 'reuse') {
+      await revokeSessionForRefreshReuse({
+        sessionId: payload.sessionId,
+        hostId: session[0].hostId,
+        clientId: session[0].clientId,
+        now,
+      });
+      clearCookies(reply);
+      return reply.code(401).send({
+        success: false,
+        data: null,
+        error: { code: 'REFRESH_TOKEN_REUSED', message: '刷新令牌已被使用，会话已吊销' },
+        timestamp: Date.now(),
+      });
+    }
+
+    let nextVersion = currentVersion;
+    if (decision === 'rotate') {
+      nextVersion = currentVersion + 1;
+      const bumped = await db.update(sessions)
+        .set({
+          refreshVersion: nextVersion,
+          refreshRotatedAt: now,
+          expiresAt: newExpiresAt,
+          lastActiveAt: now,
+        })
+        .where(and(
+          eq(sessions.id, payload.sessionId),
+          eq(sessions.refreshVersion, currentVersion),
+        ));
+
+      if (!bumped.changes) {
+        // 另一个并发刷新已推进版本：重新读取最新版本，宽限期内按并发刷新处理
+        const latest = await db.select()
+          .from(sessions)
+          .where(eq(sessions.id, payload.sessionId))
+          .limit(1);
+        const latestVersion = normalizeRefreshVersion(latest[0]?.refreshVersion);
+        decision = latest.length && !latest[0].revokedAt
+          ? evaluateRefreshRotation({
+            presentedVersion,
+            currentVersion: latestVersion,
+            rotatedAt: latest[0].refreshRotatedAt ?? null,
+            now,
+          })
+          : 'reuse';
+
+        if (decision === 'reuse') {
+          await revokeSessionForRefreshReuse({
+            sessionId: payload.sessionId,
+            hostId: session[0].hostId,
+            clientId: session[0].clientId,
+            now,
+          });
+          clearCookies(reply);
+          return reply.code(401).send({
+            success: false,
+            data: null,
+            error: { code: 'REFRESH_TOKEN_REUSED', message: '刷新令牌已被使用，会话已吊销' },
+            timestamp: Date.now(),
+          });
+        }
+        nextVersion = latestVersion;
+      }
+    } else {
+      // 并发刷新的宽限路径：不推进版本，只更新活动时间
+      await db.update(sessions)
+        .set({ expiresAt: newExpiresAt, lastActiveAt: now })
+        .where(eq(sessions.id, payload.sessionId));
+    }
+
+    // 签发新的 access token 与携带当前版本的 refresh token
     const newAccessToken = signClientAccessToken(
       payload.sub,
       payload.sessionId,
@@ -421,17 +567,9 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
     const newRefreshToken = signClientRefreshToken(
       payload.sub,
       payload.sessionId,
-      payload.hostId
+      payload.hostId,
+      nextVersion
     );
-
-    // 更新会话
-    const newExpiresAt = Math.floor(Date.now() / 1000) + 2 * 60 * 60;
-    await db.update(sessions)
-      .set({
-        expiresAt: newExpiresAt,
-        lastActiveAt: Math.floor(Date.now() / 1000),
-      })
-      .where(eq(sessions.id, payload.sessionId));
 
     // SECURITY (SEC-C1): cookie 路径绝对不在 body 里回传明文 token。
     // XSS 可以 fetch('/auth/refresh', {credentials:'include'}) 拿到响应 body，
@@ -449,10 +587,10 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
 
     return reply.send({
       success: true,
-      data: { accessToken: newAccessToken },
+      data: { accessToken: newAccessToken, refreshToken: newRefreshToken },
       error: null,
       timestamp: Date.now(),
-    } as ApiResponse<{ accessToken: string }>);
+    } as ApiResponse<{ accessToken: string; refreshToken: string }>);
   });
 
   // --- GET /auth/ws-ticket ---
