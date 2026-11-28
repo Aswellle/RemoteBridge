@@ -76,14 +76,14 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
   // 缩放控制
   const handleZoomIn = () => setScale(prev => Math.min(prev + 0.25, 5));
   const handleZoomOut = () => setScale(prev => Math.max(prev - 0.25, 0.1));
-  const handleZoomFit = () => {
+  const handleZoomFit = useCallback(() => {
     if (!containerRef.current || !naturalSize.width) return;
     const container = containerRef.current.getBoundingClientRect();
     const scaleX = (container.width - 40) / naturalSize.width;
     const scaleY = (container.height - 40) / naturalSize.height;
     setScale(Math.min(scaleX, scaleY, 1));
     setPosition({ x: 0, y: 0 });
-  };
+  }, [naturalSize.width, naturalSize.height]);
   const handleZoomOriginal = () => {
     setScale(1);
     setPosition({ x: 0, y: 0 });
@@ -149,7 +149,7 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [fullscreen, handleZoomFit]);
 
   // Touch gestures: pinch-to-zoom, single-finger pan, double-tap
   useEffect(() => {
@@ -345,6 +345,7 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
             relay 代理 URL，next/image 的优化器不支持 blob: 来源；本组件的缩放/旋转/
             拖拽/手势逻辑还需要直接持有 <img> DOM 引用（imgRef）和 CSS transform 控制，
             next/image 的 <span>+<img> 包装结构会妨碍这一点。 */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           ref={imgRef}
           src={url}
