@@ -30,7 +30,7 @@ All four packages share protocol types from `@remotebridge/shared`.
 ### File transfer
 
 - **Download/preview:** web → relay issues `CMD_REQUEST_DOWNLOAD/PREVIEW` → host responds `RESP_*_READY` → relay hijacks HTTP reply and streams `CMD_FETCH_FILE` binary frames (256 KB chunks, 4 MB backpressure watermark, Range preserved for resume)
-- **Upload (web → host):** chunked through WS relay using V2 binary frames. Before sending, the web client lists the Host's configured upload directories (`CMD_LIST_UPLOAD_TARGETS`) and prechecks same-name conflicts (`CMD_UPLOAD_PRECHECK`); `UPLOAD_START` carries `targetCategory` + `conflictPolicy` (`rename` default / `skip` / `overwrite`), and the Host enforces the policy both at start (skip fast-fail) and at finalize (re-check + overwrite replace). The Host reports Host-confirmed bytes with throttled `RESP_UPLOAD_PROGRESS`; the web shows that instead of locally sent bytes
+- **Upload (web → host):** chunked through WS relay using V2 binary frames. Before sending, the web client lists the Host's configured upload directories (`CMD_LIST_UPLOAD_TARGETS`) and prechecks same-name conflicts (`CMD_UPLOAD_PRECHECK`); `UPLOAD_START` carries `targetCategory` + `conflictPolicy` (`rename` default / `skip` / `overwrite`), and the Host enforces the policy both at start (skip fast-fail) and at finalize (re-check + overwrite replace). The Host reports Host-confirmed bytes with throttled `RESP_UPLOAD_PROGRESS`; the web shows that instead of locally sent bytes. Client send waits when `bufferedAmount` exceeds 4 MB (30 s timeout → cancel); the relay closes a client with 4009 if the host socket buffer exceeds 8 MB, so a slow Host cannot grow relay memory without bound
 - **Binary framing:** non-empty chunks use self-describing binary WS frames (`file-tunnel-codec.ts`, ADR-004); empty/error stay JSON
 
 ### Security model
@@ -232,8 +232,8 @@ pnpm --filter @remotebridge/<pkg> test:watch
 
 Only the **shared** package enforces coverage thresholds (v8: statements 65, branches 70, functions 80, lines 65). CI runs coverage for shared; server/web/desktop have no coverage gates.
 
-|server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime, file-tunnel-lifecycle|139|
-|web|useWebSocket (reconnect, revoke, backoff), stores, preview-threshold, transfer-manager, download-manager, transfer-view, preview-stream, file-browser-view, upload-negotiation, upload-plan, share-file, app-store-disconnect|100|
+|server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime, file-tunnel-lifecycle, relay-upload-backpressure|142|
+|web|useWebSocket (reconnect, revoke, backoff), stores, preview-threshold, transfer-manager, download-manager, transfer-view, preview-stream, file-browser-view, upload-negotiation, upload-plan, share-file, app-store-disconnect, send-backpressure|105|
 |desktop|file-server, handlers, path-guard, path-guard-v2, path-guard-symlink, upload-atomic, upload-streaming, upload-quota, upload-conflicts, range-validation, token-manager, file-tunnel, audit-log|144|
 |shared|security, file-tunnel-codec, file-utils, protocol-schemas (V2), range-validation (V2), transfer-manager, transfer-manager-property|193|
 

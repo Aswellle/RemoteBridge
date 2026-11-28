@@ -11,6 +11,7 @@ import {
 import api from '@/lib/api';
 import { logger } from '@/lib/logger';
 import { clearRuntimeCaches } from '@/lib/pwa';
+import { waitForSendCapacity } from '@/lib/send-backpressure';
 import { getUploadCategoryForFile } from '@/lib/upload-options';
 
 export interface SendFileOptions {
@@ -387,6 +388,37 @@ export const useAppStore = create<AppState>((set, get) => ({
             }));
             return;
           }
+
+          // 用户已在传输中心取消，或 Host 已返回失败：停止继续发送
+          const message = get().messages.find((m) => m.uploadId === uploadId);
+          if (message && message.uploadStatus !== 'uploading') {
+            return;
+          }
+
+          // 浏览器 WS 无 drain 事件，按 bufferedAmount 高水位等待，
+          // 避免慢连接下整份文件堆在内存里
+          const capacity = await waitForSendCapacity({
+            getBufferedAmount: () => cur.bufferedAmount,
+            isOpen: () => {
+              const latest = get().wsInstance;
+              return latest !== null && latest.readyState === WebSocket.OPEN;
+            },
+          });
+          if (capacity !== 'ready') {
+            const reason = capacity === 'timeout' ? '发送缓冲区长时间未释放' : '连接已断开';
+            get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: reason });
+            if (capacity === 'timeout') {
+              cur.send(JSON.stringify({
+                type: WSMessageType.UPLOAD_CANCEL,
+                payload: { uploadId, reason: 'timeout' },
+                timestamp: Date.now(),
+                sessionId: sessionId || undefined,
+              }));
+              showErrorToast('发送中断', reason);
+            }
+            return;
+          }
+
           const slice = data.subarray(offset, offset + CHUNK_SIZE);
           offset += slice.length;
           const isEof = readerDone && offset >= data.length;
