@@ -86,6 +86,7 @@ export default function FilesPage() {
               </div>
             ) : (
               <FileList
+                key={currentPath ?? '__allowed_root__'}
                 entries={dirEntries}
                 onDirClick={handleDirClick}
                 onFileClick={handleFileClick}

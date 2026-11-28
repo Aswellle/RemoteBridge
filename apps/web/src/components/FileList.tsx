@@ -1,10 +1,19 @@
 'use client';
 
-import { useMemo } from 'react';
-import { Folder, File, FileText, FileCode, FileImage, FileVideo, FileAudio, FileArchive, FileSpreadsheet, FileKey, FileType, FolderOpen, Eye, Download } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Folder, File, FileText, FileCode, FileImage, FileVideo, FileAudio, FileArchive, FileSpreadsheet, FileKey, FileType, FolderOpen, Eye, Download, Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { FileEntry } from '@remotebridge/shared';
 import { formatFileSize, formatRelativeTime, getFileCategory } from '@remotebridge/shared';
+import {
+  applyFileView,
+  paginate,
+  type FileSortKey,
+  type FileTypeFilter,
+  type SortDirection,
+} from '@/lib/file-browser-view';
+
+const PAGE_SIZE = 200;
 
 interface FileListProps {
   entries: FileEntry[];
@@ -40,12 +49,27 @@ function getFileLucideIcon(extension?: string) {
 }
 
 export default function FileList({ entries, onDirClick, onFileClick, loading, isRootView }: FileListProps) {
-  // 排序：目录在前，文件在后，各自按名称排序
-  const sortedEntries = useMemo(() => [...entries].sort((a, b) => {
-    if (a.type === 'dir' && b.type !== 'dir') return -1;
-    if (a.type !== 'dir' && b.type === 'dir') return 1;
-    return a.name.localeCompare(b.name);
-  }), [entries]);
+  const [query, setQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<FileTypeFilter>('all');
+  const [sortKey, setSortKey] = useState<FileSortKey>('name');
+  const [sortDir, setSortDir] = useState<SortDirection>('asc');
+  const [page, setPage] = useState(0);
+
+  // 目录在前，组内按所选字段排序；搜索/筛选后再分页，避免一次渲染上千行
+  const visibleEntries = useMemo(
+    () => applyFileView(entries, { query, sortKey, sortDir, typeFilter }),
+    [entries, query, sortKey, sortDir, typeFilter],
+  );
+  const paged = useMemo(() => paginate(visibleEntries, page, PAGE_SIZE), [visibleEntries, page]);
+
+  const changeQuery = (value: string) => { setQuery(value); setPage(0); };
+  const changeTypeFilter = (value: FileTypeFilter) => { setTypeFilter(value); setPage(0); };
+  const changeSort = (value: string) => {
+    const [key, dir] = value.split(':') as [FileSortKey, SortDirection];
+    setSortKey(key);
+    setSortDir(dir);
+    setPage(0);
+  };
 
   if (loading) {
     return (
@@ -77,7 +101,7 @@ export default function FileList({ entries, onDirClick, onFileClick, loading, is
     );
   }
 
-  if (sortedEntries.length === 0) {
+  if (entries.length === 0) {
     return (
       <div className="text-center py-12 text-muted-foreground">
         <FolderOpen className="w-10 h-10 mx-auto mb-2 text-muted-foreground" />
@@ -89,25 +113,105 @@ export default function FileList({ entries, onDirClick, onFileClick, loading, is
 
   return (
     <div className="divide-y divide-border" role="list">
-      {/* Desktop header: hidden on mobile */}
-      <div className="hidden md:grid grid-cols-12 gap-4 px-6 py-3 text-sm font-medium text-muted-foreground bg-card/80">
-        <div className={isRootView ? 'col-span-5' : 'col-span-6'}>名称</div>
-        {isRootView && <div className="col-span-2">权限</div>}
-        <div className="col-span-2 text-right">大小</div>
-        <div className="col-span-1">类型</div>
-        <div className="col-span-2 text-right">修改时间</div>
+      {/* 搜索 / 类型筛选 / 排序 */}
+      <div className="flex flex-col sm:flex-row gap-2 px-4 md:px-6 py-3 bg-card/60">
+        <div className="relative flex-1 min-w-0">
+          <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => changeQuery(e.target.value)}
+            placeholder="搜索当前目录"
+            aria-label="搜索当前目录"
+            className="w-full pl-8 pr-3 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
+          />
+        </div>
+        <select
+          value={typeFilter}
+          onChange={(e) => changeTypeFilter(e.target.value as FileTypeFilter)}
+          aria-label="按类型筛选"
+          className="px-2 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
+        >
+          <option value="all">全部类型</option>
+          <option value="folders">文件夹</option>
+          <option value="images">图片</option>
+          <option value="documents">文档</option>
+          <option value="media">视频</option>
+          <option value="other">其他</option>
+        </select>
+        <select
+          value={`${sortKey}:${sortDir}`}
+          onChange={(e) => changeSort(e.target.value)}
+          aria-label="排序方式"
+          className="px-2 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
+        >
+          <option value="name:asc">名称 A→Z</option>
+          <option value="name:desc">名称 Z→A</option>
+          <option value="modified:desc">最近修改</option>
+          <option value="modified:asc">最早修改</option>
+          <option value="size:desc">从大到小</option>
+          <option value="size:asc">从小到大</option>
+        </select>
       </div>
 
-      {/* 文件列表 */}
-      {sortedEntries.map((entry) => (
-        <FileRow
-          key={entry.path}
-          entry={entry}
-          onDirClick={onDirClick}
-          onFileClick={onFileClick}
-          isRootView={isRootView}
-        />
-      ))}
+      {visibleEntries.length === 0 ? (
+        <div className="text-center py-12 text-muted-foreground">
+          <Search className="w-10 h-10 mx-auto mb-2 text-muted-foreground" />
+          <p>没有匹配的文件</p>
+          <button
+            onClick={() => { changeQuery(''); changeTypeFilter('all'); }}
+            className="mt-2 text-sm text-primary hover:underline"
+          >
+            清除筛选条件
+          </button>
+        </div>
+      ) : (
+        <>
+          {/* Desktop header: hidden on mobile */}
+          <div className="hidden md:grid grid-cols-12 gap-4 px-6 py-3 text-sm font-medium text-muted-foreground bg-card/80">
+            <div className={isRootView ? 'col-span-5' : 'col-span-6'}>名称</div>
+            {isRootView && <div className="col-span-2">权限</div>}
+            <div className="col-span-2 text-right">大小</div>
+            <div className="col-span-1">类型</div>
+            <div className="col-span-2 text-right">修改时间</div>
+          </div>
+
+          {/* 文件列表（当前页） */}
+          {paged.items.map((entry) => (
+            <FileRow
+              key={entry.path}
+              entry={entry}
+              onDirClick={onDirClick}
+              onFileClick={onFileClick}
+              isRootView={isRootView}
+            />
+          ))}
+
+          {paged.totalPages > 1 && (
+            <div className="flex items-center justify-between px-4 md:px-6 py-3 text-sm text-muted-foreground">
+              <span>共 {visibleEntries.length} 项 · 第 {paged.page + 1}/{paged.totalPages} 页</span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setPage(paged.page - 1)}
+                  disabled={paged.page === 0}
+                  className="p-1 rounded border border-border hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed"
+                  aria-label="上一页"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setPage(paged.page + 1)}
+                  disabled={paged.page >= paged.totalPages - 1}
+                  className="p-1 rounded border border-border hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed"
+                  aria-label="下一页"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
