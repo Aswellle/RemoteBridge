@@ -24,6 +24,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@fastify/rate-limit": "^10.0.1",
     "@remotebridge/shared": "workspace:*",
     "axios": "^1.20.0",
     "better-sqlite3": "^9.6.0",

@@ -71,6 +71,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@fastify/rate-limit':
+        specifier: ^10.0.1
+        version: 10.3.0
       '@remotebridge/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -2186,6 +2189,7 @@ packages:
   '@xmldom/xmldom@0.9.10':
     resolution: {integrity: sha512-A9gOqLdi6cV4ibazAjcQufGj0B1y/vDqYrcuP6d/6x8P27gRS8643Dj9o1dEKtB6O7fwxb2FgBmJS2mX7gpvdw==}
     engines: {node: '>=14.6'}
+    deprecated: this version has critical issues, please update to the latest version
 
   abstract-logging@2.0.1:
     resolution: {integrity: sha512-2BjRTZxTPvheOvGbBslFSYOUkr+SjPtOnrLP33f+VIWLzezQpZcqVg7ja3L4dBXmzzgwT+a029jRx5PCi3JuiA==}

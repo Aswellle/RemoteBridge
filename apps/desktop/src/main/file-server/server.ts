@@ -1,4 +1,5 @@
 import Fastify, { FastifyRequest, FastifyReply } from 'fastify';
+import rateLimit from '@fastify/rate-limit';
 import { open } from 'fs/promises';
 import type { FileHandle } from 'fs/promises';
 import path from 'path';
@@ -69,6 +70,13 @@ export async function startFileServer(): Promise<number> {
 
   fileServer = Fastify({
     logger: false, // 安静模式
+  });
+
+  // 本机回环文件服务器同样限制请求频率：令牌校验与文件访问此前没有任何上限。
+  await fileServer.register(rateLimit, {
+    max: 300,
+    timeWindow: '1 minute',
+    errorResponseBuilder: () => ({ statusCode: 429, error: 'Too many requests' }),
   });
 
   // --- GET /download ---
