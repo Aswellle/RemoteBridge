@@ -23,7 +23,7 @@ import { registerSettingsHandlers } from './ipc/settings';
 import { registerSystemHandlers } from './ipc/system';
 import { registerLogsHandlers } from './ipc/logs';
 import { registerLocalRelayHandlers, stopLocalRelay, startLocalRelay, onRelayReady } from './local-relay';
-import { cleanupOrphanUploadParts } from './ws-client/handlers';
+import { cleanupOrphanUploadParts, restorePausedUploadsFromDisk } from './ws-client/handlers';
 // ===== Relay 配置（从 config store 加载） =====
 function getRelayUrl(): string {
   return config.getRelayUrl() || process.env.RELAY_URL || 'ws://127.0.0.1:3002/ws';
@@ -56,6 +56,15 @@ app.whenReady().then(async () => {
       if (removed > 0) log.info(`已清理遗留上传临时文件: ${removed}`);
     })
     .catch((err) => log.warn('清理遗留上传临时文件失败:', err));
+
+  // 恢复上次进程退出时仍在 TTL 内的可续传上传（临时文件 + sidecar 元数据）。
+  // 在 Host 连接 Relay 之前完成，避免客户端在恢复完成前查询续传位置得到 NOT_FOUND。
+  try {
+    const restoredUploads = await restorePausedUploadsFromDisk();
+    if (restoredUploads > 0) log.info(`已恢复待续传上传: ${restoredUploads}`);
+  } catch (err) {
+    log.warn('恢复待续传上传失败:', err);
+  }
 
   // 定期清理过期下载令牌，防止 download_tokens 表无限增长
   const tokenCleaner = setInterval(() => {
