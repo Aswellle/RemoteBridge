@@ -40,7 +40,7 @@ import {
   sweepPendingResources,
 } from './pending-resources';
 import { resourceRegistry } from '../routes/resource-registry';
-import { resolveFileTunnelMessage, resolveFileTunnelBinaryFrame, cancelFileTransfer, cancelTransfersBySession } from './file-tunnel';
+import { resolveFileTunnelMessage, resolveFileTunnelBinaryFrame, cancelFileTransfer, cancelTransfersBySession, getFileTransfer } from './file-tunnel';
 import { redeemTicket } from './tickets';
 import { decodeFileChunkFrame } from '@remotebridge/shared';
 import { logger } from '../utils/logger';
@@ -343,6 +343,14 @@ async function validateClientSession(
       return;
     }
 
+    // 会话必须属于当前 Host 与 Client，防止 ticket/JWT 被跨房间复用
+    if (rows[0].hostId !== meta.hostId || rows[0].clientId !== meta.id) {
+      app.log.warn(`Client ${meta.id} 会话归属不匹配，拒绝连接`);
+      unregisterClient(meta.id, socket);
+      socket.close(4003, 'Session mismatch');
+      return;
+    }
+
     meta.clientLabel = rows[0].clientLabel || undefined;
 
     // 校验通过，通知 Host 有新 Client 加入（带标签，供 Host 端展示/登记）
@@ -467,10 +475,13 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     case WSMessageType.CMD_CANCEL_TRANSFER: {
       // P0-02: Relay forwards cancel to Host
       if (meta.type === 'host') {
-        // Host-initiated cancel (e.g. user cancelled on desktop)
+        // Host-initiated cancel (e.g. user cancelled on desktop) — 只能取消自己的传输
         const payload = message.payload as { transferId?: string; reason?: string };
         if (payload.transferId) {
-          cancelFileTransfer(payload.transferId, payload.reason as Parameters<typeof cancelFileTransfer>[1]);
+          const transfer = getFileTransfer(payload.transferId);
+          if (transfer?.hostId === meta.id) {
+            cancelFileTransfer(payload.transferId, payload.reason as Parameters<typeof cancelFileTransfer>[1]);
+          }
         }
       } else {
         // Client-initiated cancel: forward to Host
