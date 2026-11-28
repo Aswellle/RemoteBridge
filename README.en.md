@@ -238,11 +238,10 @@ pnpm --filter @remotebridge/desktop package:linux  # Linux AppImage
 
 | Document | Description |
 |----------|-------------|
-| [Production Deployment Guide](生产环境部署与使用指南.md) | Docker deploy, Caddy config, ops runbook, troubleshooting |
-| [User Manual](使用说明书.md) | End-user operation manual |
+| [Production Deployment Guide](docs/生产环境部署与使用指南.md) | Docker deploy, Caddy config, ops runbook, troubleshooting |
+| [User Manual](docs/使用说明书.md) | End-user operation manual |
 | [CHANGELOG](CHANGELOG.md) | Version history |
 | [AGENTS.md](AGENTS.md) | Project development guide (AI-assisted development) |
-| [ADR](docs/adr/) | Architecture Decision Records |
 
 ---
 

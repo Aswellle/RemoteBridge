@@ -341,12 +341,12 @@ Desktop (runtime): `RELAY_URL`, `RELAY_API` (fallback ws/http://127.0.0.1:3002),
 
 ## Design Decisions (ADRs)
 
-Two accepted ADRs in `docs/adr/`:
+Two accepted ADRs live in `docs/` (kept locally and untracked — `docs/` is in `.gitignore`):
 
 - **ADR-004** — binary file-tunnel framing (no base64, versioned, backward-compatible via `isBinary` branch)
 - **ADR-005** — in-memory single-instance room state (restart self-heals; single seam for future Redis; no horizontal scaling planned)
 
-Other implemented design docs: httpOnly cookie token storage (`httponly-cookie-token-design.md`), observability/logging migration (`observability-logging-design.md`), room state consolidation (`relay-room-state-design.md`), file tunnel wire format (`file-tunnel-binary-framing-design.md`).
+The earlier design docs (httpOnly cookie tokens, observability/logging, room-state consolidation, file-tunnel framing) were removed from the repo; `CHANGELOG.md` is the authority on what was implemented.
 
 ---
 
@@ -371,10 +371,10 @@ Rollback: `git checkout <prior-tag>` → `docker compose build` → `docker comp
 ## Docs & Runbooks
 
 - `README.md` (Chinese) / `README.en.md` (English) — user-facing quick-start
-- `生产环境部署与使用指南.md` — **ops runbook**: VPS setup, crash recovery (§7.3), data retention (§7.4), health monitoring (§7.6), host JWT rotation (§7.7), ops cheatsheet (§8), FAQ (§9), security hardening (§10)
-- `使用说明书.md` — end-user manual
+- `docs/生产环境部署与使用指南.md` — **ops runbook**: VPS setup, crash recovery (§7.3), data retention (§7.4), health monitoring (§7.6), host JWT rotation (§7.7), ops cheatsheet (§8), FAQ (§9), security hardening (§10)
+- `docs/使用说明书.md` — end-user manual
 - `CHANGELOG.md` — developer-facing version history
-- `docs/adr/` — architecture decision records (template: `template.md`)
+- `docs/ADR-*.md` — architecture decision records (template: `docs/template.md`), local-only/untracked
 - `.full-review/` — periodic repo-wide review reports (latest `05-final-report.md`, 86 findings across P0–P3)
 - `release-notes/TEMPLATE.md` — release-notes writing standard
 
