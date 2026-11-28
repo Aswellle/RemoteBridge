@@ -11,18 +11,18 @@
     "clean": "turbo clean"
   },
   "devDependencies": {
-    "@playwright/test": "^1",
+    "@playwright/test": "^1.65.1",
     "@testing-library/jest-dom": "^6",
-    "@testing-library/react": "^16",
-    "@testing-library/user-event": "^14",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.13",
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.0",
     "@vitest/coverage-v8": "^2",
     "msw": "^2",
-    "playwright": "^1.62.1",
+    "playwright": "^1.65.1",
     "turbo": "^1.13.0",
     "typescript": "^5.3.0",
-    "ws": "^8.17.0"
+    "ws": "^8.23.1"
   },
   "packageManager": "pnpm@9.1.0",
   "pnpm": {
@@ -45,7 +45,7 @@
     }
   },
   "dependencies": {
-    "browserslist": "^4.28.7",
-    "caniuse-lite": "^1.0.30001797"
+    "browserslist": "^4.29.6",
+    "caniuse-lite": "^1.0.30001829"
   }
 }

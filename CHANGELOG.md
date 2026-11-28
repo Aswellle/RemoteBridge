@@ -77,6 +77,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Changed
 
+- **依赖补丁更新**：`ws` 8.23.1、`fastify` 5.12.8、`axios` 1.21.1、`drizzle-orm` 0.45.4、
+  `drizzle-kit` 0.31.11、`tsx` 4.23.15、`sonner` 2.0.8、`happy-dom` 20.14.6、
+  `esbuild` 0.28.2、`postcss` 8.5.34、`autoprefixer` 10.7.1、`browserslist` 4.29.6、
+  `caniuse-lite` 1.0.30001829 以及 Playwright/Testing Library 补丁；均为主版本内的
+  补丁或次版本，四端测试、构建与 lint 全部通过
 - **上传并发配额按客户端/会话限制**：全局仍为 5 个并发上传，单个 Client 或 Session
   最多同时占用 3 个，避免一个客户端占满全部槽位后其他客户端只能等待超时释放
 - **传输中心读取真实传输状态**：下载行来自 `activeDownloads`（真实进度/速度/ETA），
