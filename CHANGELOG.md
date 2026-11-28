@@ -10,6 +10,12 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **下载断点续传与完整性校验**：`RESP_DOWNLOAD_READY` 携带 Host 端的强 ETag /
+  Last-Modified（shared `buildFileEtag()`）。连接中断后 Web 端以同一 requestId
+  重新申请一次性资源授权，并用 `Range` + `If-Range` 接着下载；文件大小或 ETag
+  变化时丢弃旧片段从头下载。Relay 与本机文件服务器通过 `shouldHonorIfRange()`
+  在校验器不匹配时忽略 Range 返回完整 200。下载端只有在收满声明字节数后才保存，
+  截断的连接不会再被标记为下载完成
 - **客户端版本上报链路**：Web 端在 WS 握手时通过 `&ver=` 上报自身版本（构建时由
   `next.config.mjs` 从 package.json 注入），Relay 校验后记录在内存连接注册表并在
   `GET /hosts/:hostId/clients` 返回，Host 端据此展示 Web 端版本。不落库（无需迁移），
