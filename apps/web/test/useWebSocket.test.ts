@@ -161,6 +161,26 @@ describe('WebSocketManager', () => {
     expect(store.state.setWsInstance).toHaveBeenCalledWith(ws);
   });
 
+  it('ignores inbound messages larger than the size limit', async () => {
+    mockTicketSuccess();
+    const { manager, store } = createManager();
+    await manager.connect();
+
+    const ws = MockWebSocket.instances[0];
+    ws.onopen?.();
+    store.state.addMessage.mockClear();
+
+    const oversized = JSON.stringify({
+      id: 'big-1',
+      type: 'MSG_TEXT',
+      payload: { content: 'x'.repeat(1024 * 1024) },
+      timestamp: Date.now(),
+    });
+    ws.onmessage?.({ data: oversized } as unknown as MessageEvent);
+
+    expect(store.state.addMessage).not.toHaveBeenCalled();
+  });
+
   it('is idempotent while a connection is open or connecting', async () => {
     mockTicketSuccess();
     const { manager } = createManager();

@@ -56,6 +56,8 @@ export class RelayClient {
         : `${this.config.relayUrl}?type=host`;
       this.ws = new WebSocket(wsUrl, {
         headers: { Authorization: `Bearer ${this.config.hostToken}` },
+        // Host 只接收小型控制消息；上传二进制帧由 Relay 转发，单帧远小于此上限
+        maxPayload: 1024 * 1024,
       });
       this.ws.on('open', () => {
         log.info('已连接到 Relay Server');
