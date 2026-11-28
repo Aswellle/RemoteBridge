@@ -10,6 +10,9 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **文件浏览搜索 / 筛选 / 排序 / 分页**：当前目录内按名称搜索，按文件夹/图片/
+  文档/视频/其他筛选，支持名称、大小、修改时间排序；超过 200 项分页渲染，
+  避免大目录一次挂载上千个节点。切换目录时重置筛选条件
 - **下载断点续传与完整性校验**：`RESP_DOWNLOAD_READY` 携带 Host 端的强 ETag /
   Last-Modified（shared `buildFileEtag()`）。连接中断后 Web 端以同一 requestId
   重新申请一次性资源授权，并用 `Range` + `If-Range` 接着下载；文件大小或 ETag
@@ -31,6 +34,9 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 - **上传并发配额按客户端/会话限制**：全局仍为 5 个并发上传，单个 Client 或 Session
   最多同时占用 3 个，避免一个客户端占满全部槽位后其他客户端只能等待超时释放
+- **传输中心读取真实传输状态**：下载行来自 `activeDownloads`（真实进度/速度/ETA），
+  上传行来自消息列表的 `uploadStatus`/`uploadProgress`，统一展示并可取消。
+  上传在 Host ACK 前最多显示 99%；不再使用与运行时脱节的独立展示状态副本
 - **连接状态面板视觉升级**：原先 6 个同类样式的格子平铺，改为按重要度分组
   （连接 → 客户端 → 版本 → 本机），分组间距 24px / 组内 8px（≥2× 对比）；
   桌面宽度下 2 列排布（标签与值的水平距离由约 740px 收敛到列宽内），
@@ -126,6 +132,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   `test/updater-errors.test.ts`（错误脱敏）、
   `test/upload-paths-ipc.test.ts`（路径回显、打开目录、图标缓存）
 - 桌面端测试 86 → 109
+
+- **全页预览改为经 Relay 代理获取**：此前预览页自行建立同 clientId 的 WebSocket，
+  会覆盖主页面的连接，且 Relay 不向客户端转发文件隧道帧，预览无法完成。现在使用
+  cookie 鉴权的 `/proxy/preview` 流式响应，校验声明字节数后生成 Blob URL
 
 ## [2.0.0] - 2026-09-14
 

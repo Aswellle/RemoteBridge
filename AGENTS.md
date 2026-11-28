@@ -121,14 +121,14 @@ Browser side hand-builds the same layout with `DataView` (no `Buffer` in browser
   store/app-store.ts      Zustand store (AppState) — central client state machine (actively used)
   store/slices/           P1-09 split stores: session, file, preview, message, transfer
   hooks/useWebSocket.ts   WS manager singleton (ticket connect, 401→refresh→retry, close-code handling)
-  hooks/useFileStream.ts  file streaming hook
+  hooks/useFileStream.ts  full-page preview via /proxy/preview (cookie auth; no second WS)
   hooks/usePreview.ts     file preview via proxy Blob URL (Range for >50MB)
   lib/api.ts              axios REST client (withCredentials, 401 deduped refresh)
   lib/download-manager.ts HTTP Range / resume downloader (sole RESP_DOWNLOAD_* consumer)
   lib/transfer/manager.ts WebTransferManager extends BaseTransferManager
   lib/logger.ts           thin console wrapper
   lib/env.ts              environment variable validation
-  components/             FileList, DownloadPanel, Breadcrumb, previews/, ui/
+  components/             FileList (search/filter/sort/paginate via lib/file-browser-view), DownloadPanel, Breadcrumb, previews/, ui/
 ```
 
 ### apps/desktop/src
@@ -263,7 +263,7 @@ Recent fixes covered by tests: PIN atomic consumption (`pin-race.test.ts`), CORS
 
 ### Web (Next.js 15 + Zustand)
 
-- State: `useAppStore` (monolith, actively used) + `store/slices/` (split stores: session/file/preview/message/transfer). WS manager is a separate module singleton (`hooks/useWebSocket.ts`).
+- State: `useAppStore` (monolith, actively used) + `store/slices/` (split stores: session/file/preview/message/transfer). WS manager is a separate module singleton (`hooks/useWebSocket.ts`). The transfer center (`components/TransferCenter.tsx`) renders `buildTransferRows()` (`lib/transfer-view.ts`) from live `activeDownloads` and upload message status; do not wire it back to the unused top-level `store/transfer-store.ts`, which nothing writes to.
 - StrictMode-safe: WS connect must collapse concurrent calls via `connectPromise` dedup.
 - **Preview security (V2):** active content (html/htm/xhtml/svg) must be forced to attachment (`Content-Disposition: attachment; application/octet-stream`), never inline preview. All preview/download responses include `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Preview responses add `Content-Security-Policy: sandbox`.
 - No `middleware.ts` — security headers centralized in `next.config.mjs` via `headers()`.

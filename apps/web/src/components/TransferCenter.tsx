@@ -1,40 +1,74 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
   CheckCircle,
   XCircle,
-  Loader2,
   X,
   Trash2,
   HardDrive,
 } from 'lucide-react';
-import { useTransferStore } from '@/store/transfer-store';
-import { formatFileSize } from '@remotebridge/shared';
+import { WSMessageType, formatFileSize } from '@remotebridge/shared';
+import { useAppStore } from '@/store/app-store';
+import { cancelDownload } from '@/lib/download-manager';
+import { buildTransferRows, isActiveTransfer, type TransferRow } from '@/lib/transfer-view';
 
-// ===== Transfer Center Component =====
+// ===== 传输中心 =====
+// 数据全部来自 useAppStore 的真实运行时状态：下载看 activeDownloads，
+// 上传看消息列表里的 uploadStatus/uploadProgress。这里不再维护第二份传输状态。
 
 export default function TransferCenter() {
-  const { transfers, stats, cancelTransfer, clearCompleted } = useTransferStore();
+  const activeDownloads = useAppStore((s) => s.activeDownloads);
+  const messages = useAppStore((s) => s.messages);
+  const clearCompletedDownloads = useAppStore((s) => s.clearCompletedDownloads);
+
   const [activeTab, setActiveTab] = useState<'all' | 'downloading' | 'uploading' | 'completed'>('all');
 
-  const transferList = Object.values(transfers);
+  const rows = useMemo(
+    () => buildTransferRows(activeDownloads, messages),
+    [activeDownloads, messages],
+  );
 
-  const filtered = transferList.filter((t) => {
+  const activeRows = rows.filter(isActiveTransfer);
+  const completedRows = rows.filter(
+    (row) => row.status === 'completed' || row.status === 'cancelled' || row.status === 'error',
+  );
+  const completedDownloads = activeDownloads.filter((d) => d.status === 'completed').length;
+
+  const filtered = rows.filter((row) => {
     if (activeTab === 'all') return true;
-    if (activeTab === 'downloading') return t.kind === 'download' && (t.status === 'pending' || t.status === 'streaming');
-    if (activeTab === 'uploading') return t.kind === 'upload' && (t.status === 'pending' || t.status === 'streaming');
-    if (activeTab === 'completed') return t.status === 'completed' || t.status === 'cancelled' || t.status === 'error';
-    return true;
+    if (activeTab === 'downloading') return row.kind === 'download' && isActiveTransfer(row);
+    if (activeTab === 'uploading') return row.kind === 'upload' && isActiveTransfer(row);
+    return row.status === 'completed' || row.status === 'cancelled' || row.status === 'error';
   });
 
-  // Latest first
-  const sorted = [...filtered].sort((a, b) => b.startedAt - a.startedAt);
+  const totalBytes = rows.reduce((sum, row) => sum + row.transferredBytes, 0);
+  const speeds = activeRows.filter((row) => row.speed > 0);
+  const averageSpeed = speeds.length > 0
+    ? speeds.reduce((sum, row) => sum + row.speed, 0) / speeds.length
+    : 0;
 
-  const activeCount = stats.activeTransfers;
-  const completedCount = stats.completedTransfers;
+  const handleCancel = (row: TransferRow) => {
+    if (row.kind === 'download') {
+      cancelDownload(row.id);
+      return;
+    }
+
+    const { wsInstance, sessionId, updateFileMessage } = useAppStore.getState();
+    if (wsInstance && wsInstance.readyState === WebSocket.OPEN) {
+      wsInstance.send(JSON.stringify({
+        id: crypto.randomUUID(),
+        type: WSMessageType.UPLOAD_CANCEL,
+        payload: { uploadId: row.id, reason: 'user_cancel' },
+        timestamp: Date.now(),
+        sessionId: sessionId || undefined,
+      }));
+    }
+    // Host 会用 RESP_UPLOAD_ERROR 收尾；先回写错误，避免断线时行一直显示进行中
+    updateFileMessage(row.id, { uploadStatus: 'error' });
+  };
 
   return (
     <div className="bg-card rounded-lg shadow-lg flex flex-col h-full">
@@ -43,17 +77,17 @@ export default function TransferCenter() {
         <div className="flex items-center gap-2">
           <HardDrive className="w-5 h-5 text-primary" />
           <h3 className="font-semibold text-foreground">传输中心</h3>
-          {activeCount > 0 && (
+          {activeRows.length > 0 && (
             <span className="px-2 py-0.5 text-xs bg-primary/10 text-primary rounded-full">
-              {activeCount} 进行中
+              {activeRows.length} 进行中
             </span>
           )}
         </div>
-        {completedCount > 0 && (
+        {completedDownloads > 0 && (
           <button
-            onClick={clearCompleted}
+            onClick={clearCompletedDownloads}
             className="flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-secondary rounded transition-colors"
-            title="清除已完成"
+            title="清除已完成的下载记录"
           >
             <Trash2 className="w-3 h-3" />
             清除已完成
@@ -64,10 +98,10 @@ export default function TransferCenter() {
       {/* Tabs */}
       <div className="px-4 py-2 border-b border-border flex gap-1 overflow-x-auto">
         {([
-          { key: 'all', label: '全部', count: stats.totalTransfers },
-          { key: 'downloading', label: '下载', count: transferList.filter((t) => t.kind === 'download' && (t.status === 'streaming' || t.status === 'pending')).length },
-          { key: 'uploading', label: '上传', count: transferList.filter((t) => t.kind === 'upload' && (t.status === 'streaming' || t.status === 'pending')).length },
-          { key: 'completed', label: '已完成', count: completedCount },
+          { key: 'all', label: '全部', count: rows.length },
+          { key: 'downloading', label: '下载', count: rows.filter((row) => row.kind === 'download' && isActiveTransfer(row)).length },
+          { key: 'uploading', label: '上传', count: rows.filter((row) => row.kind === 'upload' && isActiveTransfer(row)).length },
+          { key: 'completed', label: '已完成', count: completedRows.length },
         ] as const).map((tab) => (
           <button
             key={tab.key}
@@ -88,18 +122,18 @@ export default function TransferCenter() {
 
       {/* Transfer List */}
       <div className="flex-1 overflow-auto">
-        {sorted.length === 0 ? (
+        {filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-48 text-muted-foreground">
             <HardDrive className="w-12 h-12 mb-2 opacity-30" />
             <p className="text-sm">暂无传输任务</p>
           </div>
         ) : (
           <div className="divide-y divide-border">
-            {sorted.map((transfer) => (
+            {filtered.map((row) => (
               <TransferItem
-                key={transfer.id}
-                transfer={transfer}
-                onCancel={() => cancelTransfer(transfer.id)}
+                key={`${row.kind}-${row.id}`}
+                transfer={row}
+                onCancel={() => handleCancel(row)}
               />
             ))}
           </div>
@@ -107,11 +141,11 @@ export default function TransferCenter() {
       </div>
 
       {/* Footer Stats */}
-      {stats.totalTransfers > 0 && (
+      {rows.length > 0 && (
         <div className="px-4 py-2 border-t border-border text-xs text-muted-foreground flex items-center justify-between">
-          <span>总传输: {formatFileSize(stats.totalBytesTransferred)}</span>
-          {stats.averageSpeed > 0 && (
-            <span>平均速度: {formatSpeed(stats.averageSpeed)}</span>
+          <span>总传输: {formatFileSize(totalBytes)}</span>
+          {averageSpeed > 0 && (
+            <span>平均速度: {formatSpeed(averageSpeed)}</span>
           )}
         </div>
       )}
@@ -122,25 +156,13 @@ export default function TransferCenter() {
 // ===== Transfer Item Component =====
 
 interface TransferItemProps {
-  transfer: {
-    id: string;
-    kind: 'download' | 'upload' | 'preview';
-    fileName: string;
-    fileSize: number;
-    transferredBytes: number;
-    status: string;
-    progress: number;
-    speed: number;
-    eta: number;
-    error?: string;
-    startedAt: number;
-  };
+  transfer: TransferRow;
   onCancel: () => void;
 }
 
 function TransferItem({ transfer, onCancel }: TransferItemProps) {
   const isDownloading = transfer.kind === 'download';
-  const isActive = transfer.status === 'streaming' || transfer.status === 'pending';
+  const isActive = isActiveTransfer(transfer);
   const isCompleted = transfer.status === 'completed';
   const isError = transfer.status === 'error';
   const isCancelled = transfer.status === 'cancelled';
