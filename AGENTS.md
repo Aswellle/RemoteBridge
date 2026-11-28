@@ -128,7 +128,7 @@ Browser side hand-builds the same layout with `DataView` (no `Buffer` in browser
   lib/transfer/manager.ts WebTransferManager extends BaseTransferManager
   lib/logger.ts           thin console wrapper
   lib/env.ts              environment variable validation
-  components/             FileList, DownloadPanel, Breadcrumb, previews/, ui/
+  components/             FileList (search/filter/sort/paginate via lib/file-browser-view), DownloadPanel, Breadcrumb, previews/, ui/
 ```
 
 ### apps/desktop/src
@@ -263,7 +263,7 @@ Recent fixes covered by tests: PIN atomic consumption (`pin-race.test.ts`), CORS
 
 ### Web (Next.js 15 + Zustand)
 
-- State: `useAppStore` (monolith, actively used) + `store/slices/` (split stores: session/file/preview/message/transfer). WS manager is a separate module singleton (`hooks/useWebSocket.ts`).
+- State: `useAppStore` (monolith, actively used) + `store/slices/` (split stores: session/file/preview/message/transfer). WS manager is a separate module singleton (`hooks/useWebSocket.ts`). The transfer center (`components/TransferCenter.tsx`) renders `buildTransferRows()` (`lib/transfer-view.ts`) from live `activeDownloads` and upload message status; do not wire it back to the unused top-level `store/transfer-store.ts`, which nothing writes to.
 - StrictMode-safe: WS connect must collapse concurrent calls via `connectPromise` dedup.
 - **Preview security (V2):** active content (html/htm/xhtml/svg) must be forced to attachment (`Content-Disposition: attachment; application/octet-stream`), never inline preview. All preview/download responses include `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Preview responses add `Content-Security-Policy: sandbox`.
 - No `middleware.ts` — security headers centralized in `next.config.mjs` via `headers()`.
