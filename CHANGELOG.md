@@ -67,6 +67,9 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **上传方向端到端背压**：Web 端发送分块前等待 `bufferedAmount` 降到 4MB 以下，
+  30 秒未释放则明确失败并发送 `UPLOAD_CANCEL`；Relay 在 Host 发送缓冲超过 8MB 时
+  以 4009 断开 Client，避免内存随慢 Host 无限增长；传输中心取消后发送循环立即停止
 - **传输状态机终态不可逆**：`BaseTransferManager` 的 `markStreaming`/`recordBytes`/
   `complete`/`fail` 在 `COMPLETED`/`FAILED`/`CANCELLED` 后不再改变状态或字节数，
   重复 `begin` 也不会覆盖已有记录；终态记录按上限淘汰，避免长期运行无限累积
