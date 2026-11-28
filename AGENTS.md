@@ -233,12 +233,22 @@ pnpm --filter @remotebridge/<pkg> test:watch
 
 Only the **shared** package enforces coverage thresholds (v8: statements 65, branches 70, functions 80, lines 65). CI runs coverage for shared; server/web/desktop have no coverage gates.
 
-|server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime, file-tunnel-lifecycle, relay-upload-backpressure, refresh-rotation, refresh-rotation-flow|153|
+|server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime, file-tunnel-lifecycle, file-tunnel-chaos, relay-upload-backpressure, soak-backpressure (opt-in), refresh-rotation, refresh-rotation-flow|158 (+1 skipped soak)|
 |web|useWebSocket (reconnect, revoke, backoff), stores, preview-threshold, transfer-manager, download-manager, transfer-view, preview-stream, file-browser-view, file-selection, upload-negotiation, upload-plan, file-hash, upload-retry, upload-resume-store, share-file, app-store-disconnect, send-backpressure|135|
 |desktop|file-server, handlers, path-guard, path-guard-v2, path-guard-symlink, upload-atomic, upload-streaming, upload-quota, upload-conflicts, upload-integrity, upload-resume, upload-restart-resume, range-validation, token-manager, file-tunnel, audit-log|162|
 |shared|security, file-tunnel-codec, file-utils, protocol-schemas (V2), range-validation (V2), transfer-manager, transfer-manager-property, sha256|232|
 
 Recent fixes covered by tests: PIN atomic consumption (`pin-race.test.ts`), CORS whitelist (`cors-whitelist.test.ts`), upload quota enforcement (`upload-quota.test.ts`), path-guard symlink resolution (`path-guard-symlink.test.ts`), proxy rate limiting (`proxy-ratelimit.test.ts`), clientid validation (`clientid-validation.test.ts`), session lifetime expiry (`session-lifetime.test.ts`).
+
+### Backpressure soak (opt-in)
+
+`test/soak-backpressure.test.ts` is skipped unless `RB_SOAK=1`. Each cycle pauses a fake Host's socket, streams 256 KB upload frames until the relay enforces its 8 MB host buffer (client closed with 4008/4009), then samples `/health.memory`. Run:
+
+```bash
+RB_SOAK=1 RB_SOAK_CYCLES=50 pnpm --filter @remotebridge/server exec vitest run test/soak-backpressure.test.ts
+```
+
+A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB × cycles).
 ---
 
 ## Code Conventions & Patterns
