@@ -97,6 +97,8 @@ async function registerRoutes() {
       transfers: {
         active: transferRegistry.activeCount(),
       },
+      // 用于运维监控与背压 soak 测试；不包含用户数据
+      memory: process.memoryUsage(),
     };
   });
 

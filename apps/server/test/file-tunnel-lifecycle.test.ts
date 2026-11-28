@@ -5,6 +5,7 @@ import {
   beginFileTransfer,
   cancelFileTransfer,
   cancelTransfersBySession,
+  failTransfersByHost,
   getFileTransfer,
   resetFileTransfersForTests,
   resolveFileTunnelBinaryFrame,
@@ -24,10 +25,11 @@ function begin(
   transferId: string,
   sessionId = 's1',
   idleTimeoutMs = 30_000,
+  hostId = 'h1',
 ) {
   const onChunk = vi.fn();
   const onError = vi.fn();
-  beginFileTransfer(transferId, { onChunk, onError }, idleTimeoutMs, sessionId, 'h1', 'c1');
+  beginFileTransfer(transferId, { onChunk, onError }, idleTimeoutMs, sessionId, hostId, 'c1');
   return { onChunk, onError };
 }
 
@@ -179,5 +181,25 @@ describe('file tunnel lifecycle', () => {
     expect(onChunk).toHaveBeenCalledTimes(1);
     expect(onError).not.toHaveBeenCalled();
     expect(transferRegistry.get('t-binary')?.state).toBe(TransferState.COMPLETED);
+  });
+
+  it('fails only the disconnected host\'s active downloads', () => {
+    const first = begin('t-host-a', 's1', 30_000, 'h1');
+    const second = begin('t-host-b', 's1', 30_000, 'h1');
+    const otherHost = begin('t-other-host', 's1', 30_000, 'h2');
+
+    expect(failTransfersByHost('h1')).toBe(2);
+
+    expect(first.onError).toHaveBeenCalledTimes(1);
+    expect(second.onError).toHaveBeenCalledTimes(1);
+    expect(otherHost.onError).not.toHaveBeenCalled();
+
+    expect(getFileTransfer('t-host-a')).toBeUndefined();
+    expect(getFileTransfer('t-host-b')).toBeUndefined();
+    expect(getFileTransfer('t-other-host')).toBeTruthy();
+
+    const record = transferRegistry.get('t-host-a');
+    expect(record?.state).toBe(TransferState.FAILED);
+    expect(record?.errorCode).toBe('HOST_DISCONNECTED');
   });
 });

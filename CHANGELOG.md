@@ -95,6 +95,9 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **Host 断线时下载隧道立即失败**：Relay 此前只清理待处理请求，正在经隧道回传的
+  下载会一直等到 30 秒空闲超时；现在 Host 断开时按 hostId 统一结束本地隧道与
+  统一注册表（`HOST_DISCONNECTED`），HTTP 代理立即销毁响应
 - **上传方向端到端背压**：Web 端发送分块前等待 `bufferedAmount` 降到 4MB 以下，
   30 秒未释放则明确失败并发送 `UPLOAD_CANCEL`；Relay 在 Host 发送缓冲超过 8MB 时
   以 4009 断开 Client，避免内存随慢 Host 无限增长；传输中心取消后发送循环立即停止
@@ -182,6 +185,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Tests
 
+- 新增 `test/file-tunnel-chaos.test.ts`：真实 Relay + HTTP 代理下验证 Host 中途断开、
+  Host 读错误、客户端中断通知 Host、连续故障后仍可正常下载
+- 新增可选 `test/soak-backpressure.test.ts`（`RB_SOAK=1`）：50 轮暂停读取的 Host
+  触发 8MB 背压上限后，Relay RSS 83.4MB → 118.2MB（有界）；
+  `/health` 同时返回 `memory` 便于运维与 soak 采样
 - 新增 `test/local-relay-probe.test.ts`（端口探测：复用/占用/空闲/并发）、
   `test/logs-security.test.ts`（401 轮换重试与友好提示）、
   `test/updater-errors.test.ts`（错误脱敏）、

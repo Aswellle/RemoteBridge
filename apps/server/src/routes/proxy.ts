@@ -381,13 +381,20 @@ async function proxyFileRequest(
 }
 
 // ===== 代理路由 =====
+// 测试环境可放宽限流（RL_PROXY_MAX），生产默认 10/min；proxy-ratelimit 测试
+// 使用未设置该变量的独立 relay，仍验证真实默认值。
+const PROXY_RATE_MAX = (() => {
+  const parsed = Number(process.env.RL_PROXY_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 10;
+})();
+
 export async function proxyRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.get<{ Params: { sessionId: string }; Querystring: { filePath: string } }>(
     '/proxy/download/:sessionId',
     {
       config: {
         rateLimit: {
-          max: 10,
+          max: PROXY_RATE_MAX,
           timeWindow: '1 minute',
         },
       },
@@ -400,7 +407,7 @@ export async function proxyRoutes(fastify: FastifyInstance): Promise<void> {
     {
       config: {
         rateLimit: {
-          max: 10,
+          max: PROXY_RATE_MAX,
           timeWindow: '1 minute',
         },
       },
