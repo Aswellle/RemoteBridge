@@ -105,7 +105,7 @@ function loadPersistedSession(): {
 }
 
 // ===== 应用状态接口 =====
-interface AppState {
+export interface AppState {
   // 连接状态
   connectionStatus: 'disconnected' | 'connecting' | 'connected' | 'error';
   hostInfo: HostInfo | null;
