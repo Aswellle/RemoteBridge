@@ -38,6 +38,7 @@ All four packages share protocol types from `@remotebridge/shared`.
 - Path allowlist (user config) + system-sensitive-blocklist (`security.ts`); blacklist checked BEFORE whitelist
 - One-time UUID download tokens bound to `clientId`, 30 min TTL, SQLite-persisted
 - Access/refresh JWTs signed with **independent** keys; refresh token has `use:'refresh'` claim (rejected on WS)
+- **Refresh rotation:** sessions carry `refresh_version` + `refresh_rotated_at`; refresh tokens embed `ver`. Successful refresh bumps the version and issues a new token; an older version is accepted only one step behind within a 10 s grace window (concurrent tabs) and otherwise treated as replay → session revoked, transfers cancelled, resources invalidated, client WS disconnected (`REFRESH_TOKEN_REUSED`). Body-path refresh returns the new refresh token; cookie-path rotates Set-Cookie
 - WS auth via 30 s single-use ticket (`GET /auth/ws-ticket`) so tokens never appear in URLs (ADR `httponly-cookie-token-design.md`)
 - Electron renderer: `sandbox: true`, strict CSP, sandboxed iframe for PDF preview
 - Opaque `resourceId` registry (30 min TTL) so `filePath` never appears in URLs
@@ -232,7 +233,7 @@ pnpm --filter @remotebridge/<pkg> test:watch
 
 Only the **shared** package enforces coverage thresholds (v8: statements 65, branches 70, functions 80, lines 65). CI runs coverage for shared; server/web/desktop have no coverage gates.
 
-|server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime, file-tunnel-lifecycle, relay-upload-backpressure|142|
+|server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime, file-tunnel-lifecycle, relay-upload-backpressure, refresh-rotation, refresh-rotation-flow|153|
 |web|useWebSocket (reconnect, revoke, backoff), stores, preview-threshold, transfer-manager, download-manager, transfer-view, preview-stream, file-browser-view, upload-negotiation, upload-plan, share-file, app-store-disconnect, send-backpressure|105|
 |desktop|file-server, handlers, path-guard, path-guard-v2, path-guard-symlink, upload-atomic, upload-streaming, upload-quota, upload-conflicts, range-validation, token-manager, file-tunnel, audit-log|144|
 |shared|security, file-tunnel-codec, file-utils, protocol-schemas (V2), range-validation (V2), transfer-manager, transfer-manager-property|193|

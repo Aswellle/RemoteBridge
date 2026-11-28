@@ -10,6 +10,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **Refresh token 轮换与重放检测**：`sessions` 新增 `refresh_version`/`refresh_rotated_at`，
+  refresh token 携带版本号；每次成功刷新版本 +1 并签发新 token。旧版本仅在 10 秒宽限期
+  内按并发刷新接受（多标签页），其余情况视为重放：吊销会话、取消传输、失效资源句柄并
+  断开现有 WebSocket；body 刷新路径同时返回新的 refresh token。旧 token（无版本声明）
+  按版本 0 兼容一次轮换
 - **PWA 安装与静态缓存**：新增 `manifest.webmanifest`、192/512/180 图标与 Service Worker。
   Service Worker 只缓存同源的 `/_next/static/` 与 `/icons/`，不缓存 `/api/*`、`/proxy/*`、
   HTML/RSC 或跨源响应；退出会话时清空 CacheStorage，避免共享设备复用旧资源
