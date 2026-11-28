@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { FolderOpen, Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
 import FilePreview from '@/components/previews/FilePreview';
 import TransferCenter from '@/components/TransferCenter';
 import FileList from '@/components/FileList';
@@ -12,7 +13,7 @@ import { useWebSocket } from '@/hooks/useWebSocket';
 import { FileEntry } from '@remotebridge/shared';
 
 export default function FilesPage() {
-  const { connectionStatus, sessionId, currentPath, dirEntries, isLoadingDir, listDir, listAllowed } = useAppStore();
+  const { connectionStatus, sessionId, currentPath, dirEntries, isLoadingDir, listDir, listAllowed, requestDownload } = useAppStore();
   const { connect } = useWebSocket();
   const [previewFile, setPreviewFile] = useState<{
     path: string;
@@ -45,6 +46,14 @@ export default function FilesPage() {
       name: entry.name,
       extension: entry.extension,
     });
+  };
+
+  // 批量下载：每个文件各走一次真实下载授权请求，进度统一进入传输中心
+  const handleBulkDownload = (entries: FileEntry[]) => {
+    for (const entry of entries) {
+      requestDownload(entry.path);
+    }
+    toast.success('已加入下载队列', { description: `${entries.length} 个文件` });
   };
 
   // 面包屑导航（__ALLOWED_ROOT__ 表示回到共享目录列表）
@@ -90,6 +99,7 @@ export default function FilesPage() {
                 entries={dirEntries}
                 onDirClick={handleDirClick}
                 onFileClick={handleFileClick}
+                onBulkDownload={handleBulkDownload}
                 isRootView={!currentPath}
               />
             )}

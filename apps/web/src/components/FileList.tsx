@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Folder, File, FileText, FileCode, FileImage, FileVideo, FileAudio, FileArchive, FileSpreadsheet, FileKey, FileType, FolderOpen, Eye, Download, Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { FileEntry } from '@remotebridge/shared';
@@ -12,6 +12,11 @@ import {
   type FileTypeFilter,
   type SortDirection,
 } from '@/lib/file-browser-view';
+import {
+  MAX_BULK_DOWNLOAD,
+  toggleAllSelected,
+  toggleSelected,
+} from '@/lib/file-selection';
 
 const PAGE_SIZE = 200;
 
@@ -19,6 +24,8 @@ interface FileListProps {
   entries: FileEntry[];
   onDirClick: (path: string) => void;
   onFileClick: (entry: FileEntry) => void;
+  /** 批量下载用户勾选的文件（由页面负责发起真实下载请求） */
+  onBulkDownload?: (entries: FileEntry[]) => void;
   loading?: boolean;
   /** 当前展示的是白名单根目录列表（无 currentPath），用于显示权限徽章 */
   isRootView?: boolean;
@@ -48,12 +55,18 @@ function getFileLucideIcon(extension?: string) {
   return File;
 }
 
-export default function FileList({ entries, onDirClick, onFileClick, loading, isRootView }: FileListProps) {
+export default function FileList({ entries, onDirClick, onFileClick, onBulkDownload, loading, isRootView }: FileListProps) {
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<FileTypeFilter>('all');
   const [sortKey, setSortKey] = useState<FileSortKey>('name');
   const [sortDir, setSortDir] = useState<SortDirection>('asc');
   const [page, setPage] = useState(0);
+  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
+
+  // 目录切换（父组件用 key 重建）或列表刷新时清空选择，避免下载到上一目录的路径
+  useEffect(() => {
+    setSelectedPaths(new Set());
+  }, [entries]);
 
   // 目录在前，组内按所选字段排序；搜索/筛选后再分页，避免一次渲染上千行
   const visibleEntries = useMemo(
@@ -61,6 +74,26 @@ export default function FileList({ entries, onDirClick, onFileClick, loading, is
     [entries, query, sortKey, sortDir, typeFilter],
   );
   const paged = useMemo(() => paginate(visibleEntries, page, PAGE_SIZE), [visibleEntries, page]);
+  const selectableFiles = useMemo(
+    () => paged.items.filter((entry) => entry.type === 'file'),
+    [paged.items],
+  );
+  const selectedEntries = useMemo(
+    () => visibleEntries.filter((entry) => entry.type === 'file' && selectedPaths.has(entry.path)),
+    [visibleEntries, selectedPaths],
+  );
+
+  const toggleOne = (entry: FileEntry) => {
+    setSelectedPaths((current) => toggleSelected(current, entry.path));
+  };
+  const toggleAll = () => {
+    setSelectedPaths((current) => toggleAllSelected(current, selectableFiles.map((entry) => entry.path)));
+  };
+  const downloadSelected = () => {
+    if (!onBulkDownload || selectedEntries.length === 0) return;
+    onBulkDownload(selectedEntries);
+    setSelectedPaths(new Set());
+  };
 
   const changeQuery = (value: string) => { setQuery(value); setPage(0); };
   const changeTypeFilter = (value: FileTypeFilter) => { setTypeFilter(value); setPage(0); };
@@ -154,6 +187,36 @@ export default function FileList({ entries, onDirClick, onFileClick, loading, is
         </select>
       </div>
 
+      {/* 批量下载：仅文件可勾选，最多 20 个，避免一次占用过多 Host 资源句柄 */}
+      {onBulkDownload && selectableFiles.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-2 border-t border-border bg-card/40 text-sm">
+          <label className="flex items-center gap-2 text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={selectableFiles.length > 0 && selectableFiles.every((entry) => selectedPaths.has(entry.path))}
+              onChange={toggleAll}
+              aria-label="全选本页文件"
+              className="h-4 w-4 accent-primary"
+            />
+            全选本页文件
+          </label>
+          <div className="flex items-center gap-2">
+            {selectedPaths.size >= MAX_BULK_DOWNLOAD && (
+              <span className="text-xs text-muted-foreground">最多选择 {MAX_BULK_DOWNLOAD} 个</span>
+            )}
+            <button
+              type="button"
+              onClick={downloadSelected}
+              disabled={selectedEntries.length === 0}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-white text-xs font-medium rounded-lg transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              下载选中 ({selectedEntries.length})
+            </button>
+          </div>
+        </div>
+      )}
+
       {visibleEntries.length === 0 ? (
         <div className="text-center py-12 text-muted-foreground">
           <Search className="w-10 h-10 mx-auto mb-2 text-muted-foreground" />
@@ -184,6 +247,9 @@ export default function FileList({ entries, onDirClick, onFileClick, loading, is
               onDirClick={onDirClick}
               onFileClick={onFileClick}
               isRootView={isRootView}
+              selected={selectedPaths.has(entry.path)}
+              selectionDisabled={!selectedPaths.has(entry.path) && selectedPaths.size >= MAX_BULK_DOWNLOAD}
+              onToggleSelected={toggleOne}
             />
           ))}
 
@@ -222,9 +288,20 @@ interface FileRowProps {
   onDirClick: (path: string) => void;
   onFileClick: (entry: FileEntry) => void;
   isRootView?: boolean;
+  selected?: boolean;
+  selectionDisabled?: boolean;
+  onToggleSelected?: (entry: FileEntry) => void;
 }
 
-function FileRow({ entry, onDirClick, onFileClick, isRootView }: FileRowProps) {
+function FileRow({
+  entry,
+  onDirClick,
+  onFileClick,
+  isRootView,
+  selected = false,
+  selectionDisabled = false,
+  onToggleSelected,
+}: FileRowProps) {
   const isDir = entry.type === 'dir';
   const IconComponent = isDir ? Folder : getFileLucideIcon(entry.extension);
   const category = isDir ? null : getFileCategory(entry.extension);
@@ -257,6 +334,20 @@ function FileRow({ entry, onDirClick, onFileClick, isRootView }: FileRowProps) {
     >
       {/* 名称 */}
       <div className={`${isRootView ? 'col-span-11 md:col-span-5' : 'col-span-11 md:col-span-6'} flex items-center min-w-0`}>
+        {!isDir && onToggleSelected ? (
+          <input
+            type="checkbox"
+            checked={selected}
+            disabled={selectionDisabled}
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+            onChange={() => onToggleSelected(entry)}
+            aria-label={`选择 ${entry.name}`}
+            className="w-4 h-4 mr-2 flex-shrink-0 accent-primary cursor-pointer disabled:cursor-not-allowed"
+          />
+        ) : (
+          <span className="w-4 mr-2 flex-shrink-0" aria-hidden="true" />
+        )}
         <IconComponent className={`w-5 h-5 mr-3 flex-shrink-0 ${iconColor}`} />
         <span className={`truncate ${isDir ? 'text-primary hover:underline' : 'text-foreground'}`}>
           {entry.name}
