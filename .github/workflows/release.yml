@@ -38,6 +38,9 @@ jobs:
       - name: Build shared package
         run: pnpm --filter @remotebridge/shared build
 
+      - name: Lint all packages
+        run: pnpm lint
+
       - name: Typecheck
         run: |
           pnpm --filter @remotebridge/shared exec tsc --noEmit

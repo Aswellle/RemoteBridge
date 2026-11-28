@@ -1,10 +1,10 @@
-import { app, BrowserWindow, Tray } from 'electron';
+import { BrowserWindow, Tray } from 'electron';
 import path from 'path';
 import { config } from './config/store';
 
 // ===== 导出的窗口实例 =====
 let mainWindow: BrowserWindow | null = null;
-let trayRef: Tray | null = null;
+let _trayRef: Tray | null = null;
 
 // 用于最小化到托盘的状态标记
 let isQuitting = false;
@@ -166,5 +166,5 @@ export function getMainWindow(): BrowserWindow | null {
 
 // ===== 设置托盘引用（供窗口管理使用） =====
 export function setTrayRef(tray: Tray): void {
-  trayRef = tray;
+  _trayRef = tray;
 }

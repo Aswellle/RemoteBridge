@@ -1,16 +1,13 @@
 // 必须最先加载 — 为 Electron 拦截 better-sqlite3 的 native 模块路径
 import './electron-binding';
 
-import { app, BrowserWindow, ipcMain, Notification, Menu } from 'electron';
-import * as nodeOs from 'os';
+import { app, BrowserWindow, Menu } from 'electron';
 import { createWindow, getMainWindow, setAppQuitting } from './window';
-import { initTray, updateTrayStatus } from './tray';
-import { getRelayClient } from './ws-client/client';
+import { initTray } from './tray';
 import { startFileServer, stopFileServer, isFileServerRunning } from './file-server/server';
 import { cleanExpiredTokens } from './file-server/token-manager';
 import { config } from './config/store';
-import db, { initDatabase } from './db/client';
-import axios from 'axios';
+import { initDatabase } from './db/client';
 import log from './logger';
 // 全局 uncaughtException 处理统一由 logger.ts 负责（EPIPE 静默忽略、其余写入日志），
 // 此处不再重复注册：多个 handler 会互相覆盖，且在此 re-throw 会让主进程无痕退出。

@@ -63,6 +63,15 @@ async function tunnelFromHost(
 ): Promise<void> {
   const token = new URL(hostUrl).searchParams.get('token');
   if (!token) {
+    // 正常流程不会走到这里：RESP_*_READY 必须带令牌 URL。缺少令牌时
+    // 无法向 Host 发起 CMD_FETCH_FILE，直接以 502 结束，避免后续空指针。
+    reply.code(502).send({
+      success: false,
+      data: null,
+      error: { code: 'PROXY_ERROR', message: '主机返回的文件地址缺少令牌' },
+      timestamp: Date.now(),
+    });
+    return;
   }
   const range = parseRangeHeader(rangeHeader);
   const corsHdrs = corsHeadersFor(origin);

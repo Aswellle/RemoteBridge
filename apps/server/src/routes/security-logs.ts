@@ -7,7 +7,7 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { db } from '../db/client';
 import { securityLogs } from '../db/schema';
-import { eq, and, or, desc, like, gte, lte, count, sql } from 'drizzle-orm';
+import { eq, and, or, desc, gte, lte, count } from 'drizzle-orm';
 import { verifyAccessToken, verifyHostToken, extractTokenFromHeader, extractTokenFromRequest } from '../utils/jwt';
 import type { ApiResponse, SecurityLog, AccessLog } from '@remotebridge/shared';
 

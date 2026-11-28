@@ -5,7 +5,6 @@
  * extend this class and wire up transport-specific behavior via hooks.
  */
 
-import { randomUUID } from 'node:crypto';
 import {
   ITransferManager,
   TransferRecord,

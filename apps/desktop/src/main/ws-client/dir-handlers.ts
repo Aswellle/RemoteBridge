@@ -1,18 +1,15 @@
 import { WSMessageType, getFileCategory, isPreviewableFile } from '@remotebridge/shared';
-import type { CmdListDirPayload, CmdRequestDownloadPayload, CmdRequestPreviewPayload } from '@remotebridge/shared';
 import { BrowserWindow } from 'electron';
 import { getRelayClient } from './client';
 import db from '../db/client';
 import { validatePath } from '../security/path-guard';
 import { logAccess } from '../security/audit-logger';
-import { createDownloadToken, validateDownloadToken, markTokenUsed } from '../file-server/token-manager';
+import { createDownloadToken } from '../file-server/token-manager';
 import { getFileServerPort } from '../file-server/server';
 import fs from 'fs/promises';
 import path from 'path';
 import log from '../logger';
 
-// Relay 保证注入 clientId/sessionId，但 shared 类型中为可选 — 此处收紧为必填
-type RequireRouting<T> = T & { clientId: string; sessionId: string };
 // ===== 白名单目录缓存（CQ-M5/PERF-M4）=====
 // 每次 WS 消息都调一次同步 SQLite 查询开销过大；用 10s TTL 缓存，
 // dir 变更时由 ipc/dirs.ts 调 invalidateAllowedDirsCache() 主动失效。
@@ -52,7 +49,7 @@ function withRouting(payload: Record<string, unknown>, req: { clientId?: string;
 }
 
 // ===== 设置目录浏览 WS 处器 =====
-export function setupDirWsHandlers(mainWindow: BrowserWindow | null): void {
+export function setupDirWsHandlers(_mainWindow: BrowserWindow | null): void {
   const client = getRelayClient();
   if (!client) return;
 

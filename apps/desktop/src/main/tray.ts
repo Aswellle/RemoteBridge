@@ -1,7 +1,6 @@
-import { Tray, Menu, nativeImage, BrowserWindow, app } from 'electron';
+import { Tray, Menu, nativeImage, app } from 'electron';
 import path from 'path';
 import { getMainWindow, setAppQuitting } from './window';
-import { getRelayClient } from './ws-client/client';
 
 let tray: Tray | null = null;
 
