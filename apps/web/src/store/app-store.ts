@@ -175,6 +175,8 @@ interface AppState {
   listAllowed: () => void;
   listDir: (path: string) => void;
   requestDownload: (filePath: string) => void;
+  /** 以原 downloadId 作为 requestId 重新申请下载授权，用于断点续传 */
+  requestDownloadResume: (downloadId: string) => boolean;
   requestPreview: (filePath: string) => void;
   loadMessageHistory: (sessionId: string, page?: number) => Promise<void>;
 }
@@ -567,6 +569,31 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
 
     wsInstance.send(JSON.stringify(message));
+  },
+
+  // 断点续传：复用原 downloadId 作为 requestId，新的 RESP_DOWNLOAD_READY
+  // 仍由同一下载记录消费；文件路径只取自已记录的状态，不接受外部覆盖
+  requestDownloadResume: (downloadId) => {
+    const { wsInstance, sessionId, activeDownloads } = get();
+    const download = activeDownloads.find((d) => d.id === downloadId);
+    if (!download) return false;
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return false;
+
+    const message: WSMessage = {
+      id: crypto.randomUUID(),
+      type: WSMessageType.CMD_REQUEST_DOWNLOAD,
+      payload: {
+        filePath: download.filePath,
+        requestId: downloadId,
+        clientId: getOrCreateClientId(),
+        sessionId: sessionId || undefined,
+      },
+      timestamp: Date.now(),
+      sessionId: sessionId || undefined,
+    };
+
+    wsInstance.send(JSON.stringify(message));
+    return true;
   },
 
 
