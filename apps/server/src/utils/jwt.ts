@@ -23,6 +23,8 @@ export interface ClientTokenPayload {
   hostId: string;
   /** refresh token 专属标记；access token 不携带，防止 refresh token 被直接当 access token 使用 */
   use?: 'refresh';
+  /** refresh token 的轮换版本；旧 token 缺少该字段时按 0 处理 */
+  ver?: number;
 }
 
 export type TokenPayload = HostTokenPayload | ClientTokenPayload;
@@ -54,13 +56,19 @@ export function signClientAccessToken(clientId: string, sessionId: string, hostI
 }
 
 // ===== 签发 Client Refresh Token =====
-export function signClientRefreshToken(clientId: string, sessionId: string, hostId: string): string {
+export function signClientRefreshToken(
+  clientId: string,
+  sessionId: string,
+  hostId: string,
+  version: number,
+): string {
   const payload: ClientTokenPayload = {
     sub: clientId,
     type: 'client',
     sessionId,
     hostId,
     use: 'refresh',
+    ver: version,
   };
 
   return jwt.sign(payload, JWT_REFRESH_SECRET, {
