@@ -211,7 +211,8 @@ describe('V2 Upload Quota (PH1 / SEC-H1)', () => {
     const startHandler = jsonHandlers.get(WSMessageType.UPLOAD_START);
     const cancelHandler = jsonHandlers.get(WSMessageType.UPLOAD_CANCEL);
 
-    // Fill all 5 slots
+    // Fill all 5 slots with distinct clients/sessions so the per-client cap
+    // does not interfere with this global-limit assertion
     for (let i = 0; i < 5; i++) {
       await startHandler!({
         uploadId: `uid-concurrent-${i}`,
@@ -219,20 +220,20 @@ describe('V2 Upload Quota (PH1 / SEC-H1)', () => {
         mimeType: 'text/plain',
         category: 'documents',
         totalSize: 1000,
-        clientId: 'c1',
-        sessionId: 's1',
+        clientId: `c${i}`,
+        sessionId: `s${i}`,
       });
     }
 
-    // 6th should be rejected
+    // 6th should be rejected by the global limit
     await startHandler!({
       uploadId: 'uid-concurrent-6',
       fileName: 'f6.txt',
       mimeType: 'text/plain',
       category: 'documents',
       totalSize: 1000,
-      clientId: 'c1',
-      sessionId: 's1',
+      clientId: 'c6',
+      sessionId: 's6',
     });
 
     const quotaErrors = sentMessages.filter(
@@ -243,6 +244,90 @@ describe('V2 Upload Quota (PH1 / SEC-H1)', () => {
     // Clean up
     for (let i = 0; i < 5; i++) {
       await cancelHandler!({ uploadId: `uid-concurrent-${i}`, reason: 'test_end' });
+    }
+  });
+
+  it('caps concurrent uploads per client while global slots remain', async () => {
+    const startHandler = jsonHandlers.get(WSMessageType.UPLOAD_START);
+    const cancelHandler = jsonHandlers.get(WSMessageType.UPLOAD_CANCEL);
+
+    for (let i = 0; i < 3; i++) {
+      await startHandler!({
+        uploadId: `uid-per-client-${i}`,
+        fileName: `f${i}.txt`,
+        mimeType: 'text/plain',
+        category: 'documents',
+        totalSize: 1000,
+        clientId: 'shared-client',
+        sessionId: `session-${i}`,
+      });
+    }
+
+    // 4th from the same client is rejected even though only 3/5 global slots are used
+    await startHandler!({
+      uploadId: 'uid-per-client-3',
+      fileName: 'f3.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      totalSize: 1000,
+      clientId: 'shared-client',
+      sessionId: 'session-new',
+    });
+    expect(sentMessages.filter(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.uploadId === 'uid-per-client-3',
+    )).toHaveLength(1);
+
+    // Another client can still start uploading
+    await startHandler!({
+      uploadId: 'uid-other-client',
+      fileName: 'other.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      totalSize: 1000,
+      clientId: 'other-client',
+      sessionId: 'other-session',
+    });
+    expect(sentMessages.filter(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.uploadId === 'uid-other-client',
+    )).toHaveLength(0);
+
+    for (let i = 0; i < 3; i++) {
+      await cancelHandler!({ uploadId: `uid-per-client-${i}`, reason: 'test_end' });
+    }
+    await cancelHandler!({ uploadId: 'uid-other-client', reason: 'test_end' });
+  });
+
+  it('caps concurrent uploads per session across different clients', async () => {
+    const startHandler = jsonHandlers.get(WSMessageType.UPLOAD_START);
+    const cancelHandler = jsonHandlers.get(WSMessageType.UPLOAD_CANCEL);
+
+    for (let i = 0; i < 3; i++) {
+      await startHandler!({
+        uploadId: `uid-per-session-${i}`,
+        fileName: `f${i}.txt`,
+        mimeType: 'text/plain',
+        category: 'documents',
+        totalSize: 1000,
+        clientId: `client-${i}`,
+        sessionId: 'shared-session',
+      });
+    }
+
+    await startHandler!({
+      uploadId: 'uid-per-session-3',
+      fileName: 'f3.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      totalSize: 1000,
+      clientId: 'client-new',
+      sessionId: 'shared-session',
+    });
+    expect(sentMessages.filter(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.uploadId === 'uid-per-session-3',
+    )).toHaveLength(1);
+
+    for (let i = 0; i < 3; i++) {
+      await cancelHandler!({ uploadId: `uid-per-session-${i}`, reason: 'test_end' });
     }
   });
 });
