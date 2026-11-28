@@ -55,7 +55,7 @@ vi.mock('../src/main/config/store', () => ({
   }),
 }));
 
-import { setupMessageHandlers } from '../src/main/ws-client/handlers';
+import { setupMessageHandlers, cleanupOrphanUploadParts } from '../src/main/ws-client/handlers';
 
 async function startAndFinalizeUpload(
   uploadId: string,
@@ -166,5 +166,43 @@ describe('P1-03: Upload Atomic Commit', () => {
 
     const targetPath = path.join(uploadSaveDir, fileName);
     expect(fs.existsSync(targetPath)).toBe(false);
+  });
+
+  it('rejects an uploadId that could escape the temp directory', async () => {
+    const startHandler = jsonHandlers.get(WSMessageType.UPLOAD_START);
+
+    await startHandler!({
+      uploadId: '../../evil',
+      fileName: 'escape.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      totalSize: 1,
+      clientId: 'client-1',
+      sessionId: 'session-1',
+    });
+
+    const error = sentMessages.find(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.code === 'INVALID_UPLOAD_ID',
+    );
+    expect(error).toBeTruthy();
+    expect(fs.existsSync(path.join(uploadSaveDir, '..', 'evil.part'))).toBe(false);
+  });
+
+  it('cleans orphan .part files older than the retention window', async () => {
+    // documents 类别的默认保存目录就是 uploadSaveDir 本身
+    const documentsDir = uploadSaveDir;
+    fs.mkdirSync(documentsDir, { recursive: true });
+
+    const oldPart = path.join(documentsDir, '.rb-upload-old.part');
+    const freshPart = path.join(documentsDir, '.rb-upload-fresh.part');
+    fs.writeFileSync(oldPart, 'old');
+    fs.writeFileSync(freshPart, 'fresh');
+    const oldTime = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    fs.utimesSync(oldPart, oldTime, oldTime);
+
+    const removed = await cleanupOrphanUploadParts();
+    expect(removed).toBeGreaterThanOrEqual(1);
+    expect(fs.existsSync(oldPart)).toBe(false);
+    expect(fs.existsSync(freshPart)).toBe(true);
   });
 });

@@ -9,9 +9,9 @@ import { getHostSocket } from '../ws/connection-registry';
 import { waitForHostResponse } from '../ws/pending-requests';
 import { beginFileTransfer, endFileTransfer, cancelFileTransfer } from '../ws/file-tunnel';
 import type { NormalizedFileChunk } from '../ws/file-tunnel';
-import { WSMessageType } from '@remotebridge/shared';
+import { WSMessageType, parseRangeHeader, validateRangeAgainstSize } from '@remotebridge/shared';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
+import { waitForDrainOrClose } from '../utils/http-drain';
 // reply.hijack() 之后 @fastify/cors 的钩子不再执行，流式响应必须手动补 CORS 头，
 // 否则浏览器拦截代理下载/预览（curl/Node 不校验 CORS，API 级测试无感）
 import { corsHeadersFor } from '../utils/cors';
@@ -19,29 +19,8 @@ import { resourceRegistry } from './resource-registry';
 type ProxyRequest = FastifyRequest<{ Params: { sessionId: string }; Querystring: { filePath: string } }>;
 
 // ===== Range 头解析（PR-04: 严格 Range 语义） =====
-
-/** 仅做语法解析，不校验可满足性。返回 null=无 Range 头；返回 'invalid'=语法错误或 end<start */
-function parseRangeHeader(rangeHeader: string | undefined): { start: number; end?: number } | null | 'invalid' {
-  if (!rangeHeader) return null;
-  const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim());
-  if (!match) return 'invalid';
-  const start = parseInt(match[1], 10);
-  const end = match[2] ? parseInt(match[2], 10) : undefined;
-  if (end != null && end < start) return 'invalid';
-  return { start, end };
-}
-
-/** 在已知 fileSize 后校验 Range 的可满足性；返回 null 表示可满足，否则返回 416 错误消息 */
-function validateRangeAgainstSize(
-  range: { start: number; end?: number },
-  fileSize: number,
-): string | null {
-  if (fileSize === 0) return 'empty file';
-  if (range.start >= fileSize) return 'start >= fileSize';
-  // end 超过 fileSize-1 时，按 HTTP 规范应返回 416（不 silent clamp）
-  if (range.end != null && range.end >= fileSize) return 'end >= fileSize';
-  return null;
-}
+// 语法解析与可满足性校验统一复用 @remotebridge/shared，避免 Proxy / Host
+// 各自实现导致行为漂移；parseRangeHeader 返回 null 表示语法非法。
 
 // ===== 经 WS 隧道从 Host 拉取文件并流式写入 HTTP 响应 =====
 // Host 的文件服务器只监听 127.0.0.1，Relay 跨 NAT 无法 HTTP 直连——
@@ -77,7 +56,7 @@ async function tunnelFromHost(
   const corsHdrs = corsHeadersFor(origin);
   const transferId = randomUUID();
 
-  if (range === 'invalid') {
+  if (rangeHeader && !range) {
     reply.code(416)
       .header('Accept-Ranges', 'bytes')
       .header('Content-Type', 'application/json; charset=utf-8')
@@ -146,9 +125,13 @@ async function tunnelFromHost(
           }
 
           if (chunk.data.length > 0) {
+            if (finished || raw.destroyed) return;
             const ok = raw.write(chunk.data);
             if (!ok) {
-              await once(raw, 'drain');
+              // 客户端可能在等待 drain 期间断开：close/error 也必须结束等待，
+              // 否则 onChunk 永远不返回，传输槽位与 Promise 会泄漏
+              await waitForDrainOrClose(raw);
+              if (finished || raw.destroyed) return;
             }
           }
           if (chunk.eof) {
@@ -242,7 +225,7 @@ function authenticateClient(request: FastifyRequest, reply: FastifyReply): Clien
 async function validateSession(
   sessionId: string,
   reply: FastifyReply,
-): Promise<{ hostId: string } | null> {
+): Promise<{ hostId: string; clientId: string } | null> {
   const rows = await db.select()
     .from(sessions)
     .where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)))
@@ -258,7 +241,7 @@ async function validateSession(
     return null;
   }
 
-  return { hostId: rows[0].hostId };
+  return { hostId: rows[0].hostId, clientId: rows[0].clientId };
 }
 
 // ===== CQ-H1: 提取公共代理逻辑，消除 download/preview 路由的 ~85% 重复代码 =====
@@ -319,6 +302,7 @@ async function proxyFileRequest(
     isDownload ? WSMessageType.RESP_DOWNLOAD_READY : WSMessageType.RESP_PREVIEW_READY,
     isDownload ? [WSMessageType.RESP_DOWNLOAD_ERROR] : [WSMessageType.RESP_PREVIEW_ERROR],
     10000,
+    { hostId, sessionId },
   );
   sendWSMessage(hostWs, {
     type: isDownload ? WSMessageType.CMD_REQUEST_DOWNLOAD : WSMessageType.CMD_REQUEST_PREVIEW,
@@ -401,30 +385,46 @@ export async function proxyRoutes(fastify: FastifyInstance): Promise<void> {
       const payload = authenticateClient(request, reply);
       if (!payload) return;
 
+      // 1. 只读校验身份绑定：错误身份不能消耗合法持有者的下载授权
       const resource = resourceRegistry.resolve(resourceId);
       if (!resource) {
         return reply.code(404).send({ success: false, data: null, error: { code: 'RESOURCE_NOT_FOUND', message: '资源不存在或已过期' }, timestamp: Date.now() });
       }
-      if (payload.sessionId !== resource.sessionId) {
-        return reply.code(403).send({ success: false, data: null, error: { code: 'SESSION_MISMATCH', message: '令牌会话与资源会话不匹配' }, timestamp: Date.now() });
+      if (resource.clientId !== payload.sub || resource.sessionId !== payload.sessionId) {
+        return reply.code(403).send({ success: false, data: null, error: { code: 'RESOURCE_FORBIDDEN', message: '资源与当前客户端不匹配' }, timestamp: Date.now() });
       }
-      const hostWs = getHostSocket(resource.hostId);
+
+      // 2. 会话必须仍然有效，且 Host/Client 绑定与资源记录一致
+      const sessionRow = await validateSession(resource.sessionId, reply);
+      if (!sessionRow) return;
+      if (sessionRow.hostId !== resource.hostId || sessionRow.clientId !== payload.sub) {
+        return reply.code(403).send({ success: false, data: null, error: { code: 'RESOURCE_FORBIDDEN', message: '资源与当前会话不匹配' }, timestamp: Date.now() });
+      }
+
+      // 3. 原子消费：下载仅一次，预览按 maxUses 复用
+      const grant = resourceRegistry.consume(resourceId, payload.sub, payload.sessionId);
+      if (!grant) {
+        return reply.code(404).send({ success: false, data: null, error: { code: 'RESOURCE_NOT_FOUND', message: '资源不存在或已过期' }, timestamp: Date.now() });
+      }
+
+      const hostWs = getHostSocket(grant.hostId);
       if (!hostWs) {
         return reply.code(502).send({ success: false, data: null, error: { code: 'HOST_OFFLINE', message: '目标主机不在线' }, timestamp: Date.now() });
       }
       const requestId = randomUUID();
-      const isDownload = resource.mode === 'download';
+      const isDownload = grant.mode === 'download';
       const respPromise = waitForHostResponse(requestId,
         isDownload ? WSMessageType.RESP_DOWNLOAD_READY : WSMessageType.RESP_PREVIEW_READY,
-        isDownload ? [WSMessageType.RESP_DOWNLOAD_ERROR] : [WSMessageType.RESP_PREVIEW_ERROR], 10000);
-      sendWSMessage(hostWs, { type: isDownload ? WSMessageType.CMD_REQUEST_DOWNLOAD : WSMessageType.CMD_REQUEST_PREVIEW, payload: { filePath: resource.filePath, requestId, clientId: payload.sub, sessionId: resource.sessionId }, timestamp: Date.now(), sessionId: resource.sessionId });
+        isDownload ? [WSMessageType.RESP_DOWNLOAD_ERROR] : [WSMessageType.RESP_PREVIEW_ERROR], 10000,
+        { hostId: grant.hostId, sessionId: grant.sessionId });
+      sendWSMessage(hostWs, { type: isDownload ? WSMessageType.CMD_REQUEST_DOWNLOAD : WSMessageType.CMD_REQUEST_PREVIEW, payload: { filePath: grant.filePath, requestId, clientId: payload.sub, sessionId: grant.sessionId }, timestamp: Date.now(), sessionId: grant.sessionId });
       try {
         const resp = (await respPromise) as any;
-        try { await db.insert(securityLogs).values({ id: randomUUID(), hostId: resource.hostId, clientId: payload.sub, eventType: isDownload ? 'ACCESS_DOWNLOAD' : 'ACCESS_PREVIEW', detail: JSON.stringify({ action: isDownload ? 'proxy_download' : 'proxy_preview', resourceId, sessionId: resource.sessionId }), ipAddress: request.ip || 'unknown', createdAt: Math.floor(Date.now() / 1000) }); } catch { /* non-fatal */ }
+        try { await db.insert(securityLogs).values({ id: randomUUID(), hostId: grant.hostId, clientId: payload.sub, eventType: isDownload ? 'ACCESS_DOWNLOAD' : 'ACCESS_PREVIEW', detail: JSON.stringify({ action: isDownload ? 'proxy_download' : 'proxy_preview', resourceId, sessionId: grant.sessionId }), ipAddress: request.ip || 'unknown', createdAt: Math.floor(Date.now() / 1000) }); } catch { /* non-fatal */ }
         const fileUrl = isDownload ? resp.downloadUrl : resp.previewUrl;
-        const fileName = resp.fileName || resource.filePath.split(/[/\\]/).pop() || 'download';
+        const fileName = resp.fileName || grant.filePath.split(/[/\\]/).pop() || 'download';
         const extraHeaders: Record<string, string> = isDownload ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`, 'Content-Type': 'application/octet-stream' } : { 'Cache-Control': 'no-store' };
-        await tunnelFromHost(hostWs, fileUrl, request.headers.range, request.headers.origin, reply, extraHeaders, payload.sub, resource.sessionId);
+        await tunnelFromHost(hostWs, fileUrl, request.headers.range, request.headers.origin, reply, extraHeaders, payload.sub, grant.sessionId, grant.hostId);
       } catch (err: any) {
         request.log.error({ err }, isDownload ? '资源代理下载失败' : '资源代理预览失败');
         return reply.code(502).send({ success: false, data: null, error: { code: 'PROXY_ERROR', message: isDownload ? '代理下载失败' : '代理预览失败' }, timestamp: Date.now() });

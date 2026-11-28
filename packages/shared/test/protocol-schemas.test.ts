@@ -131,11 +131,18 @@ describe('validatePayload — RESP_FILE_CHUNK', () => {
   });
 });
 
-describe('validatePayload — passthrough for unregistered types', () => {
-  it('returns payload as-is when no validator exists', () => {
+describe('validatePayload — fail-closed for unregistered types', () => {
+  it('throws when no validator is registered for the declared type', () => {
     const payload = { anything: true, nested: { x: 1 } };
+    expect(() =>
+      validatePayload('NOT_A_REAL_TYPE' as WSMessageType, payload),
+    ).toThrow(InvalidPayloadError);
+  });
+
+  it('normalizes registered payloads instead of returning raw input', () => {
+    const payload = { message: 'ok', type: 'client', extra: 'dropped' };
     const result = validatePayload(WSMessageType.ACK, payload);
-    expect(result).toBe(payload);
+    expect(result).toEqual({ message: 'ok', type: 'client' });
   });
 });
 
@@ -149,4 +156,258 @@ describe('TransferState enum', () => {
     expect(TransferState.FAILED).toBe('failed');
     expect(TransferState.COMPLETED).toBe('completed');
   });
+});
+
+describe('validateMessage — sender direction policy', () => {
+  it('accepts a client command from a client', () => {
+    const msg = validateMessage(
+      {
+        type: 'CMD_LIST_DIR',
+        payload: { path: '/docs', requestId: 'r1' },
+        timestamp: Date.now(),
+      },
+      'client',
+    );
+    expect(msg.type).toBe(WSMessageType.CMD_LIST_DIR);
+  });
+
+  it('accepts a host response from a host', () => {
+    const msg = validateMessage(
+      {
+        type: 'RESP_DIR_LIST',
+        payload: {
+          requestId: 'r1',
+          path: '/docs',
+          parentPath: null,
+          entries: [{
+            name: 'a.txt',
+            path: '/docs/a.txt',
+            type: 'file',
+            size: 3,
+            modifiedAt: Date.now(),
+            extension: 'txt',
+            isPreviewable: true,
+          }],
+        },
+        timestamp: Date.now(),
+      },
+      'host',
+    );
+    expect(msg.type).toBe(WSMessageType.RESP_DIR_LIST);
+  });
+
+  it('rejects a client-only command sent by a host', () => {
+    expect(() => validateMessage(
+      { type: 'CMD_LIST_DIR', payload: { path: '/docs', requestId: 'r1' }, timestamp: Date.now() },
+      'host',
+    )).toThrow(InvalidEnvelopeError);
+  });
+
+  it('rejects a host-only response sent by a client', () => {
+    expect(() => validateMessage(
+      { type: 'RESP_DIR_LIST', payload: {}, timestamp: Date.now() },
+      'client',
+    )).toThrow(InvalidEnvelopeError);
+  });
+
+  it('rejects relay-generated messages from a peer', () => {
+    expect(() => validateMessage(
+      { type: 'ACK', payload: {}, timestamp: Date.now() },
+      'client',
+    )).toThrow(InvalidEnvelopeError);
+    expect(() => validateMessage(
+      { type: 'CLIENT_JOINED', payload: {}, timestamp: Date.now() },
+      'host',
+    )).toThrow(InvalidEnvelopeError);
+  });
+});
+
+describe('validateMessage — envelope bounds', () => {
+  it('rejects an over-long id', () => {
+    expect(() => validateMessage({
+      id: 'x'.repeat(129),
+      type: 'PING',
+      payload: {},
+      timestamp: Date.now(),
+    })).toThrow(InvalidEnvelopeError);
+  });
+
+  it('rejects negative and far-future timestamps', () => {
+    expect(() => validateMessage({ type: 'PING', payload: {}, timestamp: -1 }))
+      .toThrow(InvalidEnvelopeError);
+    expect(() => validateMessage({ type: 'PING', payload: {}, timestamp: Date.now() + 25 * 60 * 60 * 1000 }))
+      .toThrow(InvalidEnvelopeError);
+  });
+
+  it('rejects an unknown senderType', () => {
+    expect(() => validateMessage({
+      type: 'PING',
+      payload: {},
+      timestamp: Date.now(),
+      senderType: 'admin',
+    })).toThrow(InvalidEnvelopeError);
+  });
+});
+
+describe('validatePayload — field bounds', () => {
+  it('rejects an over-long path', () => {
+    expect(() => validatePayload(WSMessageType.CMD_LIST_DIR, {
+      path: '/' + 'x'.repeat(4096),
+      requestId: 'r1',
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects a file name containing path separators', () => {
+    expect(() => validatePayload(WSMessageType.UPLOAD_START, {
+      uploadId: 'u1',
+      fileName: '../evil.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      totalSize: 1,
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects an uploadId containing path traversal characters', () => {
+    expect(() => validatePayload(WSMessageType.UPLOAD_START, {
+      uploadId: '../../evil',
+      fileName: 'ok.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      totalSize: 1,
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects an over-long chat message', () => {
+    expect(() => validatePayload(WSMessageType.MSG_TEXT, {
+      content: 'a'.repeat(32 * 1024 + 1),
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('drops unknown payload fields during normalization', () => {
+    const payload = { content: 'hi', clientId: 'c1', extra: 'dropped' };
+    const result = validatePayload(WSMessageType.MSG_TEXT, payload) as Record<string, unknown>;
+    expect(result).toEqual({
+      content: 'hi',
+      senderId: undefined,
+      senderLabel: undefined,
+      clientId: 'c1',
+      sessionId: undefined,
+      messageId: undefined,
+      senderType: undefined,
+    });
+    expect(result.extra).toBeUndefined();
+  });
+
+  it('rejects an invalid directory entry', () => {
+    expect(() => validatePayload(WSMessageType.RESP_DIR_LIST, {
+      requestId: 'r1',
+      path: '/docs',
+      parentPath: null,
+      entries: [{ name: 'a.txt', path: '/docs/a.txt', type: 'symlink', size: 1, modifiedAt: 1, extension: 'txt', isPreviewable: true }],
+    })).toThrow(InvalidPayloadError);
+  });
+});
+
+describe('validator registry — every message type validates a sample', () => {
+  const samples: Array<[WSMessageType, unknown]> = [
+    [WSMessageType.PING, {}],
+    [WSMessageType.PONG, {}],
+    [WSMessageType.CLIENT_JOINED, { clientId: 'c1', clientLabel: 'Web', timestamp: 1 }],
+    [WSMessageType.CLIENT_LEFT, { clientId: 'c1', timestamp: 1 }],
+    [WSMessageType.HOST_ONLINE, { hostId: 'h1', hostName: 'Host', timestamp: 1 }],
+    [WSMessageType.HOST_OFFLINE, { hostId: 'h1', timestamp: 1 }],
+    [WSMessageType.SESSION_REVOKED, { sessionId: 's1', reason: 'revoked_by_host', timestamp: 1 }],
+    [WSMessageType.CMD_LIST_DIR, { path: '/docs', requestId: 'r1' }],
+    [WSMessageType.RESP_DIR_LIST, {
+      requestId: 'r1',
+      path: '/docs',
+      parentPath: null,
+      entries: [{
+        name: 'a.txt',
+        path: '/docs/a.txt',
+        type: 'file',
+        size: 1,
+        modifiedAt: 1,
+        extension: 'txt',
+        isPreviewable: true,
+        permission: 'download',
+      }],
+    }],
+    [WSMessageType.RESP_DIR_ERROR, { requestId: 'r1', code: 'FS_ERROR', message: 'failed' }],
+    [WSMessageType.CMD_LIST_ALLOWED, { requestId: 'r1' }],
+    [WSMessageType.CMD_REQUEST_PREVIEW, { filePath: '/docs/a.txt', requestId: 'r1' }],
+    [WSMessageType.RESP_PREVIEW_READY, {
+      requestId: 'r1',
+      previewUrl: 'http://127.0.0.1/preview?token=t',
+      fileName: 'a.txt',
+      fileSize: 1,
+      extension: 'txt',
+      category: 'text',
+      expiresAt: 1,
+    }],
+    [WSMessageType.RESP_PREVIEW_ERROR, { requestId: 'r1', code: 'FS_ERROR', message: 'failed' }],
+    [WSMessageType.CMD_REQUEST_DOWNLOAD, { filePath: '/docs/a.txt', requestId: 'r1' }],
+    [WSMessageType.RESP_DOWNLOAD_READY, {
+      requestId: 'r1',
+      downloadUrl: 'http://127.0.0.1/download?token=t',
+      fileName: 'a.txt',
+      fileSize: 1,
+      expiresAt: 1,
+      resourceId: 'res-1',
+    }],
+    [WSMessageType.RESP_DOWNLOAD_ERROR, { requestId: 'r1', code: 'FS_ERROR', message: 'failed' }],
+    [WSMessageType.CMD_FETCH_FILE, { transferId: 't1', token: 'tok' }],
+    [WSMessageType.RESP_FILE_CHUNK, { transferId: 't1', seq: 0, data: '', eof: true }],
+    [WSMessageType.RESP_FILE_ERROR, { transferId: 't1', code: 'FS_ERROR', message: 'failed' }],
+    [WSMessageType.MSG_TEXT, { content: 'hello' }],
+    [WSMessageType.MSG_SYSTEM, { content: 'hello', level: 'info' }],
+    [WSMessageType.MSG_NOTIFICATION, { message: 'hello', level: 'warning' }],
+    [WSMessageType.CMD_CANCEL_TRANSFER, { transferId: 't1' }],
+    [WSMessageType.RESP_TRANSFER_STATE, {
+      transferId: 't1',
+      state: TransferState.STREAMING,
+      transferredBytes: 1,
+      expectedBytes: 2,
+    }],
+    [WSMessageType.CMD_UPLOAD_FILE_CHUNK, {
+      uploadId: 'u1',
+      fileName: 'a.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      chunkIndex: 0,
+      totalChunks: 1,
+      totalSize: 1,
+      data: '',
+    }],
+    [WSMessageType.RESP_UPLOAD_ACK, {
+      uploadId: 'u1',
+      fileName: 'a.txt',
+      savedPath: '/docs/a.txt',
+      fileSize: 1,
+    }],
+    [WSMessageType.RESP_UPLOAD_ERROR, { uploadId: 'u1', message: 'failed' }],
+    [WSMessageType.UPLOAD_START, {
+      uploadId: 'u1',
+      fileName: 'a.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      totalSize: 1,
+    }],
+    [WSMessageType.UPLOAD_END, { uploadId: 'u1' }],
+    [WSMessageType.UPLOAD_CANCEL, { uploadId: 'u1', reason: 'user_cancel' }],
+    [WSMessageType.HOST_DIRS_UPDATED, { timestamp: 1 }],
+    [WSMessageType.ERROR, { code: 'E', message: 'failed' }],
+    [WSMessageType.ACK, { message: 'ok', type: 'client' }],
+  ];
+
+  it('covers every WSMessageType', () => {
+    const covered = new Set(samples.map(([type]) => type));
+    expect(covered.size).toBe(Object.values(WSMessageType).length);
+  });
+
+  for (const [type, payload] of samples) {
+    it(`accepts a valid ${type} payload`, () => {
+      expect(() => validatePayload(type, payload)).not.toThrow();
+    });
+  }
 });

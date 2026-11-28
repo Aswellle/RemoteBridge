@@ -201,6 +201,52 @@ describe('会话内多场景验证 (P1-14)', () => {
       expect(json.error?.code).toBe('TUNNEL_ERROR');
     });
 
+    it('opaque resourceId：下载成功，且同一句柄不能重复消费', async () => {
+      const requestId = `res-${Date.now()}`;
+      const readyPromise = new Promise<any>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('等待 RESP_DOWNLOAD_READY 超时')), 5000);
+        const onMessage = (data: unknown) => {
+          const msg = JSON.parse(String(data));
+          if (msg.type === 'RESP_DOWNLOAD_READY' && msg.payload?.requestId === requestId) {
+            clearTimeout(timer);
+            clientWs.off('message', onMessage);
+            resolve(msg.payload);
+          }
+        };
+        clientWs.on('message', onMessage);
+      });
+
+      clientWs.send(JSON.stringify({
+        id: requestId,
+        type: 'CMD_REQUEST_DOWNLOAD',
+        payload: { requestId, filePath: '/data/test.bin' },
+        timestamp: Date.now(),
+        sessionId: session.sessionId,
+      }));
+
+      const ready = await readyPromise;
+      expect(ready.resourceId).toBeTruthy();
+      // 服务端签发的是 UUID；先固定格式再做 URL 拼接，避免把 Host 返回的
+      // 任意字符串直接当成路径拼进测试请求。
+      const resourceId = String(ready.resourceId);
+      expect(resourceId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      const resourceUrl = `${API_BASE}/proxy/resource/${encodeURIComponent(resourceId)}`;
+
+      const first = await fetch(resourceUrl, {
+        headers: { Cookie: `rb_access=${session.accessToken}` },
+      });
+      expect(first.status).toBe(200);
+      const body = Buffer.from(await first.arrayBuffer());
+      expect(body.equals(FILE)).toBe(true);
+
+      const second = await fetch(resourceUrl, {
+        headers: { Cookie: `rb_access=${session.accessToken}` },
+      });
+      expect(second.status).toBe(404);
+      const secondBody = await second.json();
+      expect(secondBody.error?.code).toBe('RESOURCE_NOT_FOUND');
+    });
+
     describe('二进制帧路径 (P1-12)', () => {
       it('完整下载：200 + Content-Length + 内容一致（Host 经二进制 WS 帧回传分块）', async () => {
         const res = await fetch(

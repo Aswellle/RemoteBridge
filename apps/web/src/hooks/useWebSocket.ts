@@ -112,6 +112,11 @@ export class WebSocketManager {
     };
 
     this.ws.onmessage = (event) => {
+      // Relay 只会发送小型 JSON 控制消息；超限消息直接忽略，避免无界解析
+      if (typeof event.data === 'string' && event.data.length > 1024 * 1024) {
+        logger.warn('WebSocket 消息超过大小上限，已忽略');
+        return;
+      }
       try {
         const message: WSMessage = JSON.parse(event.data);
         this.handleMessage(message);

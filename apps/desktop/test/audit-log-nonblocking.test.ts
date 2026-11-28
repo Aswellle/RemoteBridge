@@ -31,6 +31,7 @@ vi.mock('../src/main/security/audit-logger', () => ({
 // Mock path-guard so this test focuses on audit behavior, not path logic.
 vi.mock('../src/main/security/path-guard', () => ({
   validatePath: () => ({ allowed: true }),
+  validatePathTOCTOU: async () => true,
 }));
 
 vi.mock('../src/main/ws-client/client', () => ({

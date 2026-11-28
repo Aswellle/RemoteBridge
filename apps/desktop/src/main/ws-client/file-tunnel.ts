@@ -1,11 +1,11 @@
-import { createReadStream } from 'fs';
 import fs from 'fs/promises';
+import type { FileHandle } from 'fs/promises';
 import path from 'path';
-import { WSMessageType, encodeFileChunkFrame } from '@remotebridge/shared';
+import { WSMessageType, encodeFileChunkFrame, validateRangeAgainstSize } from '@remotebridge/shared';
 import type { CmdFetchFilePayload, CmdCancelTransferPayload } from '@remotebridge/shared';
 import { getRelayClient } from './client';
 import db from '../db/client';
-import { validatePath } from '../security/path-guard';
+import { validatePath, validatePathTOCTOU } from '../security/path-guard';
 import { logAccess } from '../security/audit-logger';
 import { validateDownloadToken, markTokenUsed } from '../file-server/token-manager';
 import { getContentTypeForExt } from '../file-server/server';
@@ -66,8 +66,16 @@ export function setupFileTunnelHandler(): void {
     const abortController = new AbortController();
     registerTransferController(transferId, abortController);
 
+    // TOCTOU: 句柄在 createReadStream 之后由流自动关闭；早退/异常路径由 cleanup 关闭
+    let handle: FileHandle | null = null;
+    let streamCreated = false;
     const cleanup = () => {
       unregisterTransferController(transferId);
+      if (handle && !streamCreated) {
+        const toClose = handle;
+        handle = null;
+        void toClose.close().catch(() => {});
+      }
     };
 
     try {
@@ -92,30 +100,46 @@ export function setupFileTunnelHandler(): void {
       // 3. 消费令牌
       markTokenUsed(token);
 
-      // 4. 计算字节范围（含端点）
-      const stat = await fs.stat(filePath);
+      // 4. 打开文件并做句柄级校验（TOCTOU）：校验与读取必须使用同一句柄，
+      //    不能在 open 之后重新按路径打开。
+      let openedHandle: FileHandle;
+      try {
+        openedHandle = await fs.open(filePath, 'r');
+        handle = openedHandle;
+      } catch {
+        sendError('FS_ERROR', '文件系统访问失败');
+        cleanup();
+        return;
+      }
+
+      if (!(await validatePathTOCTOU(openedHandle.fd, allowedDirs as any))) {
+        sendError('PATH_FORBIDDEN', '路径不在白名单中');
+        cleanup();
+        return;
+      }
+
+      // 5. 计算字节范围（含端点）
+      const stat = await openedHandle.stat();
+      if (!stat.isFile()) {
+        sendError('PATH_FORBIDDEN', '不是常规文件');
+        cleanup();
+        return;
+      }
       const totalSize = stat.size;
 
-      // PR-04: Strict range validation — reject unsatisfiable ranges instead of clamping
-      // end < start → 416 (PR-04 RB-P0-04)
-      if (rangeStart != null && rangeEnd != null && rangeEnd < rangeStart) {
-        sendError('INVALID_RANGE', 'Range end < start');
-        cleanup();
-        return;
-      }
-      if (rangeStart != null && rangeStart >= 0 && rangeStart < totalSize) {
-        // valid start
-      } else if (rangeStart != null) {
-        sendError('INVALID_RANGE', 'Range start >= fileSize');
-        cleanup();
-        return;
-      }
-      if (rangeEnd != null && rangeEnd >= (rangeStart ?? 0) && rangeEnd < totalSize) {
-        // valid end
-      } else if (rangeEnd != null && rangeEnd >= totalSize) {
-        sendError('INVALID_RANGE', 'Range end >= fileSize');
-        cleanup();
-        return;
+      // Range 校验统一复用 shared，与 Relay 代理/本地文件服务器保持同一组边界语义
+      if (rangeStart != null || rangeEnd != null) {
+        const range = { start: rangeStart ?? 0, end: rangeEnd };
+        if (range.start < 0 || (range.end != null && range.end < range.start)) {
+          sendError('INVALID_RANGE', 'Range end < start');
+          cleanup();
+          return;
+        }
+        if (validateRangeAgainstSize(range, totalSize)) {
+          sendError('INVALID_RANGE', 'Range 超出文件大小');
+          cleanup();
+          return;
+        }
       }
 
       const start = rangeStart != null ? rangeStart : 0;
@@ -139,7 +163,8 @@ export function setupFileTunnelHandler(): void {
       }
 
       // 6. 流式读取并分块回传
-      const stream = createReadStream(filePath, { start, end, highWaterMark: CHUNK_SIZE });
+      const stream = openedHandle.createReadStream({ start, end, highWaterMark: CHUNK_SIZE });
+      streamCreated = true;
       let seq = 0;
       let sentBytes = 0;
       const rangeLength = end - start + 1;

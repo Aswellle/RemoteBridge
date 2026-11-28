@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createWriteStream, type WriteStream } from 'node:fs';
-import { open as fsOpen, copyFile, mkdir, rename, unlink } from 'node:fs/promises';
+import { open as fsOpen, copyFile, mkdir, rename, unlink, readdir, stat } from 'node:fs/promises';
 import { WSMessageType, UploadCategory, decodeUploadChunkFrame } from '@remotebridge/shared';
 import type {
   ClientJoinedPayload,
@@ -24,6 +24,7 @@ import log from '../logger';
 // Streams upload chunks directly to a temp file instead of buffering in memory.
 interface UploadTransferV2 {
   tempPath: string;
+  saveDir: string;
   writeStream: WriteStream | null;
   fileName: string;
   mimeType: string;
@@ -38,11 +39,61 @@ interface UploadTransferV2 {
 }
 const uploadTransfers = new Map<string, UploadTransferV2>();
 
-// Temp directory for streaming uploads
-async function getUploadTempDir(): Promise<string> {
-  const tmpDir = path.join(os.tmpdir(), 'remotebridge', 'uploads');
-  await mkdir(tmpDir, { recursive: true });
-  return tmpDir;
+// uploadId 由客户端提供：只允许 URL/UUID 风格字符，避免路径拼接与日志注入
+function isValidUploadId(uploadId: unknown): uploadId is string {
+  return typeof uploadId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(uploadId);
+}
+
+const UPLOAD_PART_PREFIX = '.rb-upload-';
+const UPLOAD_PART_SUFFIX = '.part';
+
+/**
+ * 清理异常退出遗留的上传临时文件：
+ * - 上传目录中的 .rb-upload-*.part（超过 maxAgeMs 未修改）
+ * - 旧版本使用的系统临时目录中的 *.part
+ */
+export async function cleanupOrphanUploadParts(
+  maxAgeMs: number = 24 * 60 * 60 * 1000,
+): Promise<number> {
+  const dirs = new Map<string, (name: string) => boolean>();
+
+  try {
+    const stored = config.getUploadPaths();
+    const paths = stored ?? await getDefaultUploadPaths();
+    for (const dir of Object.values(paths)) {
+      dirs.set(dir, (name) => name.startsWith(UPLOAD_PART_PREFIX) && name.endsWith(UPLOAD_PART_SUFFIX));
+    }
+  } catch {
+    // 配置尚未初始化时跳过
+  }
+
+  const legacyDir = path.join(os.tmpdir(), 'remotebridge', 'uploads');
+  dirs.set(legacyDir, (name) => name.endsWith(UPLOAD_PART_SUFFIX));
+
+  const now = Date.now();
+  let removed = 0;
+  for (const [dir, isPartFile] of dirs) {
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (!isPartFile(name)) continue;
+      const fullPath = path.join(dir, name);
+      try {
+        const info = await stat(fullPath);
+        if (now - info.mtimeMs >= maxAgeMs) {
+          await unlink(fullPath);
+          removed++;
+        }
+      } catch {
+        // 文件可能已被其它清理逻辑删除
+      }
+    }
+  }
+  return removed;
 }
 
 // P1-03: Race-safe unique filename allocation using O_EXCL
@@ -247,6 +298,8 @@ async function uploadFinalize(uploadId: string): Promise<void> {
   clearTimeout(transfer.timer);
 
   const client = getRelayClient();
+  let reservedPath: string | null = null;
+  let committed = false;
 
   try {
     // P1-03: Close stream and wait for OS handle release before rename
@@ -257,13 +310,12 @@ async function uploadFinalize(uploadId: string): Promise<void> {
       throw new Error(`文件过大: ${transfer.actualBytes} > ${MAX_FILE_BYTES}`);
     }
 
-    // Determine save directory
-    const stored = config.getUploadPaths();
-    const paths = stored ?? await getDefaultUploadPaths();
-    const saveDir = paths[transfer.category as UploadCategory] ?? paths.documents;
+    // 保存目录在 UPLOAD_START 时确定（临时文件也在同一目录，保证 rename 原子）
+    const saveDir = transfer.saveDir;
 
     // P1-03: Race-safe unique filename
     const savePath = await getUniqueSavePathV2(saveDir, transfer.fileName);
+    reservedPath = savePath;
 
     // Atomic rename: temp → final (with cross-filesystem fallback)
     try {
@@ -280,6 +332,7 @@ async function uploadFinalize(uploadId: string): Promise<void> {
     }
 
     // Remove from map only AFTER successful rename (file is committed)
+    committed = true;
     uploadTransfers.delete(uploadId);
 
     log.info(`文件已保存: ${savePath}`);
@@ -325,6 +378,12 @@ async function uploadFinalize(uploadId: string): Promise<void> {
     });
 
   } catch (err: any) {
+    if (committed) {
+      // 文件已成功提交，后续通知/UI 推送失败不应删除已保存的文件
+      log.error('上传已保存，但后处理失败:', err);
+      return;
+    }
+
     log.error('保存上传文件失败:', err);
 
     // Ensure map entry is removed and temp file cleaned up on failure
@@ -333,6 +392,14 @@ async function uploadFinalize(uploadId: string): Promise<void> {
       await unlink(transfer.tempPath);
     } catch {
       // already moved/deleted
+    }
+    // 若已预留最终文件名但提交失败，删除残留的空占位文件
+    if (reservedPath) {
+      try {
+        await unlink(reservedPath);
+      } catch {
+        // already removed
+      }
     }
     client?.send({
       type: WSMessageType.RESP_UPLOAD_ERROR,
@@ -407,10 +474,18 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
   // --- V2 UPLOAD_START: begin streaming upload (P1-01) ---
   client.on(WSMessageType.UPLOAD_START, async (rawPayload: UploadStartPayload) => {
     const { uploadId, fileName, mimeType, category, totalSize, clientId, sessionId } = rawPayload || {};
+
+    // uploadId 会参与映射键与临时文件命名，先按安全字符集校验
+    if (!isValidUploadId(uploadId)) {
+      client?.send({
+        type: WSMessageType.RESP_UPLOAD_ERROR,
+        payload: { uploadId, code: 'INVALID_UPLOAD_ID', message: '上传任务 ID 无效', clientId, sessionId },
+      });
+      return;
+    }
+
     // Strict validation: totalSize must be a safe integer within allowed range
     if (
-      !uploadId ||
-      typeof uploadId !== 'string' ||
       !fileName ||
       typeof fileName !== 'string' ||
       !Number.isSafeInteger(totalSize) ||
@@ -455,11 +530,19 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
     }
 
     try {
-      const tmpDir = await getUploadTempDir();
-      const tempPath = path.join(tmpDir, `${uploadId}.part`);
+      // 临时文件放在最终保存目录内：保证 rename 处于同一文件系统且原子提交；
+      // 文件名完全由 Host 生成，不使用客户端提供的 uploadId 拼接路径。
+      const stored = config.getUploadPaths();
+      const paths = stored ?? await getDefaultUploadPaths();
+      const saveDir = paths[category] ?? paths.documents;
+      await mkdir(saveDir, { recursive: true });
+      const tempPath = path.join(
+        saveDir,
+        `${UPLOAD_PART_PREFIX}${randomUUID()}${UPLOAD_PART_SUFFIX}`,
+      );
 
       // Create write stream to temp file
-      const writeStream = createWriteStream(tempPath);
+      const writeStream = createWriteStream(tempPath, { flags: 'wx', mode: 0o600 });
 
       const timer = setTimeout(() => {
         const t = uploadTransfers.get(uploadId);
@@ -471,6 +554,7 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
 
       uploadTransfers.set(uploadId, {
         tempPath,
+        saveDir,
         writeStream,
         fileName,
         mimeType,
@@ -482,6 +566,12 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
         sessionId,
         timer,
         completed: false,
+      });
+
+      // 写入流错误必须显式收尾，避免未处理的 'error' 事件导致进程崩溃
+      writeStream.on('error', (err) => {
+        log.error(`上传写入流错误 uploadId=${uploadId}:`, err);
+        void abortUploadTransfer(uploadId, 'WRITE_ERROR', '写入临时文件失败');
       });
     } catch (err: any) {
       log.error('初始化上传失败:', err);
