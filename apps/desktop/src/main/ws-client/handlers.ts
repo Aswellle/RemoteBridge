@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, type Hash } from 'node:crypto';
 import { createWriteStream, type WriteStream } from 'node:fs';
 import { open as fsOpen, copyFile, mkdir, rename, unlink, readdir, stat } from 'node:fs/promises';
-import { WSMessageType, decodeUploadChunkFrame } from '@remotebridge/shared';
+import { WSMessageType, decodeUploadChunkFrame, MAX_UPLOAD_FILE_BYTES } from '@remotebridge/shared';
 import type {
   ClientJoinedPayload,
   ClientLeftPayload,
@@ -40,6 +40,10 @@ interface UploadTransferV2 {
   actualBytes: number;
   seq: number;
   lastProgressAt: number;
+  /** 客户端声明的整份文件 SHA-256（小写 hex）；未声明时为 null */
+  integrityDigest: string | null;
+  /** 按写入顺序增量计算的实际摘要；未声明完整性时为 null */
+  hasher: Hash | null;
   clientId?: string;
   sessionId?: string;
   timer: NodeJS.Timeout;
@@ -54,6 +58,7 @@ function isValidUploadId(uploadId: unknown): uploadId is string {
 
 const UPLOAD_PART_PREFIX = '.rb-upload-';
 const UPLOAD_PART_SUFFIX = '.part';
+const SHA256_HEX = /^[0-9a-f]{64}$/i;
 
 /**
  * 清理异常退出遗留的上传临时文件：
@@ -305,7 +310,7 @@ const MAX_CONCURRENT_UPLOADS = 5;
 // 公平性：单个 Client/Session 不能占满全部槽位，否则其他客户端要等到超时才释放
 const MAX_CONCURRENT_UPLOADS_PER_CLIENT = 3;
 const MAX_CONCURRENT_UPLOADS_PER_SESSION = 3;
-const MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MB per file cap
+const MAX_FILE_BYTES = MAX_UPLOAD_FILE_BYTES; // 100 MB per file cap，与 Web/协议校验共用
 
 const UPLOAD_TARGET_CATEGORIES: readonly UploadCategory[] = [
   'images',
@@ -463,6 +468,32 @@ async function uploadFinalize(uploadId: string): Promise<void> {
     // SEC-H1: actual byte count check (final guard)
     if (transfer.actualBytes > MAX_FILE_BYTES) {
       throw new Error(`文件过大: ${transfer.actualBytes} > ${MAX_FILE_BYTES}`);
+    }
+
+    // 完整性校验：摘要不匹配时丢弃临时文件，绝不把未验证的内容提交为最终文件。
+    // 此时 completed 已置位，不能走 abortUploadTransfer（它会提前返回）。
+    if (transfer.hasher && transfer.integrityDigest) {
+      const actualDigest = transfer.hasher.digest('hex');
+      if (actualDigest !== transfer.integrityDigest) {
+        log.warn(`上传 SHA-256 不匹配，丢弃临时文件: uploadId=${uploadId}`);
+        uploadTransfers.delete(uploadId);
+        try {
+          await unlink(transfer.tempPath);
+        } catch {
+          // already removed
+        }
+        client?.send({
+          type: WSMessageType.RESP_UPLOAD_ERROR,
+          payload: {
+            uploadId,
+            code: 'HASH_MISMATCH',
+            message: '文件校验失败（SHA-256 不一致），已丢弃',
+            clientId: transfer.clientId,
+            sessionId: transfer.sessionId,
+          },
+        });
+        return;
+      }
     }
 
     // 保存目录在 UPLOAD_START 时确定（临时文件也在同一目录，保证 rename 原子）
@@ -761,6 +792,7 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
       totalSize,
       targetCategory,
       conflictPolicy,
+      integrity,
       clientId,
       sessionId,
     } = rawPayload || {};
@@ -815,6 +847,25 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
         payload: { uploadId, code: 'INVALID_CONFLICT_POLICY', message: '无效的同名文件处理策略', clientId, sessionId },
       });
       return;
+    }
+
+    // 完整性声明可选；声明时只接受 sha256 + 64 位 hex（Relay 校验后再做一次 Host 侧防御）
+    let integrityDigest: string | null = null;
+    if (integrity !== undefined) {
+      if (
+        !integrity ||
+        typeof integrity !== 'object' ||
+        integrity.algorithm !== 'sha256' ||
+        typeof integrity.digest !== 'string' ||
+        !SHA256_HEX.test(integrity.digest)
+      ) {
+        client?.send({
+          type: WSMessageType.RESP_UPLOAD_ERROR,
+          payload: { uploadId, code: 'INVALID_INTEGRITY', message: '上传完整性声明无效', clientId, sessionId },
+        });
+        return;
+      }
+      integrityDigest = integrity.digest.toLowerCase();
     }
 
     // PH1: 并发上传数量检查
@@ -904,6 +955,8 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
         actualBytes: 0,
         seq: 0,
         lastProgressAt: 0,
+        integrityDigest,
+        hasher: integrityDigest ? createHash('sha256') : null,
         clientId,
         sessionId,
         timer,
@@ -951,6 +1004,8 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
 
       // Write chunk to temp file with backpressure handling
       await writeUploadChunk(transfer, chunkData);
+      // 摘要只覆盖真正写入磁盘、且按序到达的字节
+      transfer.hasher?.update(chunkData);
       transfer.actualBytes += chunkData.length;
       transfer.seq++;
 
