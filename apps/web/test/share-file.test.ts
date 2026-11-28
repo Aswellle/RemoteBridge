@@ -38,6 +38,7 @@ describe('share-file', () => {
 
   it('enforces the size and partial-preview limits', () => {
     defineShare(async () => {});
+    defineCanShare(true);
 
     expect(canShareFile(1024, false)).toBe(true);
     expect(canShareFile(SHARE_MAX_BYTES, false)).toBe(true);

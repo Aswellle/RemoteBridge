@@ -13,6 +13,7 @@ export function isShareSupported(): boolean {
 
 export function canShareFile(fileSize: number, isPartial: boolean): boolean {
   return isShareSupported()
+    && typeof navigator.canShare === 'function'
     && !isPartial
     && Number.isFinite(fileSize)
     && fileSize > 0
