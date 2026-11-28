@@ -10,6 +10,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **Host 重启后恢复上传**：可续传上传在临时文件旁写入 0600 的 sidecar 元数据；Host
+  启动时扫描配置的上传目录，恢复 TTL 内仍有效的暂停任务（实际字节以临时文件大小为准，
+  seq 重新对齐）。Web 收到 `HOST_OFFLINE` 时暂停发送，`HOST_ONLINE` 后自动查询续传位置。
+  sidecar 在提交、取消、失败或过期时与临时文件一起删除
 - **页面刷新后恢复上传**：上传元数据（uploadId、文件名/大小、摘要、目标目录与冲突策略）
   保存在当前标签页的 `sessionStorage`；刷新后仪表盘顶部列出未完成上传，用户重新选择
   同一文件即可让 Host 从已接收位置继续，忽略记录不会影响 Host 的临时文件 TTL。
