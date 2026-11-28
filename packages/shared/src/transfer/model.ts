@@ -15,6 +15,13 @@ export type TransferDirection = 'download' | 'upload' | 'preview';
 
 // ===== Transfer record (transport-agnostic core) =====
 
+/** 终态不可再转移：COMPLETED / FAILED / CANCELLED */
+export function isTerminalTransferState(state: TransferState): boolean {
+  return state === TransferState.COMPLETED
+    || state === TransferState.FAILED
+    || state === TransferState.CANCELLED;
+}
+
 export interface TransferRecord {
   /** Unique transfer ID (UUID) */
   transferId: string;

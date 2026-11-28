@@ -12,12 +12,15 @@ import {
   TransferEventHandler,
   TransferState,
   DEFAULT_TRANSFER_IDLE_TIMEOUT_MS,
+  isTerminalTransferState,
   type CmdCancelTransferPayload,
 } from './model';
 
 export interface TransferManagerOptions {
   idleTimeoutMs?: number;
   maxConcurrent?: number;
+  /** 终态记录保留上限；超过后按完成顺序淘汰，避免长期运行累积 */
+  maxRetainedTerminal?: number;
   /** Called when a transfer times out */
   onTimeout?: (transferId: string, record: TransferRecord) => void;
 }
@@ -27,17 +30,26 @@ export class BaseTransferManager implements ITransferManager {
   protected handlers = new Array<TransferEventHandler>();
   protected readonly idleTimeoutMs: number;
   protected readonly maxConcurrent: number;
+  protected readonly maxRetainedTerminal: number;
   protected readonly onTimeout?: (transferId: string, record: TransferRecord) => void;
+  /** 终态记录的完成顺序，用于有界淘汰 */
+  private terminalOrder: string[] = [];
 
   constructor(options: TransferManagerOptions = {}) {
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_TRANSFER_IDLE_TIMEOUT_MS;
     this.maxConcurrent = options.maxConcurrent ?? 10;
+    this.maxRetainedTerminal = options.maxRetainedTerminal ?? 1000;
     this.onTimeout = options.onTimeout;
   }
 
   begin(
     record: Omit<TransferRecord, 'createdAt' | 'lastActivityAt' | 'transferredBytes' | 'state'> & { state?: TransferState }
   ): string {
+    // 复用同一个 transferId 不能覆盖已有状态（尤其是终态）
+    const existing = this.transfers.get(record.transferId);
+    if (existing) {
+      return existing.transferId;
+    }
     const now = Date.now();
     const full: TransferRecord = {
       ...record,
@@ -56,8 +68,7 @@ export class BaseTransferManager implements ITransferManager {
   }
 
   getActive(): TransferRecord[] {
-    const terminal = new Set([TransferState.COMPLETED, TransferState.FAILED, TransferState.CANCELLED]);
-    return [...this.transfers.values()].filter((t) => !terminal.has(t.state));
+    return [...this.transfers.values()].filter((t) => !isTerminalTransferState(t.state));
   }
 
   getBySession(sessionId: string): TransferRecord[] {
@@ -66,7 +77,8 @@ export class BaseTransferManager implements ITransferManager {
 
   recordBytes(transferId: string, byteCount: number): void {
     const t = this.transfers.get(transferId);
-    if (!t) return;
+    if (!t || isTerminalTransferState(t.state)) return;
+    if (!Number.isFinite(byteCount) || byteCount <= 0) return;
     t.transferredBytes += byteCount;
     t.lastActivityAt = Date.now();
     this.emit({ type: 'progress', transferId, transferredBytes: t.transferredBytes, totalBytes: t.totalBytes });
@@ -74,7 +86,7 @@ export class BaseTransferManager implements ITransferManager {
 
   markStreaming(transferId: string): void {
     const t = this.transfers.get(transferId);
-    if (!t) return;
+    if (!t || isTerminalTransferState(t.state) || t.state === TransferState.STREAMING) return;
     const prev = t.state;
     t.state = TransferState.STREAMING;
     t.lastActivityAt = Date.now();
@@ -83,22 +95,24 @@ export class BaseTransferManager implements ITransferManager {
 
   complete(transferId: string): void {
     const t = this.transfers.get(transferId);
-    if (!t) return;
+    if (!t || isTerminalTransferState(t.state)) return;
     const prev = t.state;
     t.state = TransferState.COMPLETED;
     t.lastActivityAt = Date.now();
+    this.rememberTerminal(transferId);
     this.emit({ type: 'state', transferId, state: t.state, previous: prev });
     this.emit({ type: 'complete', transferId });
   }
 
   fail(transferId: string, error: string, code?: string): void {
     const t = this.transfers.get(transferId);
-    if (!t) return;
+    if (!t || isTerminalTransferState(t.state)) return;
     const prev = t.state;
     t.state = TransferState.FAILED;
     t.errorMessage = error;
     t.errorCode = code;
     t.lastActivityAt = Date.now();
+    this.rememberTerminal(transferId);
     this.emit({ type: 'state', transferId, state: t.state, previous: prev });
     this.emit({ type: 'error', transferId, error, code });
   }
@@ -106,13 +120,14 @@ export class BaseTransferManager implements ITransferManager {
   cancel(transferId: string, reason?: CmdCancelTransferPayload['reason']): boolean {
     const t = this.transfers.get(transferId);
     if (!t) return false;
-    if (t.state === TransferState.COMPLETED || t.state === TransferState.FAILED || t.state === TransferState.CANCELLED) {
+    if (isTerminalTransferState(t.state)) {
       return false;
     }
     const prev = t.state;
     t.state = TransferState.CANCELLED;
     t.cancelReason = reason;
     t.lastActivityAt = Date.now();
+    this.rememberTerminal(transferId);
     this.emit({ type: 'state', transferId, state: t.state, previous: prev });
     return true;
   }
@@ -138,6 +153,25 @@ export class BaseTransferManager implements ITransferManager {
 
   activeCount(): number {
     return this.getActive().length;
+  }
+
+  /** 清空全部记录（测试/重启用） */
+  clear(): void {
+    this.transfers.clear();
+    this.terminalOrder = [];
+  }
+
+  /** 终态记录数（测试/观测用；受 maxRetainedTerminal 限制） */
+  retainedTerminalCount(): number {
+    return this.terminalOrder.length;
+  }
+
+  private rememberTerminal(transferId: string): void {
+    this.terminalOrder.push(transferId);
+    while (this.terminalOrder.length > this.maxRetainedTerminal) {
+      const oldest = this.terminalOrder.shift();
+      if (oldest) this.transfers.delete(oldest);
+    }
   }
 
   protected emit(event: TransferEvent): void {
