@@ -1,0 +1,118 @@
+import { describe, it, expect } from 'vitest';
+import { buildTransferRows, isActiveTransfer } from '../src/lib/transfer-view';
+
+function download(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'd1',
+    fileName: 'a.bin',
+    filePath: '/docs/a.bin',
+    fileSize: 100,
+    progress: 40,
+    status: 'downloading',
+    startedAt: 100,
+    ...overrides,
+  } as never;
+}
+
+function fileMessage(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'm1',
+    content: 'a.txt',
+    direction: 'client_to_host',
+    type: 'file',
+    timestamp: 200,
+    uploadId: 'u1',
+    fileName: 'a.txt',
+    fileSize: 200,
+    uploadStatus: 'uploading',
+    uploadProgress: 50,
+    ...overrides,
+  } as never;
+}
+
+describe('buildTransferRows — downloads', () => {
+  it('maps runtime download status to the transfer-center vocabulary', () => {
+    const rows = buildTransferRows([
+      download({ id: 'd-pending', status: 'pending', progress: 0 }),
+      download({ id: 'd-active', status: 'downloading', progress: 25 }),
+      download({ id: 'd-done', status: 'completed', progress: 100 }),
+      download({ id: 'd-error', status: 'error', progress: 10, error: 'HTTP 500' }),
+      download({ id: 'd-cancelled', status: 'error', progress: 10, error: '下载已取消' }),
+    ], []);
+
+    expect(rows.map((r) => [r.id, r.status])).toEqual([
+      ['d-pending', 'pending'],
+      ['d-active', 'streaming'],
+      ['d-done', 'completed'],
+      ['d-error', 'error'],
+      ['d-cancelled', 'cancelled'],
+    ]);
+  });
+
+  it('converts progress percentages back to transferred bytes', () => {
+    const [row] = buildTransferRows([
+      download({ fileSize: 10 * 1024 * 1024, progress: 37 }),
+    ], []);
+    expect(row.transferredBytes).toBe(Math.round(0.37 * 10 * 1024 * 1024));
+    expect(row.speed).toBe(0);
+  });
+
+  it('marks completed downloads as 100 percent even if progress lagged', () => {
+    const [row] = buildTransferRows([
+      download({ status: 'completed', progress: 99, fileSize: 100 }),
+    ], []);
+    expect(row.progress).toBe(100);
+    expect(row.transferredBytes).toBe(100);
+  });
+});
+
+describe('buildTransferRows — uploads', () => {
+  it('maps in-flight upload messages and ignores history without live status', () => {
+    const rows = buildTransferRows([], [
+      fileMessage({ uploadId: 'u-active', timestamp: 300 }),
+      fileMessage({ uploadId: 'u-history', timestamp: 100, uploadStatus: undefined, uploadProgress: undefined }),
+      fileMessage({ uploadId: 'u-done', timestamp: 200, uploadStatus: 'completed', uploadProgress: 100 }),
+    ]);
+
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => r.id)).toEqual(['u-active', 'u-done']);
+    expect(rows[0].status).toBe('streaming');
+    expect(rows[1].status).toBe('completed');
+  });
+
+  it('never reports an in-flight upload as 100 percent before the host ACK', () => {
+    const [row] = buildTransferRows([], [
+      fileMessage({ uploadProgress: 100, uploadStatus: 'uploading', fileSize: 100 }),
+    ]);
+    expect(row.progress).toBe(99);
+    expect(row.transferredBytes).toBe(99);
+  });
+
+  it('surfaces upload failures', () => {
+    const [row] = buildTransferRows([], [
+      fileMessage({ uploadStatus: 'error' }),
+    ]);
+    expect(row.status).toBe('error');
+    expect(row.error).toBe('上传失败');
+  });
+});
+
+describe('buildTransferRows — ordering and activity', () => {
+  it('sorts downloads and uploads together, newest first', () => {
+    const rows = buildTransferRows(
+      [download({ id: 'd-new', startedAt: 300 })],
+      [fileMessage({ uploadId: 'u-old', timestamp: 100 })],
+    );
+    expect(rows.map((r) => r.id)).toEqual(['d-new', 'u-old']);
+  });
+
+  it('treats pending and streaming rows as active', () => {
+    const rows = buildTransferRows([
+      download({ id: 'd-active', status: 'downloading' }),
+      download({ id: 'd-pending', status: 'pending' }),
+      download({ id: 'd-done', status: 'completed' }),
+      download({ id: 'd-error', status: 'error' }),
+    ], []);
+    expect(rows.filter(isActiveTransfer).map((r) => r.id)).toEqual(['d-active', 'd-pending']);
+  });
+});
