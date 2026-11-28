@@ -544,3 +544,58 @@ describe('validatePayload — upload preflight and conflict policy', () => {
     expect(payload).toMatchObject({ code: 'UPLOAD_SKIPPED' });
   });
 });
+
+describe('validatePayload — upload integrity', () => {
+  const startPayload = {
+    uploadId: 'u1',
+    fileName: 'a.txt',
+    mimeType: 'text/plain',
+    category: 'documents',
+    totalSize: 1,
+  };
+  const digest = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+
+  it('accepts a valid sha256 integrity declaration', () => {
+    const payload = validatePayload(WSMessageType.UPLOAD_START, {
+      ...startPayload,
+      integrity: { algorithm: 'sha256', digest },
+    }) as Record<string, unknown>;
+    expect(payload.integrity).toEqual({ algorithm: 'sha256', digest });
+  });
+
+  it('normalizes an uppercase digest to lowercase', () => {
+    const payload = validatePayload(WSMessageType.UPLOAD_START, {
+      ...startPayload,
+      integrity: { algorithm: 'sha256', digest: digest.toUpperCase() },
+    }) as Record<string, unknown>;
+    expect(payload.integrity).toEqual({ algorithm: 'sha256', digest });
+  });
+
+  it('rejects an unsupported algorithm', () => {
+    expect(() => validatePayload(WSMessageType.UPLOAD_START, {
+      ...startPayload,
+      integrity: { algorithm: 'md5', digest },
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects a digest with the wrong length', () => {
+    expect(() => validatePayload(WSMessageType.UPLOAD_START, {
+      ...startPayload,
+      integrity: { algorithm: 'sha256', digest: 'abcdef' },
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects a non-hex digest', () => {
+    expect(() => validatePayload(WSMessageType.UPLOAD_START, {
+      ...startPayload,
+      integrity: { algorithm: 'sha256', digest: 'z'.repeat(64) },
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects a non-object integrity declaration', () => {
+    expect(() => validatePayload(WSMessageType.UPLOAD_START, {
+      ...startPayload,
+      integrity: digest,
+    })).toThrow(InvalidPayloadError);
+  });
+});

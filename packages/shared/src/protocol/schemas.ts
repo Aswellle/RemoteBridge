@@ -45,6 +45,7 @@ import type {
   SessionRevokedPayload,
   UploadCancelPayload,
   UploadEndPayload,
+  UploadIntegrity,
   UploadStartPayload,
   UploadTargetInfo,
 } from '../ws-types';
@@ -273,9 +274,28 @@ const UPLOAD_CATEGORIES = ['images', 'videos', 'documents', 'archives', 'markdow
 const UPLOAD_CONFLICT_POLICIES = ['rename', 'overwrite', 'skip'] as const;
 // Host 目前固定返回 5 个配置目录；上限用于阻止恶意端强制解析超大数组
 const MAX_UPLOAD_TARGETS = 16;
-// 保持与 Host 端单文件上限一致（100 GiB），避免校验层放行不合理声明
+// 协议层的解析上限（100 GiB）。Host 实际执行 100 MB 单文件上限，
+// 并在 UPLOAD_START 返回明确的 INVALID_UPLOAD_SIZE；Web 用
+// MAX_UPLOAD_FILE_BYTES 在读取/哈希前提前拦截。
 const MAX_UPLOAD_SIZE = 100 * 1024 * 1024 * 1024;
 const MAX_UPLOAD_CHUNKS = 1_000_000;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+function validateUploadIntegrity(value: unknown): UploadIntegrity | undefined {
+  if (value === undefined) return undefined;
+  if (!isObject(value)) {
+    throw new InvalidPayloadError(WSMessageType.UPLOAD_START, 'integrity must be an object');
+  }
+  if (value.algorithm !== 'sha256') {
+    throw new InvalidPayloadError(WSMessageType.UPLOAD_START, "integrity.algorithm must be 'sha256'");
+  }
+  // 允许大写输入，统一规范化为小写，Host 比较时无需再处理大小写
+  const digest = asString(value.digest, 'integrity.digest', 64).toLowerCase();
+  if (!SHA256_HEX.test(digest)) {
+    throw new InvalidPayloadError(WSMessageType.UPLOAD_START, 'integrity.digest must be 64 hex characters');
+  }
+  return { algorithm: 'sha256', digest };
+}
 
 function validateCmdUploadFileChunkPayload(payload: unknown): CmdUploadFileChunkPayload {
   const p = asPayloadObject(payload, WSMessageType.CMD_UPLOAD_FILE_CHUNK);
@@ -315,6 +335,7 @@ function validateUploadStartPayload(payload: unknown): UploadStartPayload {
     conflictPolicy: p.conflictPolicy === undefined
       ? undefined
       : asEnum(p.conflictPolicy, 'conflictPolicy', UPLOAD_CONFLICT_POLICIES),
+    integrity: validateUploadIntegrity(p.integrity),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
     sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
