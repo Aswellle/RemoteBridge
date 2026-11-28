@@ -6,7 +6,11 @@ vi.mock('@/lib/api', () => ({
   default: { get: vi.fn() },
   refreshAccessToken: vi.fn(),
 }));
-vi.mock('@/store/app-store', () => ({ useAppStore: {}, finishPendingUpload: vi.fn() }));
+vi.mock('@/store/app-store', () => ({
+  useAppStore: {},
+  finishPendingUpload: vi.fn(),
+  movePendingUploadToRetry: vi.fn(),
+}));
 vi.mock('@/lib/download-manager', () => ({
   handleDownloadReady: vi.fn(),
   handleDownloadError: vi.fn(),
@@ -16,6 +20,7 @@ vi.mock('sonner', () => ({
 }));
 
 import { WebSocketManager } from '@/hooks/useWebSocket';
+import { finishPendingUpload, movePendingUploadToRetry } from '@/store/app-store';
 import api, { refreshAccessToken } from '@/lib/api';
 import { toast } from 'sonner';
 
@@ -396,6 +401,44 @@ describe('WebSocketManager', () => {
         uploadProgress: 100,
       });
       expect(toast.success).toHaveBeenCalledWith('文件已接收', expect.any(Object));
+    });
+
+    it('keeps the File reference for retry on RESP_UPLOAD_ERROR', async () => {
+      const { store, ws } = await openConnectedSocket();
+
+      dispatchMessage(ws, {
+        id: 'err1',
+        type: 'RESP_UPLOAD_ERROR',
+        payload: { uploadId: 'up2', code: 'DISK_FULL', message: '磁盘空间不足，上传已中止' },
+        timestamp: 1700000000000,
+        sessionId: 'test-session',
+      });
+
+      expect(store.state.updateFileMessage).toHaveBeenCalledWith(
+        'up2',
+        expect.objectContaining({ uploadStatus: 'error' }),
+      );
+      expect(movePendingUploadToRetry).toHaveBeenCalledWith('up2');
+      expect(finishPendingUpload).not.toHaveBeenCalled();
+    });
+
+    it('does not keep skipped uploads for retry', async () => {
+      const { store, ws } = await openConnectedSocket();
+
+      dispatchMessage(ws, {
+        id: 'err2',
+        type: 'RESP_UPLOAD_ERROR',
+        payload: { uploadId: 'up3', code: 'UPLOAD_SKIPPED', message: '同名文件已存在，已跳过' },
+        timestamp: 1700000000000,
+        sessionId: 'test-session',
+      });
+
+      expect(store.state.updateFileMessage).toHaveBeenCalledWith(
+        'up3',
+        expect.objectContaining({ uploadStatus: 'skipped' }),
+      );
+      expect(finishPendingUpload).toHaveBeenCalledWith('up3');
+      expect(movePendingUploadToRetry).not.toHaveBeenCalled();
     });
 
     it('marks the host offline and pushes a system message on HOST_OFFLINE', async () => {

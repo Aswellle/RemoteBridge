@@ -3,7 +3,7 @@
 import { useCallback } from 'react';
 import { toast } from 'sonner';
 import { WSMessage, WSMessageType, RespUploadAckPayload, RespUploadErrorPayload, RespUploadPrecheckPayload, RespUploadProgressPayload, RespUploadResumePayload, RespUploadTargetsPayload } from '@remotebridge/shared';
-import { useAppStore, finishPendingUpload } from '@/store/app-store';
+import { useAppStore, finishPendingUpload, movePendingUploadToRetry } from '@/store/app-store';
 import api, { refreshAccessToken } from '@/lib/api';
 import { handleDownloadReady, handleDownloadError } from '@/lib/download-manager';
 import { resolveUploadPrecheck, resolveUploadResume, resolveUploadTargets } from '@/lib/upload-negotiation';
@@ -268,7 +268,12 @@ export class WebSocketManager {
           uploadStatus: skipped ? 'skipped' : 'error',
           uploadError: p.message,
         });
-        finishPendingUpload(p.uploadId);
+        if (skipped) {
+          finishPendingUpload(p.uploadId);
+        } else {
+          // 失败时保留 File 引用，传输中心可发起重试
+          movePendingUploadToRetry(p.uploadId);
+        }
         if (skipped) {
           toast.info('已跳过同名文件', { description: p.message, id: `file-skip-${p.uploadId}` });
         } else {
