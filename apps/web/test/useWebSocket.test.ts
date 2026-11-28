@@ -10,6 +10,7 @@ vi.mock('@/store/app-store', () => ({
   useAppStore: {},
   finishPendingUpload: vi.fn(),
   movePendingUploadToRetry: vi.fn(),
+  pausePendingUploads: vi.fn(),
 }));
 vi.mock('@/lib/download-manager', () => ({
   handleDownloadReady: vi.fn(),
@@ -20,7 +21,7 @@ vi.mock('sonner', () => ({
 }));
 
 import { WebSocketManager } from '@/hooks/useWebSocket';
-import { finishPendingUpload, movePendingUploadToRetry } from '@/store/app-store';
+import { finishPendingUpload, movePendingUploadToRetry, pausePendingUploads } from '@/store/app-store';
 import api, { refreshAccessToken } from '@/lib/api';
 import { toast } from 'sonner';
 
@@ -456,6 +457,23 @@ describe('WebSocketManager', () => {
       expect(store.state.addMessage).toHaveBeenCalledWith(
         expect.objectContaining({ direction: 'host_to_client', type: 'system' })
       );
+      // Host 可能重启：进行中的上传先暂停，避免继续向离线主机发送
+      expect(pausePendingUploads).toHaveBeenCalled();
+    });
+
+    it('resumes pending uploads when the host comes back online', async () => {
+      const { store, ws } = await openConnectedSocket();
+
+      dispatchMessage(ws, {
+        id: 'on1',
+        type: 'HOST_ONLINE',
+        payload: {},
+        timestamp: 1700000000000,
+        sessionId: 'test-session',
+      });
+
+      expect(store.state.setHostInfo).toHaveBeenCalledWith({ hostId: 'h1', name: 'Test Host', os: 'Windows', online: true });
+      expect(store.state.resumePendingUploads).toHaveBeenCalled();
     });
 
     it('refreshes the allowed-dirs list on HOST_DIRS_UPDATED when at root view', async () => {

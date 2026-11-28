@@ -243,6 +243,17 @@ export function hasPendingUpload(uploadId: string): boolean {
   return pendingUploads.has(uploadId);
 }
 
+/** Host 离线时停止发送并转为暂停；重新上线后由 resumePendingUploads 恢复 */
+export function pausePendingUploads(): void {
+  for (const [uploadId, pending] of pendingUploads) {
+    if (!pending.started) continue;
+    const message = useAppStore.getState().messages.find((m) => m.uploadId === uploadId);
+    if (message?.uploadStatus === 'uploading') {
+      markUploadPaused(uploadId);
+    }
+  }
+}
+
 /**
  * 上传失败后把 File 转移到重试表，传输中心因此可以「重试」。
  * 用户主动取消会先删除 pending，这里自然成为 no-op。

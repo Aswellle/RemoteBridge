@@ -1,6 +1,6 @@
 import { createHash, randomUUID, type Hash } from 'node:crypto';
 import { createReadStream, createWriteStream, type WriteStream } from 'node:fs';
-import { open as fsOpen, copyFile, mkdir, rename, unlink, readdir, stat } from 'node:fs/promises';
+import { open as fsOpen, copyFile, mkdir, rename, unlink, readdir, stat, writeFile, readFile } from 'node:fs/promises';
 import { WSMessageType, decodeUploadChunkFrame, MAX_UPLOAD_FILE_BYTES } from '@remotebridge/shared';
 import type {
   ClientJoinedPayload,
@@ -47,6 +47,8 @@ interface UploadTransferV2 {
   hasher: Hash | null;
   /** 断线后是否保留临时文件等待续传 */
   resumable: boolean;
+  /** 崩溃恢复用的元数据文件；创建失败时为 null（仅影响重启恢复） */
+  sidecarPath: string | null;
   clientId?: string;
   sessionId?: string;
   timer: NodeJS.Timeout;
@@ -61,6 +63,7 @@ function isValidUploadId(uploadId: unknown): uploadId is string {
 
 const UPLOAD_PART_PREFIX = '.rb-upload-';
 const UPLOAD_PART_SUFFIX = '.part';
+const UPLOAD_SIDECAR_SUFFIX = '.json';
 const SHA256_HEX = /^[0-9a-f]{64}$/i;
 
 /**
@@ -110,6 +113,208 @@ export async function cleanupOrphanUploadParts(
     }
   }
   return removed;
+}
+
+// ===== 崩溃/重启恢复的 sidecar =====
+// 临时文件旁边的 .rb-upload-*.json 保存恢复所需的元数据；进程重启后扫描
+// 配置的上传目录即可恢复暂停队列。sidecar 只在本机、权限 0600。
+interface UploadSidecarMeta {
+  version: 1;
+  uploadId: string;
+  tempName: string;
+  fileName: string;
+  mimeType: string;
+  category: UploadCategory;
+  targetCategory: UploadCategory;
+  conflictPolicy: UploadConflictPolicy;
+  totalSize: number;
+  integrityDigest: string | null;
+  clientId?: string;
+  sessionId?: string;
+  createdAt: number;
+}
+
+async function configuredUploadDirs(): Promise<string[]> {
+  try {
+    const stored = config.getUploadPaths();
+    const paths = stored ?? await getDefaultUploadPaths();
+    return Array.from(new Set(Object.values(paths)));
+  } catch {
+    return [];
+  }
+}
+
+async function writeUploadSidecar(
+  meta: Omit<UploadSidecarMeta, 'version' | 'tempName' | 'createdAt'> & { tempPath: string },
+): Promise<string | null> {
+  const sidecarPath = path.join(
+    path.dirname(meta.tempPath),
+    `${UPLOAD_PART_PREFIX}${randomUUID()}${UPLOAD_SIDECAR_SUFFIX}`,
+  );
+  const record: UploadSidecarMeta = {
+    version: 1,
+    uploadId: meta.uploadId,
+    tempName: path.basename(meta.tempPath),
+    fileName: meta.fileName,
+    mimeType: meta.mimeType,
+    category: meta.category,
+    targetCategory: meta.targetCategory,
+    conflictPolicy: meta.conflictPolicy,
+    totalSize: meta.totalSize,
+    integrityDigest: meta.integrityDigest,
+    clientId: meta.clientId,
+    sessionId: meta.sessionId,
+    createdAt: Date.now(),
+  };
+  try {
+    await writeFile(sidecarPath, JSON.stringify(record), { mode: 0o600 });
+    return sidecarPath;
+  } catch (err) {
+    // 恢复元数据写失败不影响上传本身，只是无法跨进程重启恢复
+    log.warn(`写入上传恢复元数据失败: ${sidecarPath}`, err);
+    return null;
+  }
+}
+
+async function removeUploadSidecar(sidecarPath: string | null): Promise<void> {
+  if (!sidecarPath) return;
+  try {
+    await unlink(sidecarPath);
+  } catch {
+    // already removed
+  }
+}
+
+function parseUploadSidecar(raw: unknown, dir: string): { meta: UploadSidecarMeta; tempPath: string } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const m = raw as Record<string, unknown>;
+  if (m.version !== 1) return null;
+  if (!isValidUploadId(m.uploadId)) return null;
+  if (
+    typeof m.tempName !== 'string' ||
+    path.basename(m.tempName) !== m.tempName ||
+    !m.tempName.startsWith(UPLOAD_PART_PREFIX) ||
+    !m.tempName.endsWith(UPLOAD_PART_SUFFIX)
+  ) {
+    return null;
+  }
+  if (typeof m.fileName !== 'string' || m.fileName.length === 0 || m.fileName.length > 255) return null;
+  if (typeof m.mimeType !== 'string' || m.mimeType.length > 255) return null;
+  if (!isUploadCategory(m.category) || !isUploadCategory(m.targetCategory)) return null;
+  if (!isConflictPolicy(m.conflictPolicy)) return null;
+  if (!Number.isSafeInteger(m.totalSize) || (m.totalSize as number) < 0 || (m.totalSize as number) > MAX_FILE_BYTES) {
+    return null;
+  }
+  if (
+    m.integrityDigest !== null &&
+    (typeof m.integrityDigest !== 'string' || !/^[0-9a-f]{64}$/.test(m.integrityDigest))
+  ) {
+    return null;
+  }
+  const meta: UploadSidecarMeta = {
+    version: 1,
+    uploadId: m.uploadId,
+    tempName: m.tempName,
+    fileName: m.fileName,
+    mimeType: m.mimeType,
+    category: m.category,
+    targetCategory: m.targetCategory,
+    conflictPolicy: m.conflictPolicy,
+    totalSize: m.totalSize as number,
+    integrityDigest: m.integrityDigest as string | null,
+    clientId: typeof m.clientId === 'string' ? m.clientId : undefined,
+    sessionId: typeof m.sessionId === 'string' ? m.sessionId : undefined,
+    createdAt: typeof m.createdAt === 'number' ? m.createdAt : Date.now(),
+  };
+  return { meta, tempPath: path.join(dir, meta.tempName) };
+}
+
+/**
+ * 进程启动时扫描上传目录里的 sidecar，恢复仍在 TTL 内的暂停上传。
+ * 实际字节以临时文件大小为准；seq 重置为 0，续传时由 Host 重新告知客户端。
+ */
+export async function restorePausedUploadsFromDisk(): Promise<number> {
+  let restored = 0;
+  const now = Date.now();
+
+  for (const dir of await configuredUploadDirs()) {
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      continue;
+    }
+
+    for (const name of names) {
+      if (!name.startsWith(UPLOAD_PART_PREFIX) || !name.endsWith(UPLOAD_SIDECAR_SUFFIX)) continue;
+      const sidecarPath = path.join(dir, name);
+
+      let parsed: { meta: UploadSidecarMeta; tempPath: string } | null = null;
+      try {
+        parsed = parseUploadSidecar(JSON.parse(await readFile(sidecarPath, 'utf8')), dir);
+      } catch {
+        parsed = null;
+      }
+      if (!parsed) {
+        await removeUploadSidecar(sidecarPath);
+        continue;
+      }
+
+      const { meta, tempPath } = parsed;
+      let info;
+      try {
+        info = await stat(tempPath);
+      } catch {
+        await removeUploadSidecar(sidecarPath);
+        continue;
+      }
+      if (!info.isFile()) {
+        await removeUploadSidecar(sidecarPath);
+        continue;
+      }
+
+      const age = now - info.mtimeMs;
+      if (age > UPLOAD_RESUME_TTL_MS) {
+        await unlink(tempPath).catch(() => {});
+        await removeUploadSidecar(sidecarPath);
+        continue;
+      }
+      if (pausedUploads.has(meta.uploadId)) continue;
+
+      if (pausedUploads.size >= MAX_PAUSED_UPLOADS) {
+        const oldestId = pausedUploads.keys().next().value;
+        if (oldestId) await discardPausedUpload(oldestId);
+      }
+
+      const timer = setTimeout(() => {
+        void discardPausedUpload(meta.uploadId);
+      }, Math.max(1000, UPLOAD_RESUME_TTL_MS - Math.max(0, age)));
+      timer.unref?.();
+
+      pausedUploads.set(meta.uploadId, {
+        uploadId: meta.uploadId,
+        tempPath,
+        saveDir: dir,
+        fileName: meta.fileName,
+        mimeType: meta.mimeType,
+        category: meta.category,
+        targetCategory: meta.targetCategory,
+        conflictPolicy: meta.conflictPolicy,
+        totalSize: meta.totalSize,
+        actualBytes: info.size,
+        seq: 0,
+        integrityDigest: meta.integrityDigest,
+        sidecarPath,
+        clientId: meta.clientId,
+        sessionId: meta.sessionId,
+        timer,
+      });
+      restored++;
+    }
+  }
+
+  if (restored > 0) log.info(`已恢复 ${restored} 个待续传上传`);
+  return restored;
 }
 
 // P1-03: Race-safe unique filename allocation using O_EXCL
@@ -275,6 +480,7 @@ async function abortUploadTransfer(
   } catch {
     // temp file may already have been renamed/removed
   }
+  await removeUploadSidecar(transfer.sidecarPath);
 
   const client = getRelayClient();
   client?.send({
@@ -324,6 +530,7 @@ interface PausedUpload {
   actualBytes: number;
   seq: number;
   integrityDigest: string | null;
+  sidecarPath: string | null;
   clientId?: string;
   sessionId?: string;
   timer: NodeJS.Timeout;
@@ -358,6 +565,7 @@ async function discardPausedUpload(uploadId: string): Promise<void> {
   } catch {
     // already removed
   }
+  await removeUploadSidecar(paused.sidecarPath);
 }
 
 /** 主动取消也要能清理处于暂停状态的临时文件 */
@@ -408,6 +616,7 @@ async function pauseUpload(uploadId: string): Promise<void> {
     actualBytes: transfer.actualBytes,
     seq: transfer.seq,
     integrityDigest: transfer.integrityDigest,
+    sidecarPath: transfer.sidecarPath,
     clientId: transfer.clientId,
     sessionId: transfer.sessionId,
     timer,
@@ -636,6 +845,7 @@ async function uploadFinalize(uploadId: string): Promise<void> {
         } catch {
           // already removed
         }
+        await removeUploadSidecar(transfer.sidecarPath);
         client?.send({
           type: WSMessageType.RESP_UPLOAD_ERROR,
           payload: {
@@ -667,6 +877,7 @@ async function uploadFinalize(uploadId: string): Promise<void> {
         // 跳过：不落盘、不覆盖，明确告知客户端
         uploadTransfers.delete(uploadId);
         await unlink(transfer.tempPath).catch(() => {});
+        await removeUploadSidecar(transfer.sidecarPath);
         rememberUploadResult({
           uploadId,
           status: 'skipped',
@@ -715,6 +926,7 @@ async function uploadFinalize(uploadId: string): Promise<void> {
     // Remove from map only AFTER successful rename (file is committed)
     committed = true;
     uploadTransfers.delete(uploadId);
+    await removeUploadSidecar(transfer.sidecarPath);
     rememberUploadResult({
       uploadId,
       status: 'completed',
@@ -796,6 +1008,7 @@ async function uploadFinalize(uploadId: string): Promise<void> {
         // already removed
       }
     }
+    await removeUploadSidecar(transfer.sidecarPath);
     client?.send({
       type: WSMessageType.RESP_UPLOAD_ERROR,
       payload: {
@@ -1110,6 +1323,23 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
         `${UPLOAD_PART_PREFIX}${randomUUID()}${UPLOAD_PART_SUFFIX}`,
       );
 
+      // resumable 上传在临时文件旁写元数据，Host 进程重启后可扫描恢复
+      const sidecarPath = resumable === true
+        ? await writeUploadSidecar({
+            uploadId,
+            tempPath,
+            fileName,
+            mimeType,
+            category,
+            targetCategory: targetCategory ?? category,
+            conflictPolicy: effectivePolicy,
+            totalSize,
+            integrityDigest,
+            clientId,
+            sessionId,
+          })
+        : null;
+
       // Create write stream to temp file
       const writeStream = createWriteStream(tempPath, { flags: 'wx', mode: 0o600 });
 
@@ -1138,6 +1368,7 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
         integrityDigest,
         hasher: integrityDigest ? createHash('sha256') : null,
         resumable: resumable === true,
+        sidecarPath,
         clientId,
         sessionId,
         timer,
@@ -1370,6 +1601,7 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
       integrityDigest: paused.integrityDigest,
       hasher,
       resumable: true,
+      sidecarPath: paused.sidecarPath,
       clientId: paused.clientId,
       sessionId: paused.sessionId,
       timer,

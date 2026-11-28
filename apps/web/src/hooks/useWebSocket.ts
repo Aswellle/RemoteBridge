@@ -3,7 +3,12 @@
 import { useCallback } from 'react';
 import { toast } from 'sonner';
 import { WSMessage, WSMessageType, RespUploadAckPayload, RespUploadErrorPayload, RespUploadPrecheckPayload, RespUploadProgressPayload, RespUploadResumePayload, RespUploadTargetsPayload } from '@remotebridge/shared';
-import { useAppStore, finishPendingUpload, movePendingUploadToRetry } from '@/store/app-store';
+import {
+  useAppStore,
+  finishPendingUpload,
+  movePendingUploadToRetry,
+  pausePendingUploads,
+} from '@/store/app-store';
 import api, { refreshAccessToken } from '@/lib/api';
 import { handleDownloadReady, handleDownloadError } from '@/lib/download-manager';
 import { resolveUploadPrecheck, resolveUploadResume, resolveUploadTargets } from '@/lib/upload-negotiation';
@@ -216,6 +221,8 @@ export class WebSocketManager {
           timestamp: message.timestamp,
         });
         toast.warning('远程主机已离线', { description: '主机恢复在线后会自动通知', id: 'host-offline' });
+        // Host 进程可能重启：停止发送，保留文件等待 HOST_ONLINE 后恢复
+        pausePendingUploads();
         break;
 
       case WSMessageType.HOST_ONLINE:
@@ -233,6 +240,8 @@ export class WebSocketManager {
           timestamp: message.timestamp,
         });
         toast.success('远程主机已重新上线', { id: 'host-online' });
+        // Host 启动时已从 sidecar 恢复暂停上传；重新查询续传位置
+        this.store.getState().resumePendingUploads();
         break;
 
       case WSMessageType.MSG_SYSTEM:
