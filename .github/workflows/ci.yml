@@ -44,8 +44,9 @@ jobs:
           pnpm --filter @remotebridge/desktop exec tsc --noEmit
           pnpm --filter @remotebridge/web exec tsc --noEmit
 
-      # CD-H1: coverage threshold gate — statements ≥70%, branches ≥60%, etc.
-      # Thresholds are configured in packages/shared/vitest.config.ts.
+      # 覆盖率门禁：shared / desktop / web 的阈值分别配置在各自 vitest 配置中。
+      # server 套件通过子进程启动 relay，vitest 采集不到被测进程的覆盖率，
+      # 因此 server 只跑测试，不设覆盖率门槛。
       - name: Test shared (with coverage)
         run: pnpm --filter @remotebridge/shared exec vitest run --coverage
 
@@ -54,11 +55,11 @@ jobs:
       - name: Test server
         run: pnpm --filter @remotebridge/server test
 
-      - name: Test desktop
-        run: pnpm --filter @remotebridge/desktop test
+      - name: Test desktop (with coverage)
+        run: pnpm --filter @remotebridge/desktop test:coverage
 
-      - name: Test web
-        run: pnpm --filter @remotebridge/web test
+      - name: Test web (with coverage)
+        run: pnpm --filter @remotebridge/web test:coverage
 
       # 依赖审计放在最后：公告库更新导致 audit 失败时，构建、类型检查和
       # 测试结果仍然可见，不会因为一个外部公告把整条流水线跳过。

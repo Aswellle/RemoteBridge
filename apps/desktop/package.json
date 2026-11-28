@@ -19,6 +19,7 @@
     "package:mac": "node scripts/bundle-relay.mjs && electron-vite build && electron-builder --mac --config=electron-builder.config.js",
     "package:linux": "node scripts/bundle-relay.mjs && electron-vite build && electron-builder --linux --config=electron-builder.config.js",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "test:watch": "vitest"
   },
   "dependencies": {

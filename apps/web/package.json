@@ -9,6 +9,7 @@
     "lint": "next lint",
     "clean": "rm -rf .next",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "test:watch": "vitest"
   },
   "dependencies": {
