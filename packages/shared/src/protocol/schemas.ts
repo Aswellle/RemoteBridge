@@ -126,6 +126,15 @@ function asPlainFileName(v: unknown, field: string): string {
   return s;
 }
 
+function asUploadId(v: unknown, field: string = 'uploadId'): string {
+  const s = asNonEmptyString(v, field, LIMITS.id);
+  // uploadId 会进入 Host 的文件名/映射键，限定为 URL 安全字符集
+  if (!/^[A-Za-z0-9_-]+$/.test(s)) {
+    throw new InvalidPayloadError('', 'field ' + field + ' contains invalid characters');
+  }
+  return s;
+}
+
 function asNonNegativeInt(v: unknown, field: string, max?: number): number {
   if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) {
     throw new InvalidPayloadError('', 'field ' + field + ' must be non-negative integer');
@@ -268,7 +277,7 @@ function validateCmdUploadFileChunkPayload(payload: unknown): CmdUploadFileChunk
     );
   }
   return {
-    uploadId: asNonEmptyString(p.uploadId, 'uploadId'),
+    uploadId: asUploadId(p.uploadId),
     fileName: asPlainFileName(p.fileName, 'fileName'),
     mimeType: asString(p.mimeType, 'mimeType', LIMITS.name),
     category: asEnum(p.category, 'category', UPLOAD_CATEGORIES),
@@ -284,7 +293,7 @@ function validateCmdUploadFileChunkPayload(payload: unknown): CmdUploadFileChunk
 function validateUploadStartPayload(payload: unknown): UploadStartPayload {
   const p = asPayloadObject(payload, WSMessageType.UPLOAD_START);
   return {
-    uploadId: asNonEmptyString(p.uploadId, 'uploadId'),
+    uploadId: asUploadId(p.uploadId),
     fileName: asPlainFileName(p.fileName, 'fileName'),
     mimeType: asString(p.mimeType, 'mimeType', LIMITS.name),
     category: asEnum(p.category, 'category', UPLOAD_CATEGORIES),
@@ -297,7 +306,7 @@ function validateUploadStartPayload(payload: unknown): UploadStartPayload {
 function validateUploadEndPayload(payload: unknown): UploadEndPayload {
   const p = asPayloadObject(payload, WSMessageType.UPLOAD_END);
   return {
-    uploadId: asNonEmptyString(p.uploadId, 'uploadId'),
+    uploadId: asUploadId(p.uploadId),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
     sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
@@ -306,7 +315,7 @@ function validateUploadEndPayload(payload: unknown): UploadEndPayload {
 function validateUploadCancelPayload(payload: unknown): UploadCancelPayload {
   const p = asPayloadObject(payload, WSMessageType.UPLOAD_CANCEL);
   return {
-    uploadId: asNonEmptyString(p.uploadId, 'uploadId'),
+    uploadId: asUploadId(p.uploadId),
     reason: p.reason === undefined ? undefined : asEnum(p.reason, 'reason', UPLOAD_CANCEL_REASONS),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
     sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),

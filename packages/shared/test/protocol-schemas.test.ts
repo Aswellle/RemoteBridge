@@ -267,6 +267,16 @@ describe('validatePayload — field bounds', () => {
     })).toThrow(InvalidPayloadError);
   });
 
+  it('rejects an uploadId containing path traversal characters', () => {
+    expect(() => validatePayload(WSMessageType.UPLOAD_START, {
+      uploadId: '../../evil',
+      fileName: 'ok.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      totalSize: 1,
+    })).toThrow(InvalidPayloadError);
+  });
+
   it('rejects an over-long chat message', () => {
     expect(() => validatePayload(WSMessageType.MSG_TEXT, {
       content: 'a'.repeat(32 * 1024 + 1),
