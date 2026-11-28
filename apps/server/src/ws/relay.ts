@@ -34,11 +34,20 @@ export function relayToHost(msg: WSMessage, hostId: string, _sessionId?: string)
 }
 
 // ===== 中继二进制帧到 Host（V2 Upload Chunk P1-01） =====
+// 上传方向：Client → Relay → Host。Relay 无法向浏览器 WS 施加读背压，
+// 当 Host 侧发送缓冲持续堆积时按上限断开 Client，避免 Relay 内存无限增长。
+const RELAY_UPLOAD_BUFFER_LIMIT = 8 * 1024 * 1024;
+
 export function relayBinaryToHost(buffer: Buffer, clientId: string): boolean {
   const hostId = getClientHost(clientId);
   if (!hostId) return false;
   const hostWs = getHostSocket(hostId);
   if (hostWs && hostWs.readyState === WebSocket.OPEN) {
+    if (hostWs.bufferedAmount > RELAY_UPLOAD_BUFFER_LIMIT) {
+      const clientWs = getClientSocket(clientId);
+      clientWs?.close(4009, 'Upload backpressure limit exceeded');
+      return false;
+    }
     hostWs.send(buffer);
     return true;
   }

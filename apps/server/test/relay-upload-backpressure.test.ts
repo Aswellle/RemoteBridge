@@ -1,0 +1,61 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const state = vi.hoisted(() => ({
+  hostSocket: null as any,
+  clientSocket: null as any,
+  hostId: 'h1' as string | null,
+}));
+
+vi.mock('../src/ws/connection-registry', () => ({
+  getHostSocket: () => state.hostSocket,
+  getClientSocket: () => state.clientSocket,
+  getClientHost: () => state.hostId,
+  getHostClients: () => [],
+  forEachClient: () => {},
+  getConnMeta: () => undefined,
+}));
+
+vi.mock('../src/utils/logger', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+import { relayBinaryToHost } from '../src/ws/relay';
+
+const LIMIT = 8 * 1024 * 1024;
+
+beforeEach(() => {
+  state.hostSocket = {
+    readyState: 1,
+    bufferedAmount: 0,
+    send: vi.fn(),
+  };
+  state.clientSocket = {
+    close: vi.fn(),
+  };
+  state.hostId = 'h1';
+});
+
+describe('relayBinaryToHost — upload backpressure', () => {
+  it('forwards binary frames while the host buffer is below the limit', () => {
+    state.hostSocket.bufferedAmount = LIMIT;
+
+    expect(relayBinaryToHost(Buffer.from('chunk'), 'c1')).toBe(true);
+    expect(state.hostSocket.send).toHaveBeenCalledTimes(1);
+    expect(state.clientSocket.close).not.toHaveBeenCalled();
+  });
+
+  it('closes the client instead of growing the host buffer without bound', () => {
+    state.hostSocket.bufferedAmount = LIMIT + 1;
+
+    expect(relayBinaryToHost(Buffer.from('chunk'), 'c1')).toBe(false);
+    expect(state.hostSocket.send).not.toHaveBeenCalled();
+    expect(state.clientSocket.close).toHaveBeenCalledWith(4009, 'Upload backpressure limit exceeded');
+  });
+
+  it('does not close anything when the client is not bound to a host', () => {
+    state.hostId = null;
+
+    expect(relayBinaryToHost(Buffer.from('chunk'), 'c1')).toBe(false);
+    expect(state.clientSocket.close).not.toHaveBeenCalled();
+  });
+});
