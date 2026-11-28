@@ -128,7 +128,7 @@ Browser side hand-builds the same layout with `DataView` (no `Buffer` in browser
   lib/transfer/manager.ts WebTransferManager extends BaseTransferManager
   lib/logger.ts           thin console wrapper
   lib/env.ts              environment variable validation
-  components/             FileList, DownloadPanel, Breadcrumb, previews/, ui/
+  components/             FileList (search/filter/sort/paginate via lib/file-browser-view), DownloadPanel, Breadcrumb, previews/, ui/
 ```
 
 ### apps/desktop/src

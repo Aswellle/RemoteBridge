@@ -10,6 +10,9 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **文件浏览搜索 / 筛选 / 排序 / 分页**：当前目录内按名称搜索，按文件夹/图片/
+  文档/视频/其他筛选，支持名称、大小、修改时间排序；超过 200 项分页渲染，
+  避免大目录一次挂载上千个节点。切换目录时重置筛选条件
 - **下载断点续传与完整性校验**：`RESP_DOWNLOAD_READY` 携带 Host 端的强 ETag /
   Last-Modified（shared `buildFileEtag()`）。连接中断后 Web 端以同一 requestId
   重新申请一次性资源授权，并用 `Range` + `If-Range` 接着下载；文件大小或 ETag
