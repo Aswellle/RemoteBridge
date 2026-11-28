@@ -234,7 +234,7 @@ pnpm --filter @remotebridge/<pkg> test:watch
 Only the **shared** package enforces coverage thresholds (v8: statements 65, branches 70, functions 80, lines 65). CI runs coverage for shared; server/web/desktop have no coverage gates.
 
 |server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime, file-tunnel-lifecycle, relay-upload-backpressure, refresh-rotation, refresh-rotation-flow|153|
-|web|useWebSocket (reconnect, revoke, backoff), stores, preview-threshold, transfer-manager, download-manager, transfer-view, preview-stream, file-browser-view, upload-negotiation, upload-plan, share-file, app-store-disconnect, send-backpressure|105|
+|web|useWebSocket (reconnect, revoke, backoff), stores, preview-threshold, transfer-manager, download-manager, transfer-view, preview-stream, file-browser-view, file-selection, upload-negotiation, upload-plan, share-file, app-store-disconnect, send-backpressure|111|
 |desktop|file-server, handlers, path-guard, path-guard-v2, path-guard-symlink, upload-atomic, upload-streaming, upload-quota, upload-conflicts, range-validation, token-manager, file-tunnel, audit-log|144|
 |shared|security, file-tunnel-codec, file-utils, protocol-schemas (V2), range-validation (V2), transfer-manager, transfer-manager-property|193|
 
@@ -271,6 +271,7 @@ Recent fixes covered by tests: PIN atomic consumption (`pin-race.test.ts`), CORS
 - StrictMode-safe: WS connect must collapse concurrent calls via `connectPromise` dedup.
 - **Preview security (V2):** active content (html/htm/xhtml/svg) must be forced to attachment (`Content-Disposition: attachment; application/octet-stream`), never inline preview. All preview/download responses include `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Preview responses add `Content-Security-Policy: sandbox`.
 - No `middleware.ts` — security headers centralized in `next.config.mjs` via `headers()`.
+- **File browser:** `components/FileList.tsx` uses `lib/file-browser-view.ts` (dir-first, natural sort, filters, 200/page) and `lib/file-selection.ts` for multi-select bulk download (files only, max 20, one real `requestDownload` per file). Selection resets on directory change/listing refresh.
 - **PWA:** `src/app/manifest.ts` + `public/icons/*` + `public/sw.js`; the service worker caches only same-origin `/_next/static/` and `/icons/` and must never cache `/api/*`, `/proxy/*`, HTML/RSC or cross-origin responses. Registration is production-only (`lib/pwa.ts`, `components/PwaRegistration.tsx`); `store.disconnect()` clears CacheStorage and aborts active downloads.
 - **Web Share:** only for the file the user explicitly opened in `FilePreview`, capped at `SHARE_MAX_BYTES` (25 MB), excluded for partial previews; `lib/share-file.ts` treats AbortError as cancellation, not failure.
 - **Mobile layout:** use `h-dvh` (not `h-screen`) for app shells/full-page preview; preview toolbar labels collapse to icons on small screens.

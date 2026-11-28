@@ -10,6 +10,8 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **文件批量下载**：文件列表新增勾选（仅文件、最多 20 个）、本页全选与「下载选中」，
+  每个文件各走一次真实下载授权并进入传输中心；切换目录或列表刷新时清空选择
 - **Refresh token 轮换与重放检测**：`sessions` 新增 `refresh_version`/`refresh_rotated_at`，
   refresh token 携带版本号；每次成功刷新版本 +1 并签发新 token。旧版本仅在 10 秒宽限期
   内按并发刷新接受（多标签页），其余情况视为重放：吊销会话、取消传输、失效资源句柄并
