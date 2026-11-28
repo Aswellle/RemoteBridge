@@ -14,7 +14,7 @@ export interface TransferRow {
   filePath: string;
   fileSize: number;
   transferredBytes: number;
-  status: 'pending' | 'streaming' | 'completed' | 'error' | 'cancelled' | 'skipped';
+  status: 'pending' | 'streaming' | 'paused' | 'completed' | 'error' | 'cancelled' | 'skipped';
   progress: number;
   speed: number;
   eta: number;
@@ -71,7 +71,9 @@ export function buildTransferRows(
           ? 'skipped'
           : message.uploadStatus === 'error'
             ? 'error'
-            : 'streaming';
+            : message.uploadStatus === 'paused'
+              ? 'paused'
+              : 'streaming';
       return {
         id: message.uploadId as string,
         kind: 'upload',
@@ -95,5 +97,5 @@ export function buildTransferRows(
 }
 
 export function isActiveTransfer(row: TransferRow): boolean {
-  return row.status === 'pending' || row.status === 'streaming';
+  return row.status === 'pending' || row.status === 'streaming' || row.status === 'paused';
 }

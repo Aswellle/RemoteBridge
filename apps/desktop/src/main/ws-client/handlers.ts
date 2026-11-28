@@ -1,5 +1,5 @@
 import { createHash, randomUUID, type Hash } from 'node:crypto';
-import { createWriteStream, type WriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, type WriteStream } from 'node:fs';
 import { open as fsOpen, copyFile, mkdir, rename, unlink, readdir, stat } from 'node:fs/promises';
 import { WSMessageType, decodeUploadChunkFrame, MAX_UPLOAD_FILE_BYTES } from '@remotebridge/shared';
 import type {
@@ -7,6 +7,7 @@ import type {
   ClientLeftPayload,
   CmdListUploadTargetsPayload,
   CmdUploadPrecheckPayload,
+  CmdUploadResumePayload,
   MsgTextPayload,
   MsgSystemPayload,
   SessionRevokedPayload,
@@ -44,6 +45,8 @@ interface UploadTransferV2 {
   integrityDigest: string | null;
   /** 按写入顺序增量计算的实际摘要；未声明完整性时为 null */
   hasher: Hash | null;
+  /** 断线后是否保留临时文件等待续传 */
+  resumable: boolean;
   clientId?: string;
   sessionId?: string;
   timer: NodeJS.Timeout;
@@ -305,6 +308,157 @@ function abortUploadsFor(
   }
 }
 
+// ===== 断点续传 =====
+// 客户端声明 resumable 时，断连不再删除临时文件，而是在 TTL 内保留元数据；
+// 重连后由 CMD_UPLOAD_RESUME 恢复。TTL 到期/取消/会话吊销都会删除临时文件。
+interface PausedUpload {
+  uploadId: string;
+  tempPath: string;
+  saveDir: string;
+  fileName: string;
+  mimeType: string;
+  category: UploadCategory;
+  targetCategory: UploadCategory;
+  conflictPolicy: UploadConflictPolicy;
+  totalSize: number;
+  actualBytes: number;
+  seq: number;
+  integrityDigest: string | null;
+  clientId?: string;
+  sessionId?: string;
+  timer: NodeJS.Timeout;
+}
+
+/** 最近成功提交的任务，用于回答“ACK 丢在旧连接上”的恢复查询 */
+interface RecentUploadResult {
+  uploadId: string;
+  status: 'completed' | 'skipped';
+  fileName: string;
+  totalSize: number;
+  savedPath?: string;
+  clientId?: string;
+  sessionId?: string;
+  timer: NodeJS.Timeout;
+}
+
+const pausedUploads = new Map<string, PausedUpload>();
+const recentUploadResults = new Map<string, RecentUploadResult>();
+const UPLOAD_RESUME_TTL_MS = 10 * 60 * 1000;
+// 保留暂停文件需要磁盘空间（单文件最大 100MB），上限控制最坏占用
+const MAX_PAUSED_UPLOADS = 10;
+const MAX_RECENT_UPLOAD_RESULTS = 100;
+
+async function discardPausedUpload(uploadId: string): Promise<void> {
+  const paused = pausedUploads.get(uploadId);
+  if (!paused) return;
+  clearTimeout(paused.timer);
+  pausedUploads.delete(uploadId);
+  try {
+    await unlink(paused.tempPath);
+  } catch {
+    // already removed
+  }
+}
+
+/** 主动取消也要能清理处于暂停状态的临时文件 */
+async function discardPausedUploadsFor(predicate: (paused: PausedUpload) => boolean): Promise<void> {
+  const ids: string[] = [];
+  for (const [id, paused] of pausedUploads) {
+    if (predicate(paused)) ids.push(id);
+  }
+  for (const id of ids) {
+    await discardPausedUpload(id);
+  }
+}
+
+async function pauseUpload(uploadId: string): Promise<void> {
+  const transfer = uploadTransfers.get(uploadId);
+  if (!transfer || transfer.completed) return;
+
+  transfer.completed = true;
+  clearTimeout(transfer.timer);
+  uploadTransfers.delete(uploadId);
+
+  try {
+    await closeUploadWriteStream(transfer);
+  } catch (err) {
+    log.warn(`暂停上传时关闭写入流失败: ${uploadId}`, err);
+  }
+
+  if (pausedUploads.size >= MAX_PAUSED_UPLOADS) {
+    const oldestId = pausedUploads.keys().next().value;
+    if (oldestId) await discardPausedUpload(oldestId);
+  }
+
+  const timer = setTimeout(() => {
+    void discardPausedUpload(uploadId);
+  }, UPLOAD_RESUME_TTL_MS);
+  timer.unref?.();
+
+  pausedUploads.set(uploadId, {
+    uploadId,
+    tempPath: transfer.tempPath,
+    saveDir: transfer.saveDir,
+    fileName: transfer.fileName,
+    mimeType: transfer.mimeType,
+    category: transfer.category,
+    targetCategory: transfer.targetCategory,
+    conflictPolicy: transfer.conflictPolicy,
+    totalSize: transfer.totalSize,
+    actualBytes: transfer.actualBytes,
+    seq: transfer.seq,
+    integrityDigest: transfer.integrityDigest,
+    clientId: transfer.clientId,
+    sessionId: transfer.sessionId,
+    timer,
+  });
+  log.info(`上传已暂停，等待续传: ${uploadId} (${transfer.actualBytes}/${transfer.totalSize})`);
+}
+
+function pauseUploadsFor(predicate: (transfer: UploadTransferV2) => boolean): void {
+  const ids: string[] = [];
+  for (const [id, transfer] of uploadTransfers) {
+    if (!transfer.completed && predicate(transfer)) ids.push(id);
+  }
+  for (const id of ids) {
+    void pauseUpload(id).catch((err) => log.error(`暂停上传失败: ${id}`, err));
+  }
+}
+
+function rememberUploadResult(
+  result: Omit<RecentUploadResult, 'timer'>,
+): void {
+  const existing = recentUploadResults.get(result.uploadId);
+  if (existing) clearTimeout(existing.timer);
+  recentUploadResults.delete(result.uploadId);
+
+  if (recentUploadResults.size >= MAX_RECENT_UPLOAD_RESULTS) {
+    const oldestId = recentUploadResults.keys().next().value;
+    if (oldestId) {
+      const oldest = recentUploadResults.get(oldestId);
+      if (oldest) clearTimeout(oldest.timer);
+      recentUploadResults.delete(oldestId);
+    }
+  }
+
+  const timer = setTimeout(() => {
+    recentUploadResults.delete(result.uploadId);
+  }, UPLOAD_RESUME_TTL_MS);
+  timer.unref?.();
+  recentUploadResults.set(result.uploadId, { ...result, timer });
+}
+
+/** 续传请求与记录归属必须一致，避免其他客户端认领临时文件 */
+function isSameUploadOwner(
+  record: { clientId?: string; sessionId?: string },
+  clientId?: string,
+  sessionId?: string,
+): boolean {
+  if (record.clientId && record.clientId !== clientId) return false;
+  if (record.sessionId && record.sessionId !== sessionId) return false;
+  return true;
+}
+
 // PH1: 并发上传上限与内存配额
 const MAX_CONCURRENT_UPLOADS = 5;
 // 公平性：单个 Client/Session 不能占满全部槽位，否则其他客户端要等到超时才释放
@@ -513,6 +667,14 @@ async function uploadFinalize(uploadId: string): Promise<void> {
         // 跳过：不落盘、不覆盖，明确告知客户端
         uploadTransfers.delete(uploadId);
         await unlink(transfer.tempPath).catch(() => {});
+        rememberUploadResult({
+          uploadId,
+          status: 'skipped',
+          fileName: transfer.fileName,
+          totalSize: transfer.totalSize,
+          clientId: transfer.clientId,
+          sessionId: transfer.sessionId,
+        });
         client?.send({
           type: WSMessageType.RESP_UPLOAD_ERROR,
           payload: {
@@ -553,6 +715,15 @@ async function uploadFinalize(uploadId: string): Promise<void> {
     // Remove from map only AFTER successful rename (file is committed)
     committed = true;
     uploadTransfers.delete(uploadId);
+    rememberUploadResult({
+      uploadId,
+      status: 'completed',
+      fileName: transfer.fileName,
+      totalSize: transfer.totalSize,
+      savedPath: savePath,
+      clientId: transfer.clientId,
+      sessionId: transfer.sessionId,
+    });
 
     log.info(`文件已保存: ${savePath}`);
 
@@ -669,11 +840,15 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
   // --- CLIENT_LEFT: 客户端离开 ---
   client.on(WSMessageType.CLIENT_LEFT, (payload: ClientLeftPayload) => {
     log.debug('客户端离开:', payload);
-    // 断开后不会再有分块到达，立即释放该客户端的上传槽位与临时文件
+    // 断开后不会再有分块到达：声明 resumable 的上传暂停并保留临时文件，
+    // 其余上传立即释放槽位与临时文件
     if (payload.clientId) {
       abortUploadsFor(
-        (transfer) => transfer.clientId === payload.clientId,
+        (transfer) => transfer.clientId === payload.clientId && !transfer.resumable,
         '客户端已断开，上传已取消',
+      );
+      pauseUploadsFor(
+        (transfer) => transfer.clientId === payload.clientId && transfer.resumable,
       );
     }
     mainWindow?.webContents.send('event:client-left', payload);
@@ -793,6 +968,7 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
       targetCategory,
       conflictPolicy,
       integrity,
+      resumable,
       clientId,
       sessionId,
     } = rawPayload || {};
@@ -878,8 +1054,12 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
       return;
     }
 
-    // Guard: reject duplicate uploadId
-    if (uploadTransfers.has(uploadId)) {
+    // Guard: reject duplicate uploadId（进行中、暂停中或刚完成的任务都不能被复用）
+    if (
+      uploadTransfers.has(uploadId) ||
+      pausedUploads.has(uploadId) ||
+      recentUploadResults.has(uploadId)
+    ) {
       client?.send({
         type: WSMessageType.RESP_UPLOAD_ERROR,
         payload: { uploadId, code: 'DUPLICATE_UPLOAD_ID', message: '上传任务 ID 已存在', clientId, sessionId },
@@ -957,6 +1137,7 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
         lastProgressAt: 0,
         integrityDigest,
         hasher: integrityDigest ? createHash('sha256') : null,
+        resumable: resumable === true,
         clientId,
         sessionId,
         timer,
@@ -1045,13 +1226,167 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
 
   // --- V2 UPLOAD_CANCEL: cancel streaming upload ---
   client.on(WSMessageType.UPLOAD_CANCEL, async (rawPayload: UploadCancelPayload) => {
-    const { uploadId, reason } = rawPayload || {};
+    const { uploadId, reason, clientId, sessionId } = rawPayload || {};
     if (!uploadId) return;
     const transfer = uploadTransfers.get(uploadId);
     if (transfer) {
       log.info(`上传已取消: ${uploadId}, reason: ${reason || 'unknown'}`);
       await abortUploadTransfer(uploadId, 'CANCELLED', '上传已取消');
+      return;
     }
+    // 暂停中的上传也允许取消：删除保留的临时文件，避免占盘到 TTL 到期
+    const paused = pausedUploads.get(uploadId);
+    if (paused && isSameUploadOwner(paused, clientId, sessionId)) {
+      log.info(`已删除暂停的上传: ${uploadId}, reason: ${reason || 'unknown'}`);
+      await discardPausedUpload(uploadId);
+    }
+  });
+
+  // --- CMD_UPLOAD_RESUME: WebSocket 重连后从已写入字节处继续 ---
+  client.on(WSMessageType.CMD_UPLOAD_RESUME, async (rawPayload: CmdUploadResumePayload) => {
+    const { uploadId, clientId, sessionId } = rawPayload || {};
+    const reply = (payload: Record<string, unknown>) => client?.send({
+      type: WSMessageType.RESP_UPLOAD_RESUME,
+      payload: {
+        uploadId,
+        receivedBytes: 0,
+        nextSeq: 0,
+        totalSize: 0,
+        clientId,
+        sessionId,
+        ...payload,
+      },
+    });
+
+    if (!isValidUploadId(uploadId)) {
+      reply({ error: '上传任务 ID 无效' });
+      return;
+    }
+
+    // 任务已在旧连接上提交完成，只是 ACK 丢在断开的连接里
+    const recent = recentUploadResults.get(uploadId);
+    if (recent && isSameUploadOwner(recent, clientId, sessionId)) {
+      reply({
+        status: recent.status,
+        savedPath: recent.savedPath,
+        receivedBytes: recent.totalSize,
+        totalSize: recent.totalSize,
+      });
+      return;
+    }
+
+    const paused = pausedUploads.get(uploadId);
+    if (!paused || !isSameUploadOwner(paused, clientId, sessionId)) {
+      reply({ error: '上传任务不存在或已过期' });
+      return;
+    }
+
+    // 断线期间槽位可能已被其他上传占用，续传前重新检查配额
+    if (uploadTransfers.size >= MAX_CONCURRENT_UPLOADS) {
+      reply({ error: '上传配额已满，请稍后重试' });
+      return;
+    }
+    let clientUploads = 0;
+    let sessionUploads = 0;
+    for (const transfer of uploadTransfers.values()) {
+      if (clientId && transfer.clientId === clientId) clientUploads++;
+      if (sessionId && transfer.sessionId === sessionId) sessionUploads++;
+    }
+    if (
+      clientUploads >= MAX_CONCURRENT_UPLOADS_PER_CLIENT ||
+      sessionUploads >= MAX_CONCURRENT_UPLOADS_PER_SESSION
+    ) {
+      reply({ error: '该客户端的上传任务已达上限，请稍后重试' });
+      return;
+    }
+
+    let diskBytes: number;
+    try {
+      diskBytes = (await stat(paused.tempPath)).size;
+    } catch {
+      await discardPausedUpload(uploadId);
+      reply({ error: '临时文件已不存在，无法续传' });
+      return;
+    }
+    if (diskBytes !== paused.actualBytes) {
+      await discardPausedUpload(uploadId);
+      reply({ error: '临时文件状态不一致，无法续传' });
+      return;
+    }
+
+    // 暂停期间 hasher 状态已丢失：重新读取已落盘字节，保证最终摘要覆盖整份文件
+    let hasher: Hash | null = null;
+    if (paused.integrityDigest) {
+      hasher = createHash('sha256');
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const stream = createReadStream(paused.tempPath);
+          stream.on('data', (chunk) => hasher!.update(chunk as Buffer));
+          stream.on('error', reject);
+          stream.on('end', resolve);
+        });
+      } catch (err) {
+        log.error(`续传前重建摘要失败 uploadId=${uploadId}:`, err);
+        await discardPausedUpload(uploadId);
+        reply({ error: '读取临时文件失败，无法续传' });
+        return;
+      }
+    }
+
+    let writeStream: WriteStream;
+    try {
+      writeStream = createWriteStream(paused.tempPath, { flags: 'a', mode: 0o600 });
+    } catch {
+      await discardPausedUpload(uploadId);
+      reply({ error: '重新打开临时文件失败，无法续传' });
+      return;
+    }
+
+    clearTimeout(paused.timer);
+    pausedUploads.delete(uploadId);
+
+    const timer = setTimeout(() => {
+      const current = uploadTransfers.get(uploadId);
+      if (current && !current.completed) {
+        log.warn('文件上传超时，丢弃 uploadId:', uploadId);
+        abortUploadTransfer(uploadId, 'TIMEOUT', '上传超时').catch(() => {});
+      }
+    }, 5 * 60 * 1000);
+
+    uploadTransfers.set(uploadId, {
+      uploadId,
+      tempPath: paused.tempPath,
+      saveDir: paused.saveDir,
+      writeStream,
+      fileName: paused.fileName,
+      mimeType: paused.mimeType,
+      category: paused.category,
+      targetCategory: paused.targetCategory,
+      conflictPolicy: paused.conflictPolicy,
+      totalSize: paused.totalSize,
+      actualBytes: paused.actualBytes,
+      seq: paused.seq,
+      lastProgressAt: 0,
+      integrityDigest: paused.integrityDigest,
+      hasher,
+      resumable: true,
+      clientId: paused.clientId,
+      sessionId: paused.sessionId,
+      timer,
+      completed: false,
+    });
+
+    writeStream.on('error', (err) => {
+      log.error(`续传写入流错误 uploadId=${uploadId}:`, err);
+      void abortUploadTransfer(uploadId, uploadErrorCode(err), uploadErrorMessage(err, '写入临时文件失败'));
+    });
+
+    log.info(`上传续传: ${uploadId} 从 ${paused.actualBytes}/${paused.totalSize} 字节继续，seq=${paused.seq}`);
+    reply({
+      receivedBytes: paused.actualBytes,
+      nextSeq: paused.seq,
+      totalSize: paused.totalSize,
+    });
   });
 
   // --- MSG_SYSTEM: 系统消息 ---
@@ -1066,12 +1401,15 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
   // --- SESSION_REVOKED: 会话被吊销 ---
   client.on(WSMessageType.SESSION_REVOKED, (payload: SessionRevokedPayload) => {
     log.debug('会话被吊销:', payload);
-    // 吊销后该会话的上传不能继续写入磁盘
+    // 吊销后该会话的上传不能继续写入磁盘，暂停中的临时文件也要删除
     if (payload.sessionId) {
       abortUploadsFor(
         (transfer) => transfer.sessionId === payload.sessionId,
         '会话已吊销，上传已取消',
       );
+      void discardPausedUploadsFor(
+        (paused) => paused.sessionId === payload.sessionId,
+      ).catch((err) => log.error('清理暂停上传失败:', err));
     }
     mainWindow?.webContents.send('event:session-revoked', payload);
   });
@@ -1084,4 +1422,12 @@ export function resetUploadTransfersForTests(): void {
     transfer.writeStream?.destroy();
   }
   uploadTransfers.clear();
+  for (const paused of pausedUploads.values()) {
+    clearTimeout(paused.timer);
+  }
+  pausedUploads.clear();
+  for (const recent of recentUploadResults.values()) {
+    clearTimeout(recent.timer);
+  }
+  recentUploadResults.clear();
 }

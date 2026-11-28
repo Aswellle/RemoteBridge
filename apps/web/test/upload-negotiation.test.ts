@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   precheckUploadFile,
+  requestUploadResume,
   requestUploadTargets,
   resetUploadNegotiationForTests,
   resolveUploadPrecheck,
+  resolveUploadResume,
   resolveUploadTargets,
 } from '../src/lib/upload-negotiation';
-import type { RespUploadPrecheckPayload, RespUploadTargetsPayload } from '@remotebridge/shared';
+import type { RespUploadPrecheckPayload, RespUploadResumePayload, RespUploadTargetsPayload } from '@remotebridge/shared';
 
 function fakeWs(readyState: number = WebSocket.OPEN) {
   return {
@@ -136,5 +138,43 @@ describe('precheckUploadFile', () => {
       fileName: 'a.txt',
       category: 'documents',
     }, undefined, 10)).rejects.toThrow('同名文件检查超时');
+  });
+});
+
+describe('requestUploadResume', () => {
+  it('sends a correlated CMD_UPLOAD_RESUME and resolves the Host position', async () => {
+    const ws = fakeWs();
+    const promise = requestUploadResume(ws, 'u1', 's1');
+
+    const sent = lastSent(ws);
+    expect(sent.type).toBe('CMD_UPLOAD_RESUME');
+    expect(sent.payload.uploadId).toBe('u1');
+    expect(sent.sessionId).toBe('s1');
+
+    const response = {
+      uploadId: 'u1',
+      receivedBytes: 262144,
+      nextSeq: 1,
+      totalSize: 524288,
+      clientId: 'c1',
+      sessionId: 's1',
+    } as RespUploadResumePayload;
+    expect(resolveUploadResume(response)).toBe(true);
+
+    await expect(promise).resolves.toEqual(response);
+  });
+
+  it('rejects when the socket is not open', async () => {
+    const ws = fakeWs(WebSocket.CLOSED);
+    await expect(requestUploadResume(ws, 'u1')).rejects.toThrow('未连接到远程主机');
+  });
+
+  it('ignores a late response with no pending request', () => {
+    expect(resolveUploadResume({
+      uploadId: 'unknown',
+      receivedBytes: 0,
+      nextSeq: 0,
+      totalSize: 0,
+    })).toBe(false);
   });
 });

@@ -6,7 +6,7 @@ vi.mock('@/lib/api', () => ({
   default: { get: vi.fn() },
   refreshAccessToken: vi.fn(),
 }));
-vi.mock('@/store/app-store', () => ({ useAppStore: {} }));
+vi.mock('@/store/app-store', () => ({ useAppStore: {}, finishPendingUpload: vi.fn() }));
 vi.mock('@/lib/download-manager', () => ({
   handleDownloadReady: vi.fn(),
   handleDownloadError: vi.fn(),
@@ -72,6 +72,7 @@ interface MockState {
   setDirEntries: ReturnType<typeof vi.fn>;
   setCurrentPath: ReturnType<typeof vi.fn>;
   listAllowed: ReturnType<typeof vi.fn>;
+  resumePendingUploads: ReturnType<typeof vi.fn>;
 }
 
 function createMockStore(sessionId: string | null = 'test-session') {
@@ -90,6 +91,7 @@ function createMockStore(sessionId: string | null = 'test-session') {
     setDirEntries: vi.fn(),
     setCurrentPath: vi.fn(),
     listAllowed: vi.fn(),
+    resumePendingUploads: vi.fn(),
   };
   return { getState: () => state, state };
 }
@@ -159,6 +161,8 @@ describe('WebSocketManager', () => {
     ws.onopen?.();
     expect(store.state.setConnectionStatus).toHaveBeenCalledWith('connected');
     expect(store.state.setWsInstance).toHaveBeenCalledWith(ws);
+    // 连接就绪后尝试恢复暂停的上传
+    expect(store.state.resumePendingUploads).toHaveBeenCalledTimes(1);
   });
 
   it('ignores inbound messages larger than the size limit', async () => {

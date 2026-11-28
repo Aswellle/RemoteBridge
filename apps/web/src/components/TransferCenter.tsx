@@ -11,7 +11,7 @@ import {
   HardDrive,
 } from 'lucide-react';
 import { WSMessageType, formatFileSize } from '@remotebridge/shared';
-import { useAppStore } from '@/store/app-store';
+import { useAppStore, cancelPendingUpload } from '@/store/app-store';
 import { cancelDownload } from '@/lib/download-manager';
 import { buildTransferRows, isActiveTransfer, type TransferRow } from '@/lib/transfer-view';
 
@@ -57,6 +57,8 @@ export default function TransferCenter() {
     }
 
     const { wsInstance, sessionId, updateFileMessage } = useAppStore.getState();
+    // 释放待续传文件的引用；若连接已断，Host 的暂停临时文件由 TTL 清理
+    cancelPendingUpload(row.id);
     if (wsInstance && wsInstance.readyState === WebSocket.OPEN) {
       wsInstance.send(JSON.stringify({
         id: crypto.randomUUID(),
@@ -167,6 +169,7 @@ function TransferItem({ transfer, onCancel }: TransferItemProps) {
   const isError = transfer.status === 'error';
   const isCancelled = transfer.status === 'cancelled';
   const isSkipped = transfer.status === 'skipped';
+  const isPaused = transfer.status === 'paused';
 
   return (
     <div className="px-4 py-3 hover:bg-secondary/30 transition-colors">
@@ -206,7 +209,7 @@ function TransferItem({ transfer, onCancel }: TransferItemProps) {
             <div className="mt-2">
               <div className="h-1.5 bg-secondary rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-primary rounded-full transition-all duration-300"
+                  className={`h-full rounded-full transition-all duration-300 ${isPaused ? 'bg-amber-500' : 'bg-primary'}`}
                   style={{ width: `${transfer.progress}%` }}
                 />
               </div>
@@ -215,6 +218,7 @@ function TransferItem({ transfer, onCancel }: TransferItemProps) {
                   {formatFileSize(transfer.transferredBytes)} / {formatFileSize(transfer.fileSize)}
                 </span>
                 <span className="flex items-center gap-2">
+                  {isPaused && <span className="text-amber-600">等待重连</span>}
                   {transfer.speed > 0 && <span>{formatSpeed(transfer.speed)}</span>}
                   {transfer.eta > 0 && transfer.eta < 3600 && (
                     <span>剩余 {formatEta(transfer.eta)}</span>

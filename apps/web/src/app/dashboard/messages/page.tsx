@@ -212,7 +212,7 @@ interface MessageBubbleProps {
     uploadId?: string;
     fileName?: string;
     fileSize?: number;
-    uploadStatus?: 'uploading' | 'completed' | 'error' | 'skipped';
+    uploadStatus?: 'uploading' | 'completed' | 'error' | 'skipped' | 'paused';
     uploadProgress?: number;
     uploadError?: string;
     savedPath?: string;
@@ -260,6 +260,20 @@ function MessageBubble({ message }: MessageBubbleProps) {
                   <div className="h-1 bg-secondary rounded-full overflow-hidden">
                     <div
                       className="h-full bg-primary rounded-full transition-all"
+                      style={{ width: `${uploadProgress ?? 0}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+              {uploadStatus === 'paused' && (
+                <div className="mt-2">
+                  <div className="flex items-center gap-1.5 text-xs text-amber-600 mb-1">
+                    <Loader2 className="w-3 h-3" />
+                    等待重连后继续 {uploadProgress ?? 0}%
+                  </div>
+                  <div className="h-1 bg-secondary rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-amber-500 rounded-full transition-all"
                       style={{ width: `${uploadProgress ?? 0}%` }}
                     />
                   </div>

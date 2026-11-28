@@ -22,6 +22,7 @@ import type {
   CmdRequestPreviewPayload,
   CmdUploadFileChunkPayload,
   CmdUploadPrecheckPayload,
+  CmdUploadResumePayload,
   ErrorPayload,
   FileEntry,
   HostOfflinePayload,
@@ -41,6 +42,7 @@ import type {
   RespUploadErrorPayload,
   RespUploadPrecheckPayload,
   RespUploadProgressPayload,
+  RespUploadResumePayload,
   RespUploadTargetsPayload,
   SessionRevokedPayload,
   UploadCancelPayload,
@@ -280,6 +282,7 @@ const MAX_UPLOAD_TARGETS = 16;
 const MAX_UPLOAD_SIZE = 100 * 1024 * 1024 * 1024;
 const MAX_UPLOAD_CHUNKS = 1_000_000;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+const UPLOAD_RESUME_STATUSES = ['completed', 'skipped'] as const;
 
 function validateUploadIntegrity(value: unknown): UploadIntegrity | undefined {
   if (value === undefined) return undefined;
@@ -336,6 +339,7 @@ function validateUploadStartPayload(payload: unknown): UploadStartPayload {
       ? undefined
       : asEnum(p.conflictPolicy, 'conflictPolicy', UPLOAD_CONFLICT_POLICIES),
     integrity: validateUploadIntegrity(p.integrity),
+    resumable: p.resumable === undefined ? undefined : asBoolean(p.resumable, 'resumable'),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
     sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
@@ -355,6 +359,34 @@ function validateUploadCancelPayload(payload: unknown): UploadCancelPayload {
   return {
     uploadId: asUploadId(p.uploadId),
     reason: p.reason === undefined ? undefined : asEnum(p.reason, 'reason', UPLOAD_CANCEL_REASONS),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateCmdUploadResumePayload(payload: unknown): CmdUploadResumePayload {
+  const p = asPayloadObject(payload, WSMessageType.CMD_UPLOAD_RESUME);
+  return {
+    uploadId: asUploadId(p.uploadId),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateRespUploadResumePayload(payload: unknown): RespUploadResumePayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_UPLOAD_RESUME);
+  return {
+    uploadId: asUploadId(p.uploadId),
+    receivedBytes: asNonNegativeInt(p.receivedBytes, 'receivedBytes', MAX_UPLOAD_SIZE),
+    nextSeq: asNonNegativeInt(p.nextSeq, 'nextSeq', MAX_UPLOAD_CHUNKS),
+    totalSize: asNonNegativeInt(p.totalSize, 'totalSize', MAX_UPLOAD_SIZE),
+    status: p.status === undefined
+      ? undefined
+      : asEnum(p.status, 'status', UPLOAD_RESUME_STATUSES),
+    savedPath: p.savedPath === undefined
+      ? undefined
+      : asNonEmptyString(p.savedPath, 'savedPath', LIMITS.path),
+    error: p.error === undefined ? undefined : asString(p.error, 'error', LIMITS.errorMessage),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
     sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
@@ -761,11 +793,13 @@ const validators = new Map<WSMessageType, ValidatorFn>([
   [WSMessageType.UPLOAD_START, validateUploadStartPayload],
   [WSMessageType.UPLOAD_END, validateUploadEndPayload],
   [WSMessageType.UPLOAD_CANCEL, validateUploadCancelPayload],
+  [WSMessageType.CMD_UPLOAD_RESUME, validateCmdUploadResumePayload],
   [WSMessageType.CMD_LIST_UPLOAD_TARGETS, validateCmdListUploadTargetsPayload],
   [WSMessageType.RESP_UPLOAD_TARGETS, validateRespUploadTargetsPayload],
   [WSMessageType.CMD_UPLOAD_PRECHECK, validateCmdUploadPrecheckPayload],
   [WSMessageType.RESP_UPLOAD_PRECHECK, validateRespUploadPrecheckPayload],
   [WSMessageType.RESP_UPLOAD_PROGRESS, validateRespUploadProgressPayload],
+  [WSMessageType.RESP_UPLOAD_RESUME, validateRespUploadResumePayload],
   [WSMessageType.HOST_DIRS_UPDATED, validateHostDirsUpdatedPayload],
   [WSMessageType.ERROR, validateErrorPayload],
   [WSMessageType.ACK, validateAckPayload],
@@ -809,11 +843,13 @@ export const MESSAGE_DIRECTION: Record<WSMessageType, DirectionPolicy> = {
   [WSMessageType.UPLOAD_START]: 'client',
   [WSMessageType.UPLOAD_END]: 'client',
   [WSMessageType.UPLOAD_CANCEL]: 'client',
+  [WSMessageType.CMD_UPLOAD_RESUME]: 'client',
   [WSMessageType.CMD_LIST_UPLOAD_TARGETS]: 'client',
   [WSMessageType.RESP_UPLOAD_TARGETS]: 'host',
   [WSMessageType.CMD_UPLOAD_PRECHECK]: 'client',
   [WSMessageType.RESP_UPLOAD_PRECHECK]: 'host',
   [WSMessageType.RESP_UPLOAD_PROGRESS]: 'host',
+  [WSMessageType.RESP_UPLOAD_RESUME]: 'host',
   [WSMessageType.HOST_DIRS_UPDATED]: 'host',
   [WSMessageType.ERROR]: 'relay',
   [WSMessageType.ACK]: 'relay',

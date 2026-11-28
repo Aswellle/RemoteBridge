@@ -1,6 +1,7 @@
 import {
   WSMessageType,
   type RespUploadPrecheckPayload,
+  type RespUploadResumePayload,
   type RespUploadTargetsPayload,
   type UploadCategory,
   type UploadTargetInfo,
@@ -15,6 +16,8 @@ import {
  */
 
 export const UPLOAD_NEGOTIATION_TIMEOUT_MS = 5000;
+/** Host 续传前可能要先重读临时文件重建摘要，给更长的等待时间 */
+export const UPLOAD_RESUME_TIMEOUT_MS = 15000;
 
 export interface UploadTargetsResult {
   targets: UploadTargetInfo[];
@@ -35,6 +38,7 @@ interface Pending<T> {
 
 const pendingTargets = new Map<string, Pending<UploadTargetsResult>>();
 const pendingPrechecks = new Map<string, Pending<UploadPrecheckResult>>();
+const pendingResumes = new Map<string, Pending<RespUploadResumePayload>>();
 
 function settle<T>(
   map: Map<string, Pending<T>>,
@@ -136,10 +140,31 @@ export function resolveUploadPrecheck(payload: RespUploadPrecheckPayload): boole
   });
 }
 
+/** 请求 Host 返回可续传位置并恢复上传任务 */
+export function requestUploadResume(
+  ws: WebSocket,
+  uploadId: string,
+  sessionId?: string | null,
+  timeoutMs: number = UPLOAD_RESUME_TIMEOUT_MS,
+): Promise<RespUploadResumePayload> {
+  const promise = waitFor(pendingResumes, uploadId, timeoutMs, '续传请求超时');
+  if (!sendRequest(ws, WSMessageType.CMD_UPLOAD_RESUME, { uploadId }, sessionId)) {
+    settle(pendingResumes, uploadId, 'reject', new Error('未连接到远程主机'));
+  }
+  return promise;
+}
+
+/** WS 消息入口调用；返回 false 表示没有等待中的请求 */
+export function resolveUploadResume(payload: RespUploadResumePayload): boolean {
+  return settle(pendingResumes, payload.uploadId, 'resolve', payload);
+}
+
 /** 仅测试使用：清空 pending 表，避免用例间串扰 */
 export function resetUploadNegotiationForTests(): void {
   for (const pending of pendingTargets.values()) clearTimeout(pending.timer);
   for (const pending of pendingPrechecks.values()) clearTimeout(pending.timer);
+  for (const pending of pendingResumes.values()) clearTimeout(pending.timer);
   pendingTargets.clear();
   pendingPrechecks.clear();
+  pendingResumes.clear();
 }
