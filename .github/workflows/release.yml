@@ -10,8 +10,56 @@ permissions:
   contents: write   # 创建 GitHub Release + 上传安装包 assets
 
 jobs:
+  # 发布前先跑一遍校验，避免 tag 指向未通过 CI 的提交时直接产出安装包。
+  verify:
+    name: Verify before release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Audit dependencies
+        run: pnpm audit --prod --audit-level=high --registry https://registry.npmjs.org
+
+      - name: Build shared package
+        run: pnpm --filter @remotebridge/shared build
+
+      - name: Typecheck
+        run: |
+          pnpm --filter @remotebridge/shared exec tsc --noEmit
+          pnpm --filter @remotebridge/server exec tsc --noEmit
+          pnpm --filter @remotebridge/desktop exec tsc --noEmit
+          pnpm --filter @remotebridge/web exec tsc --noEmit
+
+      - name: Test shared
+        run: pnpm --filter @remotebridge/shared test
+
+      - name: Test server
+        run: pnpm --filter @remotebridge/server test
+
+      - name: Test desktop
+        run: pnpm --filter @remotebridge/desktop test
+
+      - name: Test web
+        run: pnpm --filter @remotebridge/web test
+
   build:
     name: Build & Release (${{ matrix.os }})
+    needs: verify
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60   # 防止 runner 长期排队导致 workflow 永不结束
     strategy:
@@ -87,13 +135,13 @@ jobs:
           # 需要签名时在 Settings → Secrets 配置后再添加回此处。
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
-  # 所有平台构建完毕（或超时/失败）后，将 Draft Release 正式发布
-  # 使用 if: !cancelled() 确保只要 workflow 未被手动取消就会执行
+  # 所有平台构建成功后，才将 Draft Release 正式发布。
+  # 任一平台失败时保持 draft，避免发布缺少安装包的版本。
   finalize:
     name: Publish Release
     needs: build
     runs-on: ubuntu-latest
-    if: ${{ !cancelled() }}
+    if: ${{ success() }}
     steps:
       - name: 'Remind: use release-notes template'
         run: |
@@ -102,7 +150,6 @@ jobs:
           echo "   (or follow release-notes/TEMPLATE.md if this is the first release using the new format)."
 
       - name: Mark release as published
-        continue-on-error: true   # 若所有平台都失败导致 release 未创建，此步骤允许失败
         run: gh release edit "${{ github.ref_name }}" --draft=false --repo Aswellle/RemoteBridge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
