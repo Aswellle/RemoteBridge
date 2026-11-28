@@ -31,7 +31,7 @@ import {
   getConnMeta,
   setConnMeta,
 } from './connection-registry';
-import { resolvePendingRequest } from './pending-requests';
+import { resolvePendingRequest, rejectPendingRequestsForHost, rejectAllPendingRequests } from './pending-requests';
 import {
   trackPendingResource,
   takePendingResource,
@@ -263,6 +263,7 @@ export function setupWebSocket(app: FastifyInstance): void {
           }
           app.log.info(`Host ${meta.id} 已断开 (${code}: ${reason})`);
           resourceRegistry.invalidateHost(meta.id);
+          rejectPendingRequestsForHost(meta.id);
           clearHostClients(meta.id).forEach((clientId) => {
             const clientWs = getClientSocket(clientId);
             if (clientWs) {
@@ -311,6 +312,7 @@ export function setupWebSocket(app: FastifyInstance): void {
   // 房间状态是纯内存的，干净断开能让 Host/Client 立即触发重连到新实例
   app.addHook('onClose', () => {
     clearInterval(heartbeatTimer);
+    rejectAllPendingRequests();
     forEachHost((_hostId, ws) => ws.close(1001, 'Server shutting down'));
     forEachClient((_clientId, ws) => ws.close(1001, 'Server shutting down'));
     clearAll();

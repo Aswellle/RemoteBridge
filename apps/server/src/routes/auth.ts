@@ -16,6 +16,7 @@ import { isHostOnline, getHostSocket } from '../ws/connection-registry';
 import { issueTicket } from '../ws/tickets';
 import { resourceRegistry } from './resource-registry';
 import { dropPendingResourcesForSession } from '../ws/pending-resources';
+import { rejectPendingRequestsForSession } from '../ws/pending-requests';
 import { RATE_LIMIT_CONFIG, WSMessageType } from '@remotebridge/shared';
 import type { ApiResponse, RegisterHostRequest, GeneratePinResponse, ConnectRequest, ConnectResponse } from '@remotebridge/shared';
 const isProd = process.env.NODE_ENV === 'production';
@@ -603,6 +604,7 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
     // 吊销后旧资源句柄与未完成的资源授权立即失效
     resourceRegistry.invalidateSession(sessionId);
     dropPendingResourcesForSession(sessionId);
+    rejectPendingRequestsForSession(sessionId);
 
     // 通知 Host 取消所有属于该 session 的传输（Host 中止读盘/写盘）
     if (transferIds.length > 0) {

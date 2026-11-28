@@ -298,6 +298,7 @@ async function proxyFileRequest(
     isDownload ? WSMessageType.RESP_DOWNLOAD_READY : WSMessageType.RESP_PREVIEW_READY,
     isDownload ? [WSMessageType.RESP_DOWNLOAD_ERROR] : [WSMessageType.RESP_PREVIEW_ERROR],
     10000,
+    { hostId, sessionId },
   );
   sendWSMessage(hostWs, {
     type: isDownload ? WSMessageType.CMD_REQUEST_DOWNLOAD : WSMessageType.CMD_REQUEST_PREVIEW,
@@ -410,7 +411,8 @@ export async function proxyRoutes(fastify: FastifyInstance): Promise<void> {
       const isDownload = grant.mode === 'download';
       const respPromise = waitForHostResponse(requestId,
         isDownload ? WSMessageType.RESP_DOWNLOAD_READY : WSMessageType.RESP_PREVIEW_READY,
-        isDownload ? [WSMessageType.RESP_DOWNLOAD_ERROR] : [WSMessageType.RESP_PREVIEW_ERROR], 10000);
+        isDownload ? [WSMessageType.RESP_DOWNLOAD_ERROR] : [WSMessageType.RESP_PREVIEW_ERROR], 10000,
+        { hostId: grant.hostId, sessionId: grant.sessionId });
       sendWSMessage(hostWs, { type: isDownload ? WSMessageType.CMD_REQUEST_DOWNLOAD : WSMessageType.CMD_REQUEST_PREVIEW, payload: { filePath: grant.filePath, requestId, clientId: payload.sub, sessionId: grant.sessionId }, timestamp: Date.now(), sessionId: grant.sessionId });
       try {
         const resp = (await respPromise) as any;
