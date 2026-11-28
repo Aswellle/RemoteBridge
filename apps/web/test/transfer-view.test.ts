@@ -132,3 +132,17 @@ describe('buildTransferRows — ordering and activity', () => {
     expect(rows.filter(isActiveTransfer).map((r) => r.id)).toEqual(['d-active', 'd-pending']);
   });
 });
+
+describe('buildTransferRows — paused uploads', () => {
+  it('keeps a paused upload visible as active with its last Host-confirmed progress', () => {
+    const rows = buildTransferRows([], [fileMessage({
+      uploadStatus: 'paused',
+      uploadProgress: 42,
+      uploadError: '连接已断开，等待重连后继续',
+    })]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe('paused');
+    expect(rows[0].progress).toBe(42);
+    expect(isActiveTransfer(rows[0])).toBe(true);
+  });
+});

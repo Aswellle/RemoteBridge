@@ -2,11 +2,11 @@
 
 import { useCallback } from 'react';
 import { toast } from 'sonner';
-import { WSMessage, WSMessageType, RespUploadAckPayload, RespUploadErrorPayload, RespUploadPrecheckPayload, RespUploadProgressPayload, RespUploadTargetsPayload } from '@remotebridge/shared';
-import { useAppStore } from '@/store/app-store';
+import { WSMessage, WSMessageType, RespUploadAckPayload, RespUploadErrorPayload, RespUploadPrecheckPayload, RespUploadProgressPayload, RespUploadResumePayload, RespUploadTargetsPayload } from '@remotebridge/shared';
+import { useAppStore, finishPendingUpload } from '@/store/app-store';
 import api, { refreshAccessToken } from '@/lib/api';
 import { handleDownloadReady, handleDownloadError } from '@/lib/download-manager';
-import { resolveUploadPrecheck, resolveUploadTargets } from '@/lib/upload-negotiation';
+import { resolveUploadPrecheck, resolveUploadResume, resolveUploadTargets } from '@/lib/upload-negotiation';
 import { logger } from '@/lib/logger';
 import { RELAY_WS_URL, APP_VERSION } from '@/lib/env';
 
@@ -110,6 +110,8 @@ export class WebSocketManager {
       this.reconnectDelay = 1000;
       this.store.getState().setConnectionStatus('connected');
       this.store.getState().setWsInstance(this.ws);
+      // 断线前未完成的可续传上传：连接就绪后立即向 Host 查询已写入位置
+      this.store.getState().resumePendingUploads();
     };
 
     this.ws.onmessage = (event) => {
@@ -254,6 +256,7 @@ export class WebSocketManager {
           savedPath: p.savedPath,
           uploadProgress: 100,
         });
+        finishPendingUpload(p.uploadId);
         toast.success('文件已接收', { description: `${p.fileName} 已保存至桌面端`, id: `file-rcvd-${p.uploadId||p.fileName}` });
         break;
       }
@@ -265,6 +268,7 @@ export class WebSocketManager {
           uploadStatus: skipped ? 'skipped' : 'error',
           uploadError: p.message,
         });
+        finishPendingUpload(p.uploadId);
         if (skipped) {
           toast.info('已跳过同名文件', { description: p.message, id: `file-skip-${p.uploadId}` });
         } else {
@@ -285,6 +289,11 @@ export class WebSocketManager {
 
       case WSMessageType.RESP_UPLOAD_TARGETS: {
         resolveUploadTargets(message.payload as RespUploadTargetsPayload);
+        break;
+      }
+
+      case WSMessageType.RESP_UPLOAD_RESUME: {
+        resolveUploadResume(message.payload as RespUploadResumePayload);
         break;
       }
 

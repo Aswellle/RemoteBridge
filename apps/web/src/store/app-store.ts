@@ -15,6 +15,7 @@ import { clearRuntimeCaches } from '@/lib/pwa';
 import { waitForSendCapacity } from '@/lib/send-backpressure';
 import { getUploadCategoryForFile } from '@/lib/upload-options';
 import { FileTooLargeError, hashFileSha256 } from '@/lib/file-hash';
+import { requestUploadResume } from '@/lib/upload-negotiation';
 
 export interface SendFileOptions {
   /** 保存到 Host 的哪个配置目录；缺省按文件类型 */
@@ -141,7 +142,7 @@ export interface AppState {
     fileName?: string;
     fileSize?: number;
     mimeType?: string;
-    uploadStatus?: 'uploading' | 'completed' | 'error' | 'skipped';
+    uploadStatus?: 'uploading' | 'completed' | 'error' | 'skipped' | 'paused';
     uploadProgress?: number;
     /** Host 返回的失败/跳过原因，直接展示给用户 */
     uploadError?: string;
@@ -182,6 +183,8 @@ export interface AppState {
   clearCompletedDownloads: () => void;
   sendMessage: (content: string) => void;
   sendFile: (file: File, options?: SendFileOptions) => Promise<void>;
+  /** WebSocket 重连后，从 Host 已写入字节处继续暂停的上传 */
+  resumePendingUploads: () => void;
   connect: (pin: string, clientLabel: string) => Promise<void>;
   disconnect: () => void;
   listAllowed: () => void;
@@ -191,6 +194,167 @@ export interface AppState {
   requestDownloadResume: (downloadId: string) => boolean;
   requestPreview: (filePath: string) => void;
   loadMessageHistory: (sessionId: string, page?: number) => Promise<void>;
+}
+
+// ===== 上传发送与断点续传 =====
+// File 对象只保存在内存里：页面刷新后无法续传（需要用户重新选择文件），
+// 但同一页面内的 WebSocket 临时断线可以在重连后继续。
+interface PendingUpload {
+  file: File;
+  options?: SendFileOptions;
+  /** UPLOAD_START 已发出 */
+  started: boolean;
+  /** UPLOAD_START 所在的连接；重连后与新连接不同，需要先恢复 */
+  socket: WebSocket | null;
+  resuming: boolean;
+}
+
+const pendingUploads = new Map<string, PendingUpload>();
+
+export function pendingUploadCountForTests(): number {
+  return pendingUploads.size;
+}
+
+/** ACK/ERROR 到达后释放 File 引用 */
+export function finishPendingUpload(uploadId: string): void {
+  pendingUploads.delete(uploadId);
+}
+
+/** 用户取消后释放 File 引用（Host 侧暂停文件由 TTL 或重连后的取消清理） */
+export function cancelPendingUpload(uploadId: string): void {
+  pendingUploads.delete(uploadId);
+}
+
+export function clearPendingUploads(): void {
+  pendingUploads.clear();
+}
+
+function markUploadPaused(uploadId: string): void {
+  useAppStore.getState().updateFileMessage(uploadId, {
+    uploadStatus: 'paused',
+    uploadError: '连接已断开，等待重连后继续',
+  });
+}
+
+function sendUploadFrame(
+  socket: WebSocket,
+  uploadId: string,
+  seq: number,
+  eof: boolean,
+  data: Uint8Array,
+): void {
+  const transferIdBytes = new TextEncoder().encode(uploadId);
+  const headerLen = 1 + 1 + 2 + transferIdBytes.length + 4 + 4;
+  const frame = new Uint8Array(headerLen + data.length);
+  const view = new DataView(frame.buffer);
+  let pos = 0;
+  view.setUint8(pos, 1); pos += 1;                 // version
+  view.setUint8(pos, eof ? 0b01 : 0); pos += 1;    // flags
+  view.setUint16(pos, transferIdBytes.length); pos += 2;
+  frame.set(transferIdBytes, pos); pos += transferIdBytes.length;
+  view.setUint32(pos, seq); pos += 4;
+  view.setUint32(pos, data.length); pos += 4;
+  frame.set(data, pos);
+  socket.send(frame.buffer);
+}
+
+function sendUploadEnd(socket: WebSocket, uploadId: string, sessionId?: string | null): void {
+  socket.send(JSON.stringify({
+    id: crypto.randomUUID(),
+    type: WSMessageType.UPLOAD_END,
+    payload: { uploadId, clientId: getOrCreateClientId(), sessionId: sessionId || undefined },
+    timestamp: Date.now(),
+    sessionId: sessionId || undefined,
+  } satisfies WSMessage));
+}
+
+function sendUploadCancel(
+  socket: WebSocket,
+  uploadId: string,
+  reason: 'user_cancel' | 'client_disconnect' | 'timeout',
+  sessionId?: string | null,
+): void {
+  if (socket.readyState !== WebSocket.OPEN) return;
+  socket.send(JSON.stringify({
+    type: WSMessageType.UPLOAD_CANCEL,
+    payload: { uploadId, reason },
+    timestamp: Date.now(),
+    sessionId: sessionId || undefined,
+  }));
+}
+
+/**
+ * 从指定偏移继续读取文件并发送。socket 在开始时固定：连接一旦被替换，
+ * 绝不能把后续分块发到尚未收到 UPLOAD_START 的新连接上。
+ */
+async function streamUpload(
+  uploadId: string,
+  file: File,
+  socket: WebSocket,
+  startOffset: number,
+  startSeq: number,
+  sessionId?: string | null,
+): Promise<'sent' | 'paused' | 'aborted'> {
+  const CHUNK_SIZE = 256 * 1024;
+  let offset = startOffset;
+  let seq = startSeq;
+
+  while (offset < file.size) {
+    if (useAppStore.getState().wsInstance !== socket || socket.readyState !== WebSocket.OPEN) {
+      markUploadPaused(uploadId);
+      return 'paused';
+    }
+
+    const message = useAppStore.getState().messages.find((m) => m.uploadId === uploadId);
+    if (!message) {
+      return 'aborted';
+    }
+    if (message.uploadStatus === 'paused') {
+      // 另一个恢复流程（重连）已接管；本循环不得继续发送
+      return 'paused';
+    }
+    if (message.uploadStatus !== 'uploading') {
+      // 用户取消或 Host 已返回失败
+      return 'aborted';
+    }
+
+    const slice = file.slice(offset, Math.min(offset + CHUNK_SIZE, file.size));
+    const data = new Uint8Array(await slice.arrayBuffer());
+    if (data.length === 0) break;
+
+    // 读取期间连接可能再次断开
+    if (useAppStore.getState().wsInstance !== socket || socket.readyState !== WebSocket.OPEN) {
+      markUploadPaused(uploadId);
+      return 'paused';
+    }
+
+    // 浏览器 WS 无 drain 事件，按 bufferedAmount 高水位等待，
+    // 避免慢连接下整份文件堆在内存里
+    const capacity = await waitForSendCapacity({
+      getBufferedAmount: () => socket.bufferedAmount,
+      isOpen: () => useAppStore.getState().wsInstance === socket && socket.readyState === WebSocket.OPEN,
+    });
+    if (capacity !== 'ready') {
+      if (capacity === 'timeout') {
+        const reason = '发送缓冲区长时间未释放';
+        useAppStore.getState().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: reason });
+        sendUploadCancel(socket, uploadId, 'timeout', sessionId);
+        showErrorToast('发送中断', reason);
+        return 'aborted';
+      }
+      markUploadPaused(uploadId);
+      return 'paused';
+    }
+
+    const isEof = offset + data.length >= file.size;
+    sendUploadFrame(socket, uploadId, seq, isEof, data);
+    // 进度由 Host 的 RESP_UPLOAD_PROGRESS 按已确认写入的字节回写，
+    // 这里不再用本地已发送字节冒充进度
+    offset += data.length;
+    seq++;
+  }
+
+  return 'sent';
 }
 
 // ===== 创建 Store =====
@@ -321,6 +485,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       showErrorToast('发送失败', '未连接到远程主机');
       return;
     }
+    if (file.size > MAX_UPLOAD_FILE_BYTES) {
+      showErrorToast(
+        '文件过大',
+        `单个文件不能超过 ${Math.floor(MAX_UPLOAD_FILE_BYTES / (1024 * 1024))}MB`,
+      );
+      return;
+    }
 
     const uploadId = crypto.randomUUID();
     const category = getUploadCategoryForFile(file.type, file.name);
@@ -340,6 +511,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       uploadStatus: 'uploading',
       uploadProgress: 0,
     });
+    pendingUploads.set(uploadId, {
+      file,
+      options,
+      started: false,
+      socket: null,
+      resuming: false,
+    });
 
     // 发送前计算整份文件的 SHA-256，Host 在提交前校验；
     // 分块读取，避免大文件额外占用整份内存。用户取消后立即停止哈希。
@@ -358,6 +536,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err: any) {
       if (err?.name === 'AbortError') {
         // 用户在传输中心取消：不发送 UPLOAD_START，也没有需要通知 Host 的临时文件
+        pendingUploads.delete(uploadId);
         return;
       }
       const description = err instanceof FileTooLargeError
@@ -365,6 +544,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         : (err?.message || '无法读取文件');
       get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: description });
       showErrorToast('文件校验失败', description);
+      pendingUploads.delete(uploadId);
       return;
     }
 
@@ -373,10 +553,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!currentWs || currentWs.readyState !== WebSocket.OPEN) {
       get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: '连接已断开' });
       showErrorToast('发送失败', '连接已断开');
+      pendingUploads.delete(uploadId);
       return;
     }
     const currentMessage = get().messages.find((m) => m.uploadId === uploadId);
     if (!currentMessage || currentMessage.uploadStatus !== 'uploading') {
+      pendingUploads.delete(uploadId);
       return;
     }
 
@@ -393,112 +575,27 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...(options?.targetCategory ? { targetCategory: options.targetCategory } : {}),
         conflictPolicy: options?.conflictPolicy ?? 'rename',
         integrity: { algorithm: 'sha256', digest },
+        resumable: true,
         clientId: getOrCreateClientId(),
       },
       timestamp: Date.now(),
       sessionId: sessionId || undefined,
     };
     currentWs.send(JSON.stringify(startMsg));
+    const pending = pendingUploads.get(uploadId);
+    if (pending) {
+      pending.started = true;
+      pending.socket = currentWs;
+    }
 
     try {
-      // V2: Stream file in binary chunks instead of loading entire file into memory
-      const CHUNK_SIZE = 256 * 1024; // 256KB raw bytes → ~256KB binary frame
-      const stream = file.stream();
-      const reader = stream.getReader();
-      let seq = 0;
-      let done = false;
-
-      while (!done) {
-        const { value, done: readerDone } = await reader.read();
-        if (readerDone || !value) break;
-        const data = value as Uint8Array;
-
-        // Split value into CHUNK_SIZE pieces
-        let offset = 0;
-        while (offset < data.length) {
-          // V2: Check connection state before each frame
-          const cur = get().wsInstance;
-          if (!cur || cur.readyState !== WebSocket.OPEN) {
-            get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: '连接已断开' });
-            showErrorToast('发送中断', '连接已断开');
-            // Send cancel to host
-            wsInstance.send(JSON.stringify({
-              type: WSMessageType.UPLOAD_CANCEL,
-              payload: { uploadId, reason: 'client_disconnect' },
-              timestamp: Date.now(),
-              sessionId: sessionId || undefined,
-            }));
-            return;
-          }
-
-          // 用户已在传输中心取消，或 Host 已返回失败：停止继续发送
-          const message = get().messages.find((m) => m.uploadId === uploadId);
-          if (message && message.uploadStatus !== 'uploading') {
-            return;
-          }
-
-          // 浏览器 WS 无 drain 事件，按 bufferedAmount 高水位等待，
-          // 避免慢连接下整份文件堆在内存里
-          const capacity = await waitForSendCapacity({
-            getBufferedAmount: () => cur.bufferedAmount,
-            isOpen: () => {
-              const latest = get().wsInstance;
-              return latest !== null && latest.readyState === WebSocket.OPEN;
-            },
-          });
-          if (capacity !== 'ready') {
-            const reason = capacity === 'timeout' ? '发送缓冲区长时间未释放' : '连接已断开';
-            get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: reason });
-            if (capacity === 'timeout') {
-              cur.send(JSON.stringify({
-                type: WSMessageType.UPLOAD_CANCEL,
-                payload: { uploadId, reason: 'timeout' },
-                timestamp: Date.now(),
-                sessionId: sessionId || undefined,
-              }));
-              showErrorToast('发送中断', reason);
-            }
-            return;
-          }
-
-          const slice = data.subarray(offset, offset + CHUNK_SIZE);
-          offset += slice.length;
-          const isEof = readerDone && offset >= data.length;
-
-          // V2: Build binary frame (browser-compatible, no Buffer dependency)
-          const transferIdBytes = new TextEncoder().encode(uploadId);
-          const headerLen = 1 + 1 + 2 + transferIdBytes.length + 4 + 4;
-          const frameLen = headerLen + slice.length;
-          const frame = new Uint8Array(frameLen);
-          const view = new DataView(frame.buffer);
-          let pos = 0;
-          view.setUint8(pos, 1); pos += 1;           // version
-          view.setUint8(pos, isEof ? 0b01 : 0); pos += 1; // flags
-          view.setUint16(pos, transferIdBytes.length); pos += 2; // transferIdLen
-          frame.set(transferIdBytes, pos); pos += transferIdBytes.length;
-          view.setUint32(pos, seq); pos += 4;         // seq
-          view.setUint32(pos, slice.length); pos += 4; // dataLen
-          frame.set(slice, pos);                      // payload
-          wsInstance.send(frame.buffer);
-          // 进度由 Host 的 RESP_UPLOAD_PROGRESS 按已确认写入的字节回写，
-          // 这里不再用本地已发送字节冒充进度
-          seq++;
-          if (isEof) {
-            done = true;
-            break;
-          }
-        }
+      const result = await streamUpload(uploadId, file, currentWs, 0, 0, sessionId);
+      if (result === 'sent') {
+        sendUploadEnd(currentWs, uploadId, sessionId);
+      } else if (result === 'aborted') {
+        pendingUploads.delete(uploadId);
       }
-
-      // V2: Send UPLOAD_END control message
-      const endMsg: WSMessage = {
-        id: crypto.randomUUID(),
-        type: WSMessageType.UPLOAD_END,
-        payload: { uploadId, clientId: getOrCreateClientId(), sessionId: sessionId || undefined },
-        timestamp: Date.now(),
-        sessionId: sessionId || undefined,
-      };
-      wsInstance.send(JSON.stringify(endMsg));
+      // 'paused'：保留 pendingUploads，等待重连后 resumePendingUploads
     } catch (err: any) {
       logger.error('文件发送失败:', err);
       get().updateFileMessage(uploadId, {
@@ -506,6 +603,108 @@ export const useAppStore = create<AppState>((set, get) => ({
         uploadError: err.message || '文件发送失败',
       });
       showErrorToast('发送失败', err.message || '文件发送失败');
+      pendingUploads.delete(uploadId);
+    }
+  },
+
+  // WebSocket 重连后恢复暂停的上传
+  resumePendingUploads: () => {
+    const ws = get().wsInstance;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+    for (const [uploadId, pending] of [...pendingUploads]) {
+      if (!pending.started || pending.resuming) continue;
+      const message = get().messages.find((m) => m.uploadId === uploadId);
+      if (!message) {
+        pendingUploads.delete(uploadId);
+        continue;
+      }
+
+      // UPLOAD_START 发在旧连接上、消息状态还停留在 uploading：先转为暂停
+      if (message.uploadStatus === 'uploading' && pending.socket !== ws) {
+        markUploadPaused(uploadId);
+      }
+      const latest = get().messages.find((m) => m.uploadId === uploadId);
+      if (!latest || latest.uploadStatus !== 'paused') continue;
+
+      pending.resuming = true;
+      void (async () => {
+        try {
+          const info = await requestUploadResume(ws, uploadId, get().sessionId);
+
+          if (info.error) {
+            get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: info.error });
+            showErrorToast('续传失败', info.error);
+            pendingUploads.delete(uploadId);
+            return;
+          }
+          if (info.status === 'completed') {
+            get().updateFileMessage(uploadId, {
+              uploadStatus: 'completed',
+              uploadProgress: 100,
+              savedPath: info.savedPath,
+            });
+            pendingUploads.delete(uploadId);
+            return;
+          }
+          if (info.status === 'skipped') {
+            get().updateFileMessage(uploadId, {
+              uploadStatus: 'skipped',
+              uploadError: '同名文件已存在，已跳过',
+            });
+            pendingUploads.delete(uploadId);
+            return;
+          }
+
+          // 等待响应期间用户可能已取消
+          const current = get().messages.find((m) => m.uploadId === uploadId);
+          if (!current || current.uploadStatus !== 'paused') {
+            pendingUploads.delete(uploadId);
+            return;
+          }
+
+          const progress = info.totalSize > 0
+            ? Math.min(99, Math.floor((info.receivedBytes / info.totalSize) * 100))
+            : 0;
+          get().updateFileMessage(uploadId, {
+            uploadStatus: 'uploading',
+            uploadError: undefined,
+            uploadProgress: progress,
+          });
+
+          pending.socket = ws;
+          const result = await streamUpload(
+            uploadId,
+            pending.file,
+            ws,
+            info.receivedBytes,
+            info.nextSeq,
+            get().sessionId,
+          );
+          if (result === 'sent') {
+            sendUploadEnd(ws, uploadId, get().sessionId);
+          } else if (result === 'aborted') {
+            pendingUploads.delete(uploadId);
+          }
+        } catch (err: any) {
+          // 请求期间连接再次断开：保持暂停，等下一次重连再试
+          const live = get().wsInstance;
+          if (live !== ws || ws.readyState !== WebSocket.OPEN) {
+            markUploadPaused(uploadId);
+            // 等待中的请求随旧连接一起失效；若新连接已就绪，下一轮事件循环重试
+            if (live && live.readyState === WebSocket.OPEN) {
+              setTimeout(() => get().resumePendingUploads(), 0);
+            }
+          } else {
+            const description = err?.message || '续传失败';
+            get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: description });
+            showErrorToast('续传失败', description);
+            pendingUploads.delete(uploadId);
+          }
+        } finally {
+          pending.resuming = false;
+        }
+      })();
     }
   },
 
@@ -563,6 +762,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (wsInstance) {
       wsInstance.close();
     }
+    // 释放待续传文件的引用；临时文件由 Host 的续传 TTL 清理
+    clearPendingUploads();
     // 清除 httpOnly cookie（fire-and-forget，失败不影响本地清理）
     api.post('/auth/logout').catch(() => {});
     // 中止仍在进行的下载；动态导入避免 app-store ↔ download-manager 静态循环依赖
