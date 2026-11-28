@@ -118,13 +118,13 @@ export default function MessagesPage() {
   return (
     <div className="flex flex-col h-full">
       {/* 聊天标题 */}
-      <div className="px-6 py-4 border-b border-border">
+      <div className="px-3 py-3 sm:px-6 sm:py-4 border-b border-border">
         <h2 className="text-lg font-semibold">消息中心</h2>
         <p className="text-sm text-muted-foreground">与远程主机实时通信</p>
       </div>
 
       {/* 消息列表 */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-6 py-4 space-y-4" role="log" aria-live="polite" aria-label="消息列表">
+      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-3 py-3 sm:px-6 sm:py-4 space-y-4" role="log" aria-live="polite" aria-label="消息列表">
         {isLoadingHistory && (
           <div className="space-y-4">
             {[0, 1, 2, 3, 4].map((i) => (
@@ -152,7 +152,7 @@ export default function MessagesPage() {
       </div>
 
       {/* 输入框 */}
-      <div className="px-6 py-4">
+      <div className="px-3 py-3 sm:px-6 sm:py-4">
         {pendingFiles && (
           <UploadDialog
             files={pendingFiles}
@@ -190,7 +190,7 @@ export default function MessagesPage() {
           <button
             type="submit"
             disabled={!inputValue.trim()}
-            className="flex-shrink-0 flex items-center gap-1.5 px-6 py-3 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-white font-medium rounded-lg transition-colors"
+            className="flex-shrink-0 flex items-center gap-1.5 px-4 sm:px-6 py-3 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-white font-medium rounded-lg transition-colors"
           >
             <ArrowUp className="w-4 h-4" />
             发送

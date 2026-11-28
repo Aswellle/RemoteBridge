@@ -69,10 +69,10 @@ export default function FilesPage() {
 
   return (
     <>
-      <div className="p-8 flex flex-col lg:flex-row gap-6 h-full">
+      <div className="p-4 sm:p-8 flex flex-col lg:flex-row gap-4 lg:gap-6 h-full">
         {/* 左侧: 文件浏览 */}
         <div className="flex-1 min-w-0">
-          <h2 className="text-2xl font-semibold mb-6">文件浏览</h2>
+          <h2 className="text-xl sm:text-2xl font-semibold mb-4 sm:mb-6">文件浏览</h2>
 
           {/* 面包屑 */}
           <Breadcrumb items={breadcrumbs} onNavigate={handleBreadcrumbClick} />
@@ -97,7 +97,7 @@ export default function FilesPage() {
         </div>
 
         {/* 右侧: 传输中心 */}
-        <div className="w-full lg:w-96 flex-shrink-0 h-[calc(100vh-12rem)]">
+        <div className="w-full lg:w-96 flex-shrink-0 h-[420px] lg:h-[calc(100vh-12rem)]">
           <TransferCenter />
         </div>
       </div>

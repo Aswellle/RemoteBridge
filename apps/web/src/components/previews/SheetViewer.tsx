@@ -245,7 +245,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
   // loading
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-screen bg-background">
+      <div className="flex items-center justify-center h-dvh bg-background">
         <div className="text-center text-muted-foreground">
           <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-3" />
           <p className="text-sm">正在解析文件…</p>
@@ -257,7 +257,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
   // error
   if (error) {
     return (
-      <div className="flex items-center justify-center h-screen bg-background">
+      <div className="flex items-center justify-center h-dvh bg-background">
         <div className="text-center text-muted-foreground max-w-md">
           <AlertTriangle className="w-12 h-12 mx-auto mb-3 text-destructive" />
           <p className="text-foreground font-medium mb-1">无法预览文件</p>
@@ -270,7 +270,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
   const isCapped = totalParsed > RENDER_ROW_LIMIT;
 
   return (
-    <div className="flex flex-col h-screen bg-background text-foreground">
+    <div className="flex flex-col h-dvh bg-background text-foreground">
       {/* ============ Top Bar ============ */}
       <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-border bg-card shrink-0">
         {/* filename */}
