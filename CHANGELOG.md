@@ -10,6 +10,14 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **PWA 安装与静态缓存**：新增 `manifest.webmanifest`、192/512/180 图标与 Service Worker。
+  Service Worker 只缓存同源的 `/_next/static/` 与 `/icons/`，不缓存 `/api/*`、`/proxy/*`、
+  HTML/RSC 或跨源响应；退出会话时清空 CacheStorage，避免共享设备复用旧资源
+- **移动端适配与系统分享**：仪表盘/预览改用 `h-dvh`，文件页与消息页收紧移动端间距，
+  传输中心在窄屏使用固定高度，预览工具栏在小屏只显示图标；预览页新增 Web Share 按钮，
+  仅对用户明确打开、内容已完整加载且 ≤25MB 的文件提供，分段预览不提供，用户取消不报错
+- **退出会话清理**：断开时清空消息、目录、下载、未读与加载状态，中止仍在进行的下载，
+  并清空 PWA 静态缓存
 - **上传前选择保存目录与同名冲突处理**：Web 端发送前向 Host 查询其配置的上传目录
   （`CMD_LIST_UPLOAD_TARGETS` / `RESP_UPLOAD_TARGETS`），可指定目标分类或按文件类型
   自动分类；`CMD_UPLOAD_PRECHECK` 预检同名文件并返回建议名称。同名策略支持自动重命名
