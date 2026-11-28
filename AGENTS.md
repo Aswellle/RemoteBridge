@@ -231,7 +231,7 @@ pnpm --filter @remotebridge/<pkg> test:watch
 
 ### Coverage
 
-Only the **shared** package enforces coverage thresholds (v8: statements 65, branches 70, functions 80, lines 65). CI runs coverage for shared; server/web/desktop have no coverage gates.
+Coverage gates: **shared** (v8: statements 65, branches 70, functions 80, lines 65), **desktop** (38/58/52/38) and **web** (8/58/30/8) are enforced by their vitest configs and CI runs `test:coverage` for all three. **server** has no coverage gate because its suite spawns the relay in a child process, so vitest cannot attribute the served routes/handler to the test process; the file-tunnel, registries, pending requests and utilities are unit-tested directly.
 
 |server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime, file-tunnel-lifecycle, file-tunnel-chaos, relay-upload-backpressure, soak-backpressure (opt-in), refresh-rotation, refresh-rotation-flow|158 (+1 skipped soak)|
 |web|useWebSocket (reconnect, revoke, backoff), stores, preview-threshold, transfer-manager, download-manager, transfer-view, preview-stream, file-browser-view, file-selection, upload-negotiation, upload-plan, file-hash, upload-retry, upload-resume-store, share-file, app-store-disconnect, send-backpressure|135|
