@@ -273,6 +273,25 @@ async function abortUploadTransfer(
   });
 }
 
+/**
+ * 客户端断开/会话吊销后，Host 不会再收到后续分块；如果等 5 分钟超时，
+ * 临时文件和并发槽位会被无谓占用。这里按归属立即收尾。
+ */
+function abortUploadsFor(
+  predicate: (transfer: UploadTransferV2) => boolean,
+  message: string,
+): void {
+  const ids: string[] = [];
+  for (const [id, transfer] of uploadTransfers) {
+    if (!transfer.completed && predicate(transfer)) {
+      ids.push(id);
+    }
+  }
+  for (const id of ids) {
+    void abortUploadTransfer(id, 'CANCELLED', message).catch(() => {});
+  }
+}
+
 // PH1: 并发上传上限与内存配额
 const MAX_CONCURRENT_UPLOADS = 5;
 // 公平性：单个 Client/Session 不能占满全部槽位，否则其他客户端要等到超时才释放
@@ -448,6 +467,13 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
   // --- CLIENT_LEFT: 客户端离开 ---
   client.on(WSMessageType.CLIENT_LEFT, (payload: ClientLeftPayload) => {
     log.debug('客户端离开:', payload);
+    // 断开后不会再有分块到达，立即释放该客户端的上传槽位与临时文件
+    if (payload.clientId) {
+      abortUploadsFor(
+        (transfer) => transfer.clientId === payload.clientId,
+        '客户端已断开，上传已取消',
+      );
+    }
     mainWindow?.webContents.send('event:client-left', payload);
   });
 
@@ -689,6 +715,13 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
   // --- SESSION_REVOKED: 会话被吊销 ---
   client.on(WSMessageType.SESSION_REVOKED, (payload: SessionRevokedPayload) => {
     log.debug('会话被吊销:', payload);
+    // 吊销后该会话的上传不能继续写入磁盘
+    if (payload.sessionId) {
+      abortUploadsFor(
+        (transfer) => transfer.sessionId === payload.sessionId,
+        '会话已吊销，上传已取消',
+      );
+    }
     mainWindow?.webContents.send('event:session-revoked', payload);
   });
 }
