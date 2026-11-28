@@ -7,12 +7,14 @@ import {
   AllowedDirectory,
   UploadCategory,
   UploadConflictPolicy,
+  MAX_UPLOAD_FILE_BYTES,
 } from '@remotebridge/shared';
 import api from '@/lib/api';
 import { logger } from '@/lib/logger';
 import { clearRuntimeCaches } from '@/lib/pwa';
 import { waitForSendCapacity } from '@/lib/send-backpressure';
 import { getUploadCategoryForFile } from '@/lib/upload-options';
+import { FileTooLargeError, hashFileSha256 } from '@/lib/file-hash';
 
 export interface SendFileOptions {
   /** 保存到 Host 的哪个配置目录；缺省按文件类型 */
@@ -339,6 +341,45 @@ export const useAppStore = create<AppState>((set, get) => ({
       uploadProgress: 0,
     });
 
+    // 发送前计算整份文件的 SHA-256，Host 在提交前校验；
+    // 分块读取，避免大文件额外占用整份内存。用户取消后立即停止哈希。
+    const hashAbort = new AbortController();
+    let digest: string;
+    try {
+      digest = await hashFileSha256(file, {
+        signal: hashAbort.signal,
+        onProgress: () => {
+          const message = get().messages.find((m) => m.uploadId === uploadId);
+          if (message && message.uploadStatus !== 'uploading') {
+            hashAbort.abort();
+          }
+        },
+      });
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        // 用户在传输中心取消：不发送 UPLOAD_START，也没有需要通知 Host 的临时文件
+        return;
+      }
+      const description = err instanceof FileTooLargeError
+        ? `单个文件不能超过 ${Math.floor(MAX_UPLOAD_FILE_BYTES / (1024 * 1024))}MB`
+        : (err?.message || '无法读取文件');
+      get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: description });
+      showErrorToast('文件校验失败', description);
+      return;
+    }
+
+    // 哈希期间连接可能断开，或用户可能在最后一块哈希完成后取消
+    const currentWs = get().wsInstance;
+    if (!currentWs || currentWs.readyState !== WebSocket.OPEN) {
+      get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: '连接已断开' });
+      showErrorToast('发送失败', '连接已断开');
+      return;
+    }
+    const currentMessage = get().messages.find((m) => m.uploadId === uploadId);
+    if (!currentMessage || currentMessage.uploadStatus !== 'uploading') {
+      return;
+    }
+
     // V2: Send UPLOAD_START control message (JSON)
     const startMsg: WSMessage = {
       id: crypto.randomUUID(),
@@ -351,12 +392,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         totalSize: file.size,
         ...(options?.targetCategory ? { targetCategory: options.targetCategory } : {}),
         conflictPolicy: options?.conflictPolicy ?? 'rename',
+        integrity: { algorithm: 'sha256', digest },
         clientId: getOrCreateClientId(),
       },
       timestamp: Date.now(),
       sessionId: sessionId || undefined,
     };
-    wsInstance.send(JSON.stringify(startMsg));
+    currentWs.send(JSON.stringify(startMsg));
 
     try {
       // V2: Stream file in binary chunks instead of loading entire file into memory

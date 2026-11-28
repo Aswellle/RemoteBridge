@@ -20,6 +20,7 @@ export * from './security-log-ui';
 
 // 跨平台系统字体栈（零网络依赖）
 export * from './ui-fonts';
+export * from './hash';
 export * from './file-tunnel-codec';
 // V2 Transfer Engine — unified transfer model and base manager
 export * from './transfer';

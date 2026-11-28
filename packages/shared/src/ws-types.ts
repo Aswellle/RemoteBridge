@@ -309,6 +309,9 @@ export interface ErrorPayload {
 // ===== 文件类别 =====
 export type UploadCategory = 'images' | 'videos' | 'documents' | 'archives' | 'markdown';
 
+/** 单文件上传上限（字节）。Host 是最终执行方，Web 在读取/哈希前先用同一常量拦截。 */
+export const MAX_UPLOAD_FILE_BYTES = 100 * 1024 * 1024;
+
 // ===== 文件上传 Payload（Web → Desktop） =====
 export interface CmdUploadFileChunkPayload extends RelayRoutingFields {
   uploadId: string;
@@ -388,6 +391,13 @@ export interface RespUploadProgressPayload extends RelayRoutingFields {
   totalSize: number;
 }
 
+/** 上传完整性声明：客户端在发送内容前声明整份文件的摘要 */
+export interface UploadIntegrity {
+  algorithm: 'sha256';
+  /** 小写十六进制 SHA-256（64 个字符） */
+  digest: string;
+}
+
 export interface UploadStartPayload extends RelayRoutingFields {
   uploadId: string;
   fileName: string;
@@ -398,6 +408,8 @@ export interface UploadStartPayload extends RelayRoutingFields {
   targetCategory?: UploadCategory;
   /** 同名文件处理策略；缺省 rename（保持旧行为） */
   conflictPolicy?: UploadConflictPolicy;
+  /** 可选：Host 提交前校验整份文件摘要，不匹配则丢弃临时文件 */
+  integrity?: UploadIntegrity;
 }
 
 export interface UploadEndPayload extends RelayRoutingFields {
