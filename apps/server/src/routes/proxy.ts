@@ -242,7 +242,7 @@ function authenticateClient(request: FastifyRequest, reply: FastifyReply): Clien
 async function validateSession(
   sessionId: string,
   reply: FastifyReply,
-): Promise<{ hostId: string } | null> {
+): Promise<{ hostId: string; clientId: string } | null> {
   const rows = await db.select()
     .from(sessions)
     .where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)))
@@ -258,7 +258,7 @@ async function validateSession(
     return null;
   }
 
-  return { hostId: rows[0].hostId };
+  return { hostId: rows[0].hostId, clientId: rows[0].clientId };
 }
 
 // ===== CQ-H1: 提取公共代理逻辑，消除 download/preview 路由的 ~85% 重复代码 =====
@@ -401,30 +401,45 @@ export async function proxyRoutes(fastify: FastifyInstance): Promise<void> {
       const payload = authenticateClient(request, reply);
       if (!payload) return;
 
+      // 1. 只读校验身份绑定：错误身份不能消耗合法持有者的下载授权
       const resource = resourceRegistry.resolve(resourceId);
       if (!resource) {
         return reply.code(404).send({ success: false, data: null, error: { code: 'RESOURCE_NOT_FOUND', message: '资源不存在或已过期' }, timestamp: Date.now() });
       }
-      if (payload.sessionId !== resource.sessionId) {
-        return reply.code(403).send({ success: false, data: null, error: { code: 'SESSION_MISMATCH', message: '令牌会话与资源会话不匹配' }, timestamp: Date.now() });
+      if (resource.clientId !== payload.sub || resource.sessionId !== payload.sessionId) {
+        return reply.code(403).send({ success: false, data: null, error: { code: 'RESOURCE_FORBIDDEN', message: '资源与当前客户端不匹配' }, timestamp: Date.now() });
       }
-      const hostWs = getHostSocket(resource.hostId);
+
+      // 2. 会话必须仍然有效，且 Host/Client 绑定与资源记录一致
+      const sessionRow = await validateSession(resource.sessionId, reply);
+      if (!sessionRow) return;
+      if (sessionRow.hostId !== resource.hostId || sessionRow.clientId !== payload.sub) {
+        return reply.code(403).send({ success: false, data: null, error: { code: 'RESOURCE_FORBIDDEN', message: '资源与当前会话不匹配' }, timestamp: Date.now() });
+      }
+
+      // 3. 原子消费：下载仅一次，预览按 maxUses 复用
+      const grant = resourceRegistry.consume(resourceId, payload.sub, payload.sessionId);
+      if (!grant) {
+        return reply.code(404).send({ success: false, data: null, error: { code: 'RESOURCE_NOT_FOUND', message: '资源不存在或已过期' }, timestamp: Date.now() });
+      }
+
+      const hostWs = getHostSocket(grant.hostId);
       if (!hostWs) {
         return reply.code(502).send({ success: false, data: null, error: { code: 'HOST_OFFLINE', message: '目标主机不在线' }, timestamp: Date.now() });
       }
       const requestId = randomUUID();
-      const isDownload = resource.mode === 'download';
+      const isDownload = grant.mode === 'download';
       const respPromise = waitForHostResponse(requestId,
         isDownload ? WSMessageType.RESP_DOWNLOAD_READY : WSMessageType.RESP_PREVIEW_READY,
         isDownload ? [WSMessageType.RESP_DOWNLOAD_ERROR] : [WSMessageType.RESP_PREVIEW_ERROR], 10000);
-      sendWSMessage(hostWs, { type: isDownload ? WSMessageType.CMD_REQUEST_DOWNLOAD : WSMessageType.CMD_REQUEST_PREVIEW, payload: { filePath: resource.filePath, requestId, clientId: payload.sub, sessionId: resource.sessionId }, timestamp: Date.now(), sessionId: resource.sessionId });
+      sendWSMessage(hostWs, { type: isDownload ? WSMessageType.CMD_REQUEST_DOWNLOAD : WSMessageType.CMD_REQUEST_PREVIEW, payload: { filePath: grant.filePath, requestId, clientId: payload.sub, sessionId: grant.sessionId }, timestamp: Date.now(), sessionId: grant.sessionId });
       try {
         const resp = (await respPromise) as any;
-        try { await db.insert(securityLogs).values({ id: randomUUID(), hostId: resource.hostId, clientId: payload.sub, eventType: isDownload ? 'ACCESS_DOWNLOAD' : 'ACCESS_PREVIEW', detail: JSON.stringify({ action: isDownload ? 'proxy_download' : 'proxy_preview', resourceId, sessionId: resource.sessionId }), ipAddress: request.ip || 'unknown', createdAt: Math.floor(Date.now() / 1000) }); } catch { /* non-fatal */ }
+        try { await db.insert(securityLogs).values({ id: randomUUID(), hostId: grant.hostId, clientId: payload.sub, eventType: isDownload ? 'ACCESS_DOWNLOAD' : 'ACCESS_PREVIEW', detail: JSON.stringify({ action: isDownload ? 'proxy_download' : 'proxy_preview', resourceId, sessionId: grant.sessionId }), ipAddress: request.ip || 'unknown', createdAt: Math.floor(Date.now() / 1000) }); } catch { /* non-fatal */ }
         const fileUrl = isDownload ? resp.downloadUrl : resp.previewUrl;
-        const fileName = resp.fileName || resource.filePath.split(/[/\\]/).pop() || 'download';
+        const fileName = resp.fileName || grant.filePath.split(/[/\\]/).pop() || 'download';
         const extraHeaders: Record<string, string> = isDownload ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`, 'Content-Type': 'application/octet-stream' } : { 'Cache-Control': 'no-store' };
-        await tunnelFromHost(hostWs, fileUrl, request.headers.range, request.headers.origin, reply, extraHeaders, payload.sub, resource.sessionId);
+        await tunnelFromHost(hostWs, fileUrl, request.headers.range, request.headers.origin, reply, extraHeaders, payload.sub, grant.sessionId, grant.hostId);
       } catch (err: any) {
         request.log.error({ err }, isDownload ? '资源代理下载失败' : '资源代理预览失败');
         return reply.code(502).send({ success: false, data: null, error: { code: 'PROXY_ERROR', message: isDownload ? '代理下载失败' : '代理预览失败' }, timestamp: Date.now() });

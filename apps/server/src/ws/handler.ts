@@ -22,6 +22,7 @@ import {
   unregisterClient,
   getClientSocket,
   getClientHost,
+  getHostSocket,
   rebindClientToHost,
   clearHostClients,
   forEachHost,
@@ -31,6 +32,13 @@ import {
   setConnMeta,
 } from './connection-registry';
 import { resolvePendingRequest } from './pending-requests';
+import {
+  trackPendingResource,
+  takePendingResource,
+  dropPendingResourcesForClient,
+  sweepPendingResources,
+} from './pending-resources';
+import { resourceRegistry } from '../routes/resource-registry';
 import { resolveFileTunnelMessage, resolveFileTunnelBinaryFrame, cancelFileTransfer, cancelTransfersBySession } from './file-tunnel';
 import { redeemTicket } from './tickets';
 import { decodeFileChunkFrame } from '@remotebridge/shared';
@@ -40,8 +48,8 @@ import { logger } from '../utils/logger';
 const HEARTBEAT_INTERVAL = 30000;  // 30 秒
 const HEARTBEAT_TIMEOUT = 60000;   // 60 秒无响应则关闭
 
-// P1-04: Pending resource map — tracks resourceId by requestId for download/preview
-const pendingResources = new Map<string, string>();
+// P1-04: pending resource grants are tracked by requestId in ws/pending-resources
+// and removed on every terminal path (ready/error/timeout/disconnect/revoke).
 
 // P0-02: 二进制帧处理并发上限 — 防止慢速 HTTP consumer 下 Promise 无界堆积
 // 限制同时处理的文件隧道帧数量，超出时等待前一帧完成
@@ -71,6 +79,9 @@ export function setupWebSocket(app: FastifyInstance): void {
   // 心跳定时器
   const heartbeatTimer = setInterval(() => {
     const now = Date.now();
+
+    // 清理没有等到 Host 响应的资源授权，避免 Map 长期保留
+    sweepPendingResources(now);
 
     // 检查所有 Host 连接（超时只 close，由 close 事件统一清理房间，避免重复/竞态删除）
     forEachHost((hostId, ws) => {
@@ -251,6 +262,7 @@ export function setupWebSocket(app: FastifyInstance): void {
             return;
           }
           app.log.info(`Host ${meta.id} 已断开 (${code}: ${reason})`);
+          resourceRegistry.invalidateHost(meta.id);
           clearHostClients(meta.id).forEach((clientId) => {
             const clientWs = getClientSocket(clientId);
             if (clientWs) {
@@ -267,6 +279,8 @@ export function setupWebSocket(app: FastifyInstance): void {
             return;
           }
           app.log.info(`Client ${meta.id} 已断开 (${code}: ${reason})`);
+          dropPendingResourcesForClient(meta.id);
+          resourceRegistry.invalidateClient(meta.id);
           if (meta.sessionId) {
             cancelTransfersBySession(meta.sessionId, 'client_disconnect');
           }
@@ -421,18 +435,31 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     case WSMessageType.UPLOAD_START:
     case WSMessageType.UPLOAD_END:
     case WSMessageType.UPLOAD_CANCEL:
-      relayMessage(socket, message, meta);
-      // P1-04: Create opaque resource ID for download/preview requests from clients
-      if (meta.type === 'client' && (message.type === WSMessageType.CMD_REQUEST_DOWNLOAD || message.type === WSMessageType.CMD_REQUEST_PREVIEW)) {
-        const reqId = (message.payload as any)?.requestId;
-        if (reqId) {
-          // eslint-disable-next-line @typescript-eslint/no-require-imports
-          const { resourceRegistry } = require('../routes/resource-registry');
-          const resourceId = resourceRegistry.create((message.payload as any).filePath || '', meta.sessionId || '', getClientHost(meta.id) || '', meta.id, message.type === WSMessageType.CMD_REQUEST_DOWNLOAD ? 'download' : 'preview');
-          pendingResources.set(reqId, resourceId);
+      // P1-04: Create an opaque resource grant for download/preview requests
+      // from clients, so the Host's RESP_*_READY can carry a resourceId.
+      if (
+        meta.type === 'client' &&
+        (message.type === WSMessageType.CMD_REQUEST_DOWNLOAD || message.type === WSMessageType.CMD_REQUEST_PREVIEW)
+      ) {
+        const req = message.payload as { requestId?: string; filePath?: string };
+        const hostId = meta.hostId || getClientHost(meta.id);
+        if (req.requestId && req.filePath && hostId && getHostSocket(hostId)) {
+          const mode = message.type === WSMessageType.CMD_REQUEST_DOWNLOAD ? 'download' : 'preview';
+          const resourceId = resourceRegistry.create(
+            req.filePath,
+            meta.sessionId || '',
+            hostId,
+            meta.id,
+            mode,
+          );
+          if (resourceId) {
+            trackPendingResource(req.requestId, resourceId, meta.sessionId || '', meta.id);
+          } else {
+            logger.warn({ clientId: meta.id, sessionId: meta.sessionId }, '资源句柄达到上限，拒绝新授权');
+          }
         }
       }
-
+      relayMessage(socket, message, meta);
       break;
     case WSMessageType.CMD_CANCEL_TRANSFER: {
       // P0-02: Relay forwards cancel to Host
@@ -466,14 +493,49 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     case WSMessageType.RESP_UPLOAD_ERROR:
     case WSMessageType.MSG_NOTIFICATION:
       // 文件上传成功：persist 一条 type:'file' 的消息，否则这次文件发送在
-      // P1-04: Inject resourceId into download/preview responses (host → client)
-      if (message.type === WSMessageType.RESP_DOWNLOAD_READY || message.type === WSMessageType.RESP_PREVIEW_READY) {
-        const reqId = (message.payload as any)?.requestId;
-        if (reqId) {
-          const resourceId = pendingResources.get(reqId);
-          if (resourceId) {
-            (message.payload as any).resourceId = resourceId;
-            pendingResources.delete(reqId);
+      // P1-04: Inject resourceId into download/preview responses (host → client).
+      // The pending grant is removed on every terminal path so it cannot leak.
+      if (
+        message.type === WSMessageType.RESP_DOWNLOAD_READY ||
+        message.type === WSMessageType.RESP_PREVIEW_READY
+      ) {
+        const p = message.payload as {
+          requestId?: string;
+          clientId?: string;
+          sessionId?: string;
+          resourceId?: string;
+        };
+        if (p.requestId) {
+          const pendingGrant = takePendingResource(p.requestId);
+          const responseSessionId = p.sessionId || message.sessionId;
+          const bindingMatches =
+            pendingGrant !== undefined &&
+            (p.clientId === undefined || p.clientId === pendingGrant.clientId) &&
+            (responseSessionId === undefined || responseSessionId === pendingGrant.sessionId);
+          if (pendingGrant && bindingMatches) {
+            p.resourceId = pendingGrant.resourceId;
+            // Relay 知道发起请求的 Client/Session；不依赖 Host 回显也能正确路由，
+            // 同时防止被篡改的 Host 把响应转给其他 Client。
+            p.clientId = pendingGrant.clientId;
+            p.sessionId = pendingGrant.sessionId;
+          } else if (pendingGrant) {
+            logger.warn(
+              { requestId: p.requestId, clientId: p.clientId, sessionId: responseSessionId },
+              '下载/预览响应与待处理资源授权不匹配，已丢弃资源句柄',
+            );
+          }
+        }
+      } else if (
+        message.type === WSMessageType.RESP_DOWNLOAD_ERROR ||
+        message.type === WSMessageType.RESP_PREVIEW_ERROR
+      ) {
+        const p = message.payload as { requestId?: string; clientId?: string; sessionId?: string };
+        if (p.requestId) {
+          const pendingGrant = takePendingResource(p.requestId);
+          if (pendingGrant) {
+            // 错误响应同样需要路由回发起请求的 Client
+            p.clientId = pendingGrant.clientId;
+            p.sessionId = pendingGrant.sessionId;
           }
         }
       }
