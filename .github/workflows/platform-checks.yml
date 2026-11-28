@@ -1,0 +1,52 @@
+name: Platform checks
+
+# 每周验证 macOS 上的桌面端测试与两个 Docker 镜像的构建；
+# 这些检查耗时较长，不放进每次推送的 CI。
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-tests:
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared package
+        run: pnpm --filter @remotebridge/shared build
+
+      - name: Test desktop (macOS)
+        run: pnpm --filter @remotebridge/desktop test
+
+  docker-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build server image
+        run: docker build -f apps/server/Dockerfile -t remotebridge-server:ci .
+
+      - name: Build web image
+        run: |
+          docker build -f apps/web/Dockerfile \
+            --build-arg NEXT_PUBLIC_API_URL=http://localhost:3002/api/v1 \
+            --build-arg NEXT_PUBLIC_WS_URL=ws://localhost:3002/ws \
+            -t remotebridge-web:ci .
