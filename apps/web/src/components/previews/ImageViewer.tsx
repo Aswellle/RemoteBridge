@@ -250,7 +250,7 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
   }, []);
 
   const outerClass = fullscreen
-    ? 'flex flex-col h-screen w-screen fixed inset-0 z-50 bg-background'
+    ? 'flex flex-col h-dvh w-screen fixed inset-0 z-50 bg-background'
     : 'flex flex-col h-full';
 
   const displayedWidth = Math.round(naturalSize.width * scale);

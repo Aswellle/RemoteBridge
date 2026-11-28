@@ -352,7 +352,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
   return (
     <div
       ref={containerRef}
-      className={`relative h-screen w-full bg-black overflow-hidden select-none ${showControls ? 'cursor-default' : 'cursor-none'}`}
+      className={`relative h-dvh w-full bg-black overflow-hidden select-none ${showControls ? 'cursor-default' : 'cursor-none'}`}
       onMouseMove={handleActivity}
     >
       {/* Video element */}

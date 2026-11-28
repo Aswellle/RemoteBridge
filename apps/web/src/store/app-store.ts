@@ -10,6 +10,7 @@ import {
 } from '@remotebridge/shared';
 import api from '@/lib/api';
 import { logger } from '@/lib/logger';
+import { clearRuntimeCaches } from '@/lib/pwa';
 import { getUploadCategoryForFile } from '@/lib/upload-options';
 
 export interface SendFileOptions {
@@ -490,13 +491,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     // 清除 httpOnly cookie（fire-and-forget，失败不影响本地清理）
     api.post('/auth/logout').catch(() => {});
+    // 中止仍在进行的下载；动态导入避免 app-store ↔ download-manager 静态循环依赖
+    void import('@/lib/download-manager')
+      .then(({ cancelAllDownloads }) => cancelAllDownloads())
+      .catch(() => {});
+    // 清除静态资源缓存（PWA service worker），退出会话后不留下共享设备上的旧资源
+    void clearRuntimeCaches();
     get().clearSession();
     set({
       dirEntries: [],
       allowedDirs: [],
       currentPath: null,
       messages: [],
+      unreadCount: 0,
       activeDownloads: [],
+      isLoadingDir: false,
+      wsInstance: null,
     });
   },
 

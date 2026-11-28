@@ -232,10 +232,10 @@ pnpm --filter @remotebridge/<pkg> test:watch
 
 Only the **shared** package enforces coverage thresholds (v8: statements 65, branches 70, functions 80, lines 65). CI runs coverage for shared; server/web/desktop have no coverage gates.
 
-|server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime|130|
-|web|useWebSocket (reconnect, revoke, backoff), stores, preview-threshold, transfer-manager, download-manager, transfer-view, preview-stream, file-browser-view, upload-negotiation, upload-plan|91|
+|server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime, file-tunnel-lifecycle|139|
+|web|useWebSocket (reconnect, revoke, backoff), stores, preview-threshold, transfer-manager, download-manager, transfer-view, preview-stream, file-browser-view, upload-negotiation, upload-plan, share-file, app-store-disconnect|100|
 |desktop|file-server, handlers, path-guard, path-guard-v2, path-guard-symlink, upload-atomic, upload-streaming, upload-quota, upload-conflicts, range-validation, token-manager, file-tunnel, audit-log|144|
-|shared|security, file-tunnel-codec, file-utils, protocol-schemas (V2), range-validation (V2), transfer-manager|157|
+|shared|security, file-tunnel-codec, file-utils, protocol-schemas (V2), range-validation (V2), transfer-manager, transfer-manager-property|193|
 
 Recent fixes covered by tests: PIN atomic consumption (`pin-race.test.ts`), CORS whitelist (`cors-whitelist.test.ts`), upload quota enforcement (`upload-quota.test.ts`), path-guard symlink resolution (`path-guard-symlink.test.ts`), proxy rate limiting (`proxy-ratelimit.test.ts`), clientid validation (`clientid-validation.test.ts`), session lifetime expiry (`session-lifetime.test.ts`).
 ---
@@ -270,6 +270,9 @@ Recent fixes covered by tests: PIN atomic consumption (`pin-race.test.ts`), CORS
 - StrictMode-safe: WS connect must collapse concurrent calls via `connectPromise` dedup.
 - **Preview security (V2):** active content (html/htm/xhtml/svg) must be forced to attachment (`Content-Disposition: attachment; application/octet-stream`), never inline preview. All preview/download responses include `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Preview responses add `Content-Security-Policy: sandbox`.
 - No `middleware.ts` — security headers centralized in `next.config.mjs` via `headers()`.
+- **PWA:** `src/app/manifest.ts` + `public/icons/*` + `public/sw.js`; the service worker caches only same-origin `/_next/static/` and `/icons/` and must never cache `/api/*`, `/proxy/*`, HTML/RSC or cross-origin responses. Registration is production-only (`lib/pwa.ts`, `components/PwaRegistration.tsx`); `store.disconnect()` clears CacheStorage and aborts active downloads.
+- **Web Share:** only for the file the user explicitly opened in `FilePreview`, capped at `SHARE_MAX_BYTES` (25 MB), excluded for partial previews; `lib/share-file.ts` treats AbortError as cancellation, not failure.
+- **Mobile layout:** use `h-dvh` (not `h-screen`) for app shells/full-page preview; preview toolbar labels collapse to icons on small screens.
 
 ### Desktop (Electron 29 + electron-vite)
 

@@ -1,12 +1,14 @@
 'use client';
 
-import { useEffect, useCallback, useRef } from 'react';
+import { useEffect, useCallback, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Download, X, Loader2, AlertTriangle, Image, FileText, FileType, FolderOpen, ExternalLink } from 'lucide-react';
+import { Download, X, Loader2, AlertTriangle, Image, FileText, FileType, FolderOpen, ExternalLink, Share2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { getFileCategory } from '@remotebridge/shared';
 import { usePreview } from '@/hooks/usePreview';
 import { useAppStore } from '@/store/app-store';
+import { canShareFile, mimeTypeForExtension, shareFileData } from '@/lib/share-file';
 import { logger } from '@/lib/logger';
 
 // 按需加载预览组件：同一时间只会渲染其中一个，拆分后非激活类型不进入主 bundle
@@ -23,7 +25,8 @@ interface FilePreviewPageProps {
 }
 
 export default function FilePreview({ filePath, fileName, fileExtension, onClose }: FilePreviewPageProps) {
-  const { previewUrl, rawBytes, category, loading, error, isPartial, requestPreview, clearPreview } = usePreview();
+  const { previewUrl, rawBytes, category, loading, error, isPartial, fileSize, requestPreview, clearPreview } = usePreview();
+  const [sharing, setSharing] = useState(false);
 
   // 判断文件类别（usePreview 返回的 category 来自服务器，本地兜底）
   const localCategory = getFileCategory(fileExtension);
@@ -126,6 +129,40 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
       logger.error('新标签页打开失败:', err);
     }
   }, [filePath, fileName, fileExtension]);
+
+  // 分享只针对用户当前明确打开的文件，且仅在内容已完整加载、大小受限时提供
+  const shareable = !loading && !error && !isPreviewBlocked
+    && localCategory !== 'unknown'
+    && canShareFile(fileSize, isPartial);
+
+  const handleShare = useCallback(async () => {
+    if (sharing) return;
+    setSharing(true);
+    try {
+      let data: ArrayBuffer | null = null;
+      if (rawBytes) {
+        data = rawBytes.slice().buffer;
+      } else if (previewUrl) {
+        data = await (await fetch(previewUrl)).arrayBuffer();
+      }
+      if (!data) return;
+
+      const shared = await shareFileData({
+        fileName,
+        mimeType: mimeTypeForExtension(fileExtension),
+        data,
+      });
+      if (!shared) {
+        toast.info('无法分享文件', { description: '当前浏览器不支持系统分享文件' });
+      }
+    } catch (err) {
+      logger.error('分享文件失败:', err);
+      toast.error('分享失败', { description: '请稍后重试或改用下载' });
+    } finally {
+      setSharing(false);
+    }
+  }, [sharing, rawBytes, previewUrl, fileName, fileExtension]);
+
   const CategoryIcon = effectiveCategory === 'image' ? Image
     : effectiveCategory === 'text' ? FileText
     : effectiveCategory === 'pdf' ? FileType
@@ -153,33 +190,48 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
           onClick={(e: React.MouseEvent) => e.stopPropagation()}
         >
           {/* 标题栏 */}
-          <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+          <div className="flex items-center justify-between px-4 py-3 sm:px-6 sm:py-4 border-b border-border">
             <div className="flex items-center min-w-0">
-              <CategoryIcon className="w-5 h-5 mr-3 text-muted-foreground flex-shrink-0" />
-              <h2 className="text-lg font-semibold text-foreground truncate">{fileName}</h2>
+              <CategoryIcon className="w-5 h-5 mr-2 sm:mr-3 text-muted-foreground flex-shrink-0" />
+              <h2 className="text-base sm:text-lg font-semibold text-foreground truncate">{fileName}</h2>
             </div>
-            <div className="flex items-center space-x-3 flex-shrink-0 ml-4">
+            <div className="flex items-center space-x-2 sm:space-x-3 flex-shrink-0 ml-2 sm:ml-4">
               <button
                 onClick={handleOpenNewTab}
-                className="flex items-center gap-1.5 px-4 py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
+                className="flex items-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
                 title="在新标签页全屏打开"
+                aria-label="在新标签页全屏打开"
               >
                 <ExternalLink className="w-4 h-4" />
-                新标签页打开
+                <span className="hidden sm:inline">新标签页打开</span>
               </button>
+              {shareable && (
+                <button
+                  onClick={handleShare}
+                  disabled={sharing}
+                  className="flex items-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-secondary hover:bg-secondary/80 disabled:opacity-60 text-foreground text-sm rounded-lg transition-colors"
+                  title="分享文件"
+                  aria-label="分享文件"
+                >
+                  {sharing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
+                  <span className="hidden sm:inline">分享</span>
+                </button>
+              )}
               <button
                 onClick={handleDownload}
-                className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-white text-sm rounded-lg transition-colors"
+                className="flex items-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-primary hover:bg-primary/90 text-white text-sm rounded-lg transition-colors"
+                aria-label="下载文件"
               >
                 <Download className="w-4 h-4" />
-                下载
+                <span className="hidden sm:inline">下载</span>
               </button>
               <button
                 onClick={onClose}
-                className="flex items-center gap-1.5 px-4 py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
+                className="flex items-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
+                aria-label="关闭预览"
               >
                 <X className="w-4 h-4" />
-                关闭
+                <span className="hidden sm:inline">关闭</span>
               </button>
             </div>
           </div>

@@ -386,7 +386,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
           </div>
 
           {/* 底部操作 */}
-          <div className="flex items-center justify-between gap-3 px-6 py-4 border-t border-border">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-4 border-t border-border">
             <p className="text-xs text-muted-foreground">
               {skippedFiles.length > 0
                 ? `跳过 ${skippedFiles.length} 个，发送 ${filesToSend.length} 个`

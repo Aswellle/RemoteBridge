@@ -25,7 +25,7 @@ function PreviewContent() {
 
   if (!filePath) {
     return (
-      <div className="flex items-center justify-center h-screen bg-background">
+      <div className="flex items-center justify-center h-dvh bg-background">
         <div className="text-center text-muted-foreground">
           <AlertTriangle className="w-12 h-12 mx-auto mb-3" />
           <p>缺少文件路径参数</p>
@@ -36,7 +36,7 @@ function PreviewContent() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-screen bg-background">
+      <div className="flex items-center justify-center h-dvh bg-background">
         <div className="text-center">
           <Loader2 className="animate-spin h-10 w-10 text-primary mx-auto mb-4" />
           <p className="text-muted-foreground">正在加载 {fileName}...</p>
@@ -55,7 +55,7 @@ function PreviewContent() {
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-screen bg-background">
+      <div className="flex items-center justify-center h-dvh bg-background">
         <div className="text-center text-destructive">
           <AlertTriangle className="w-12 h-12 mx-auto mb-3" />
           <p className="text-lg">{error}</p>
@@ -84,7 +84,7 @@ function PreviewContent() {
       return <PdfViewer url={blobUrl} fileName={fileName} />;
     default:
       return (
-        <div className="flex items-center justify-center h-screen bg-background">
+        <div className="flex items-center justify-center h-dvh bg-background">
           <div className="text-center text-muted-foreground">
             <AlertTriangle className="w-12 h-12 mx-auto mb-3" />
             <p>不支持预览此文件类型</p>
@@ -102,7 +102,7 @@ function PreviewContent() {
 export default function PreviewPage() {
   return (
     <Suspense fallback={
-      <div className="flex items-center justify-center h-screen bg-background">
+      <div className="flex items-center justify-center h-dvh bg-background">
         <Loader2 className="animate-spin h-10 w-10 text-primary" />
       </div>
     }>

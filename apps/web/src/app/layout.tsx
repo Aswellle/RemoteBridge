@@ -1,10 +1,30 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Toaster } from 'sonner';
+import PwaRegistration from '@/components/PwaRegistration';
 import './globals.css';
 
 export const metadata: Metadata = {
   title: 'RemoteBridge - 远程文件桥接系统',
   description: '安全地从任何设备访问您的电脑文件',
+  applicationName: 'RemoteBridge',
+  manifest: '/manifest.webmanifest',
+  icons: {
+    icon: [
+      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    apple: '/icons/apple-touch-icon.png',
+  },
+  appleWebApp: {
+    capable: true,
+    title: 'RemoteBridge',
+    statusBarStyle: 'black-translucent',
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: '#0B1220',
+  viewportFit: 'cover',
 };
 
 export default function RootLayout({
@@ -21,6 +41,7 @@ export default function RootLayout({
       </head>
       <body>
         {children}
+        <PwaRegistration />
         <Toaster richColors position="top-right" />
       </body>
     </html>

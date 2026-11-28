@@ -218,7 +218,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   };
 
   return (
-    <div className="flex h-screen bg-background text-foreground overflow-hidden">
+    <div className="flex h-dvh bg-background text-foreground overflow-hidden">
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex w-64 bg-card border-r border-border flex-col flex-shrink-0">
         <SidebarContent
