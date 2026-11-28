@@ -330,4 +330,78 @@ describe('V2 Upload Quota (PH1 / SEC-H1)', () => {
       await cancelHandler!({ uploadId: `uid-per-session-${i}`, reason: 'test_end' });
     }
   });
+
+  it('aborts only the disconnecting client\'s uploads on CLIENT_LEFT', async () => {
+    const startHandler = jsonHandlers.get(WSMessageType.UPLOAD_START);
+    const leftHandler = jsonHandlers.get(WSMessageType.CLIENT_LEFT);
+
+    for (const clientId of ['leaving-client', 'staying-client']) {
+      await startHandler!({
+        uploadId: `uid-left-${clientId}`,
+        fileName: 'f.txt',
+        mimeType: 'text/plain',
+        category: 'documents',
+        totalSize: 1000,
+        clientId,
+        sessionId: `session-${clientId}`,
+      });
+    }
+
+    await leftHandler!({ clientId: 'leaving-client', timestamp: Date.now() });
+    // abortUploadTransfer 在 unlink 之后才发送错误消息
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const leftErrors = sentMessages.filter(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.uploadId === 'uid-left-leaving-client',
+    );
+    expect(leftErrors).toHaveLength(1);
+    expect(leftErrors[0].payload.code).toBe('CANCELLED');
+
+    const stayingErrors = sentMessages.filter(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.uploadId === 'uid-left-staying-client',
+    );
+    expect(stayingErrors).toHaveLength(0);
+
+    // 槽位已释放：同一客户端可以立即重新开始上传
+    await startHandler!({
+      uploadId: 'uid-left-retry',
+      fileName: 'f.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      totalSize: 1000,
+      clientId: 'leaving-client',
+      sessionId: 'session-leaving-client',
+    });
+    expect(sentMessages.filter(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.uploadId === 'uid-left-retry',
+    )).toHaveLength(0);
+  });
+
+  it('aborts session uploads when SESSION_REVOKED arrives', async () => {
+    const startHandler = jsonHandlers.get(WSMessageType.UPLOAD_START);
+    const revokedHandler = jsonHandlers.get(WSMessageType.SESSION_REVOKED);
+
+    await startHandler!({
+      uploadId: 'uid-revoked',
+      fileName: 'f.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      totalSize: 1000,
+      clientId: 'c1',
+      sessionId: 'revoked-session',
+    });
+
+    await revokedHandler!({
+      sessionId: 'revoked-session',
+      reason: 'revoked_by_host',
+      timestamp: Date.now(),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const errors = sentMessages.filter(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.uploadId === 'uid-revoked',
+    );
+    expect(errors).toHaveLength(1);
+    expect(errors[0].payload.code).toBe('CANCELLED');
+  });
 });
