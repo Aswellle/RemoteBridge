@@ -121,7 +121,7 @@ Browser side hand-builds the same layout with `DataView` (no `Buffer` in browser
   store/app-store.ts      Zustand store (AppState) — central client state machine (actively used)
   store/slices/           P1-09 split stores: session, file, preview, message, transfer
   hooks/useWebSocket.ts   WS manager singleton (ticket connect, 401→refresh→retry, close-code handling)
-  hooks/useFileStream.ts  file streaming hook
+  hooks/useFileStream.ts  full-page preview via /proxy/preview (cookie auth; no second WS)
   hooks/usePreview.ts     file preview via proxy Blob URL (Range for >50MB)
   lib/api.ts              axios REST client (withCredentials, 401 deduped refresh)
   lib/download-manager.ts HTTP Range / resume downloader (sole RESP_DOWNLOAD_* consumer)

@@ -44,7 +44,9 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
-
+- **全页预览改为经 Relay 代理获取**：此前预览页自行建立同 clientId 的 WebSocket，
+  会覆盖主页面的连接，且 Relay 不向客户端转发文件隧道帧，预览无法完成。现在使用
+  cookie 鉴权的 `/proxy/preview` 流式响应，校验声明字节数后生成 Blob URL
 - **CI 在 Node 20 下失败**：`local-relay.ts` 的端口探测使用了 `Promise.withResolvers`，
   该 API 需要 Node ≥22（V8 ≥12.4），而仓库 `engines` 为 `>=20`、CI 使用 `node-version: 20`，
   导致 `local-relay-probe` 4 个用例全挂（失败同时把 `starting` 标志永久置位，连带
