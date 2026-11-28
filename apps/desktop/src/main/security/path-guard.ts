@@ -1,7 +1,6 @@
 import path from 'path';
 import os from 'os';
 import { realpathSync } from 'fs';
-import fs from 'node:fs/promises';
 import { getBlockedDirsForPlatform } from '@remotebridge/shared';
 import type { PathValidationResult } from '@remotebridge/shared';
 import log from '../logger';

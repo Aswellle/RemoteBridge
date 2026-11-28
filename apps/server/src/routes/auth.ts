@@ -4,7 +4,7 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { db } from '../db/client';
 import { hosts, sessions, securityLogs } from '../db/schema';
 import { eq, and, gt, isNull, ne, or } from 'drizzle-orm';
-import { generatePinWithHash, isValidPinFormat, verifyPin } from '../utils/pin';
+import { generatePinWithHash, isValidPinFormat } from '../utils/pin';
 import { computePinHmac } from '../utils/pin';
 import { compare } from '@node-rs/bcrypt';
 
@@ -14,7 +14,7 @@ import { sendWSMessage } from '../ws/relay';
 import { cancelTransfersBySession, getSessionTransferIds } from '../ws/file-tunnel';
 import { isHostOnline, getHostSocket } from '../ws/connection-registry';
 import { issueTicket } from '../ws/tickets';
-import { RATE_LIMIT_CONFIG, JWT_CONFIG, WSMessageType } from '@remotebridge/shared';
+import { RATE_LIMIT_CONFIG, WSMessageType } from '@remotebridge/shared';
 import type { ApiResponse, RegisterHostRequest, GeneratePinResponse, ConnectRequest, ConnectResponse } from '@remotebridge/shared';
 const isProd = process.env.NODE_ENV === 'production';
 

@@ -1,10 +1,10 @@
-import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { FastifyInstance } from 'fastify';
 import { db } from '../db/client';
 import { hosts, sessions } from '../db/schema';
 import { eq, and, isNull } from 'drizzle-orm';
 import { extractTokenFromHeader, verifyAccessToken, verifyHostToken } from '../utils/jwt';
 import { isHostOnline, isClientOnline, getClientVersion } from '../ws/connection-registry';
-import type { ApiResponse, HostInfo, ClientInfo, SessionInfo } from '@remotebridge/shared';
+import type { ApiResponse, HostInfo, ClientInfo } from '@remotebridge/shared';
 
 // ===== Host 信息路由 =====
 export async function hostsRoutes(fastify: FastifyInstance): Promise<void> {

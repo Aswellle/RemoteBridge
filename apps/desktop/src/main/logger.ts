@@ -29,7 +29,7 @@ if (origConsoleTransport && typeof origConsoleTransport === 'object') {
 }
 
 // 同时捕获 process.stdout/stderr 的 EPIPE，双重保险
-const safeWrite = (orig: Function) => function (this: any, chunk: any, encoding: any, callback: any) {
+const safeWrite = (orig: (...args: any[]) => any) => function (this: any, chunk: any, encoding: any, callback: any) {
   try {
     return orig.call(this, chunk, encoding, (err: any) => {
       if (err?.code === 'EPIPE') {

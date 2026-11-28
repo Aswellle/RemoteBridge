@@ -340,7 +340,7 @@ export function getLocalRelayState() {
 
 // ===== IPC registration =====
 
-export function registerLocalRelayHandlers(getMainWindow: () => BrowserWindow | null): void {
+export function registerLocalRelayHandlers(_getMainWindow: () => BrowserWindow | null): void {
   ipcMain.handle('relay-local:start', (_, port?: number) => {
     const p = typeof port === 'number' ? port : config.getLocalRelayPort();
     return startLocalRelay(p);

@@ -4,7 +4,6 @@
  */
 
 import path from 'path';
-import os from 'os';
 
 // fs 仅在 Node 端用于 realpathSync（解析符号链接真实路径）。
 // shared 包同时被浏览器端（web）消费，静态 import 会令 webpack 构建失败，

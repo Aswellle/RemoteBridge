@@ -1,7 +1,6 @@
 import WebSocket from 'ws';
 import { nanoid } from 'nanoid';
 import { WSMessage, WSMessageType } from '@remotebridge/shared';
-import { app, BrowserWindow } from 'electron';
 import log from '../logger';
 
 // ===== Relay 客户端配置 =====

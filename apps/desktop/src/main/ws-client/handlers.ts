@@ -1,8 +1,7 @@
-import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream, type WriteStream } from 'node:fs';
 import { open as fsOpen, copyFile, mkdir, rename, unlink } from 'node:fs/promises';
-import { WSMessageType, UploadCategory, FileCategory, decodeUploadChunkFrame } from '@remotebridge/shared';
+import { WSMessageType, UploadCategory, decodeUploadChunkFrame } from '@remotebridge/shared';
 import type {
   ClientJoinedPayload,
   ClientLeftPayload,

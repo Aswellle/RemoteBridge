@@ -2,7 +2,6 @@ import { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
 import { WSMessage, WSMessageType } from '@remotebridge/shared';
 import {
-  ConnectionMeta,
   getHostSocket,
   getClientSocket,
   getClientHost,

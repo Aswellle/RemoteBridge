@@ -1,5 +1,4 @@
 import { WSMessage, WSMessageType, TransferState } from '@remotebridge/shared';
-import type { TransferRecord } from '@remotebridge/shared';
 import { db } from '../db/client';
 import { securityLogs } from '../db/schema';
 import { randomUUID } from 'node:crypto';
