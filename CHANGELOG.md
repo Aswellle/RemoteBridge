@@ -10,6 +10,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **上传完整性校验**：Web 端在发送前按 256KB 分块计算整份文件 SHA-256（shared 新增
+  纯 TS 增量实现，不额外缓冲整份文件），通过 `UPLOAD_START.integrity` 声明；Host
+  按实际写入顺序累计摘要，在关闭临时文件之后、任何 rename 之前比对，不匹配时删除
+  临时文件、不触碰目标文件并返回 `HASH_MISMATCH`。未声明完整性的旧客户端保持原行为；
+  Web 与 Host 共用 `MAX_UPLOAD_FILE_BYTES`（100MB），超大文件在哈希前即被拒绝
 - **文件批量下载**：文件列表新增勾选（仅文件、最多 20 个）、本页全选与「下载选中」，
   每个文件各走一次真实下载授权并进入传输中心；切换目录或列表刷新时清空选择
 - **Refresh token 轮换与重放检测**：`sessions` 新增 `refresh_version`/`refresh_rotated_at`，
