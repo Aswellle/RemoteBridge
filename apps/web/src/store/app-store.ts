@@ -17,6 +17,13 @@ import { getUploadCategoryForFile } from '@/lib/upload-options';
 import { FileTooLargeError, hashFileSha256 } from '@/lib/file-hash';
 import { requestUploadResume } from '@/lib/upload-negotiation';
 import { clearRetryableUploads, rememberRetryableUpload, takeRetryableUpload } from '@/lib/upload-retry';
+import {
+  clearPersistedUploads,
+  loadPersistedUploads,
+  matchesPersistedUpload,
+  persistPendingUpload,
+  removePersistedUpload,
+} from '@/lib/upload-resume-store';
 
 export interface SendFileOptions {
   /** 保存到 Host 的哪个配置目录；缺省按文件类型 */
@@ -188,6 +195,8 @@ export interface AppState {
   resumePendingUploads: () => void;
   /** 用失败时保留的 File 重新发起一次上传；没有可重试文件时返回 false */
   retryUpload: (uploadId: string) => boolean;
+  /** 页面刷新后，用用户重新选择的文件恢复暂停的上传 */
+  resumePersistedUpload: (uploadId: string, file: File) => { ok: boolean; reason?: string };
   connect: (pin: string, clientLabel: string) => Promise<void>;
   disconnect: () => void;
   listAllowed: () => void;
@@ -221,11 +230,17 @@ export function pendingUploadCountForTests(): number {
 /** ACK/ERROR 到达后释放 File 引用 */
 export function finishPendingUpload(uploadId: string): void {
   pendingUploads.delete(uploadId);
+  removePersistedUpload(uploadId);
 }
 
 /** 用户取消后释放 File 引用（Host 侧暂停文件由 TTL 或重连后的取消清理） */
 export function cancelPendingUpload(uploadId: string): void {
   pendingUploads.delete(uploadId);
+  removePersistedUpload(uploadId);
+}
+
+export function hasPendingUpload(uploadId: string): boolean {
+  return pendingUploads.has(uploadId);
 }
 
 /**
@@ -234,6 +249,7 @@ export function cancelPendingUpload(uploadId: string): void {
  */
 export function movePendingUploadToRetry(uploadId: string): void {
   const pending = pendingUploads.get(uploadId);
+  removePersistedUpload(uploadId);
   if (!pending) return;
   pendingUploads.delete(uploadId);
   rememberRetryableUpload(uploadId, pending.file, pending.options);
@@ -241,6 +257,7 @@ export function movePendingUploadToRetry(uploadId: string): void {
 
 export function clearPendingUploads(): void {
   pendingUploads.clear();
+  clearPersistedUploads();
 }
 
 function markUploadPaused(uploadId: string): void {
@@ -605,6 +622,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       pending.started = true;
       pending.socket = currentWs;
     }
+    // 页面刷新会丢掉 File；保存元数据，刷新后用户重新选择同一文件即可续传
+    persistPendingUpload({
+      uploadId,
+      fileName: file.name,
+      fileSize: file.size,
+      mimeType: file.type || 'application/octet-stream',
+      category,
+      ...(options?.targetCategory ? { targetCategory: options.targetCategory } : {}),
+      conflictPolicy: options?.conflictPolicy ?? 'rename',
+      digest,
+      sessionId: sessionId || '',
+      createdAt: Date.now(),
+    });
 
     try {
       const result = await streamUpload(uploadId, file, currentWs, 0, 0, sessionId);
@@ -662,7 +692,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               uploadProgress: 100,
               savedPath: info.savedPath,
             });
-            pendingUploads.delete(uploadId);
+            finishPendingUpload(uploadId);
             return;
           }
           if (info.status === 'skipped') {
@@ -670,7 +700,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               uploadStatus: 'skipped',
               uploadError: '同名文件已存在，已跳过',
             });
-            pendingUploads.delete(uploadId);
+            finishPendingUpload(uploadId);
             return;
           }
 
@@ -737,6 +767,52 @@ export const useAppStore = create<AppState>((set, get) => ({
     // 新一次上传会生成新的 uploadId；旧消息保留失败结果
     void get().sendFile(entry.file, entry.options);
     return true;
+  },
+
+  resumePersistedUpload: (uploadId, file) => {
+    if (pendingUploads.has(uploadId)) {
+      return { ok: false, reason: '该上传正在恢复中' };
+    }
+    const record = loadPersistedUploads(get().sessionId).find((r) => r.uploadId === uploadId);
+    if (!record) {
+      return { ok: false, reason: '找不到待恢复的上传记录' };
+    }
+    if (!matchesPersistedUpload(record, file)) {
+      return { ok: false, reason: '选择的文件与待恢复记录不一致（名称或大小不同）' };
+    }
+
+    // 刷新后本地占位消息已丢失；补一条暂停消息，自动续传逻辑依赖它
+    if (!get().messages.some((m) => m.uploadId === uploadId)) {
+      get().addMessage({
+        id: crypto.randomUUID(),
+        content: record.fileName,
+        direction: 'client_to_host',
+        type: 'file',
+        timestamp: record.createdAt,
+        uploadId,
+        fileName: record.fileName,
+        fileSize: record.fileSize,
+        mimeType: record.mimeType,
+        uploadStatus: 'paused',
+        uploadProgress: 0,
+      });
+    }
+
+    pendingUploads.set(uploadId, {
+      file,
+      options: {
+        ...(record.targetCategory ? { targetCategory: record.targetCategory } : {}),
+        ...(record.conflictPolicy ? { conflictPolicy: record.conflictPolicy } : {}),
+      },
+      started: true,
+      socket: null,
+      resuming: false,
+    });
+
+    if (get().wsInstance?.readyState === WebSocket.OPEN) {
+      get().resumePendingUploads();
+    }
+    return { ok: true };
   },
 
   connect: async (pin, clientLabel) => {

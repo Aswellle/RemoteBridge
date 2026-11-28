@@ -8,6 +8,7 @@ import { LayoutDashboard, FolderOpen, MessageSquare, ShieldCheck, Settings, Menu
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { initTheme } from '@/lib/theme';
+import { ResumeUploadsPrompt } from '@/components/ResumeUploadsPrompt';
 
 const NAV_ITEMS = [
   { href: '/dashboard', label: '概览', icon: LayoutDashboard, exact: true },
@@ -282,7 +283,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </AnimatePresence>
 
       {/* 主内容区 */}
-      <main className="flex-1 min-w-0 overflow-auto">{children}</main>
+      <main className="flex-1 min-w-0 overflow-auto">
+        <ResumeUploadsPrompt />
+        {children}
+      </main>
     </div>
   );
 }
