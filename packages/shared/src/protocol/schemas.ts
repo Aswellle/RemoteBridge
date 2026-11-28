@@ -62,6 +62,8 @@ const LIMITS = {
   token: 4096,
   base64: 4 * 1024 * 1024,
   entries: 10_000,
+  etag: 256,
+  httpDate: 64,
   futureSkewMs: 24 * 60 * 60 * 1000,
 } as const;
 
@@ -450,6 +452,8 @@ function validateRespDownloadReadyPayload(payload: unknown): RespDownloadReadyPa
     fileSize: asNonNegativeInt(p.fileSize, 'fileSize', Number.MAX_SAFE_INTEGER),
     expiresAt: asNonNegativeInt(p.expiresAt, 'expiresAt', Number.MAX_SAFE_INTEGER),
     resourceId: asOptionalNonEmptyString(p.resourceId, 'resourceId'),
+    etag: asOptionalNonEmptyString(p.etag, 'etag', LIMITS.etag),
+    lastModified: asOptionalNonEmptyString(p.lastModified, 'lastModified', LIMITS.httpDate),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
     sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
@@ -804,6 +808,37 @@ export function validateRangeAgainstSize(
   if (range.start >= fileSize) return 'start >= fileSize';
   if (range.end != null && range.end >= fileSize) return 'end >= fileSize';
   return null;
+}
+
+/**
+ * RFC 9110 §13.1.5 If-Range evaluation.
+ *
+ * Returns true only when the supplied validator provably identifies the same
+ * file version as the current response. A missing or weak validator returns
+ * false so the caller ignores the Range header and sends the full body
+ * instead of splicing bytes from two different file versions together.
+ */
+export function shouldHonorIfRange(
+  ifRange: string | undefined,
+  etag: string | undefined,
+  lastModified: string | undefined,
+): boolean {
+  if (!ifRange) return true;
+  const validator = ifRange.trim();
+  if (!validator) return false;
+
+  // If-Range requires strong comparison; weak validators never match.
+  if (validator.startsWith('W/')) return false;
+
+  if (validator.startsWith('"')) {
+    return etag !== undefined && etag === validator;
+  }
+
+  // HTTP-date form: Last-Modified must denote the same instant.
+  if (!lastModified) return false;
+  const requested = Date.parse(validator);
+  const current = Date.parse(lastModified);
+  return Number.isFinite(requested) && Number.isFinite(current) && requested === current;
 }
 
 export { TransferState };

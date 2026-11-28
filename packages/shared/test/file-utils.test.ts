@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildFileEtag,
   getFileCategory,
   isPreviewableFile,
   formatFileSize,
@@ -79,5 +80,21 @@ describe('getFileName / getParentPath', () => {
   it('extracts the parent path', () => {
     expect(getParentPath('/home/user/docs/report.pdf')).toBe('/home/user/docs');
     expect(getParentPath('report.pdf')).toBeNull();
+  });
+});
+
+describe('buildFileEtag', () => {
+  it('combines size and millisecond mtime into a strong validator', () => {
+    expect(buildFileEtag(1024, 1770000000000)).toBe('"1024-1770000000000"');
+  });
+
+  it('truncates sub-millisecond noise so unchanged files keep the same tag', () => {
+    expect(buildFileEtag(1024, 1770000000000.4)).toBe(buildFileEtag(1024, 1770000000000.9));
+  });
+
+  it('changes when size or mtime changes', () => {
+    const base = buildFileEtag(1024, 1770000000000);
+    expect(buildFileEtag(1025, 1770000000000)).not.toBe(base);
+    expect(buildFileEtag(1024, 1770000000001)).not.toBe(base);
   });
 });

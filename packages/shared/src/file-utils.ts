@@ -79,6 +79,17 @@ export function getFileExtension(fileName: string): string {
   return match ? match[1].toLowerCase() : '';
 }
 
+/**
+ * Build a strong ETag from the file identity the transfer layer already has.
+ * Size + millisecond mtime is the same validator the local file server uses,
+ * so a download issued through the WS tunnel and one served over HTTP agree.
+ * Millisecond precision is intentional: sub-millisecond noise would make the
+ * validator differ between stat calls for an unchanged file.
+ */
+export function buildFileEtag(size: number, mtimeMs: number): string {
+  return `"${size}-${Math.floor(mtimeMs)}"`;
+}
+
 // ===== 时间格式化 =====
 export function formatRelativeTime(timestamp: number): string {
   const now = Date.now();
