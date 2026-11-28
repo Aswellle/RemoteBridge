@@ -44,6 +44,8 @@ const resumeStates = new Map<string, ResumeState>();
 const settledDownloads = new Set<string>();
 const MAX_RESUME_ATTEMPTS = 2;
 const RESUME_TIMEOUT_MS = 15_000;
+// Relay 生成的资源句柄；只接受 URL 安全字符，避免把不受信任的字符串拼进请求 URL
+const RESOURCE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 function clearResumeState(downloadId: string): void {
   const state = resumeStates.get(downloadId);
@@ -136,8 +138,8 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
     return;
   }
 
-  if (!payload.resourceId) {
-    failDownload(download.id, '服务器响应缺少 resourceId');
+  if (!payload.resourceId || !RESOURCE_ID_PATTERN.test(payload.resourceId)) {
+    failDownload(download.id, '服务器响应缺少有效的 resourceId');
     return;
   }
 
@@ -177,7 +179,7 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
   state.lastModified = payload.lastModified;
   resumeStates.set(download.id, state);
 
-  const proxyUrl = `${RELAY_API_BASE}/proxy/resource/${payload.resourceId}`;
+  const proxyUrl = `${RELAY_API_BASE}/proxy/resource/${encodeURIComponent(payload.resourceId)}`;
 
   try {
     await streamDownload(proxyUrl, state, download.id, controller.signal);

@@ -255,6 +255,17 @@ describe('download-manager — conditional Range resume', () => {
     expect(savedBlobs).toHaveLength(0);
   });
 
+  it('rejects a resourceId that is not a plain token', async () => {
+    seedDownload('d-bad-resource');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await handleDownloadReady(ready('d-bad-resource', { resourceId: '../evil' }) as never);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(download('d-bad-resource')?.status).toBe('error');
+  });
+
   it('treats 416 after all bytes arrived as a completed download', async () => {
     seedDownload('d-416');
     const fetchMock = vi.fn()
