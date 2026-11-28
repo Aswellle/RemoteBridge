@@ -184,6 +184,57 @@ describe('Relay 全链路路由 (P1-14)', () => {
 
     const progress = await progressResponse;
     expect(progress.payload).toMatchObject({ uploadId: 'uid-1', receivedBytes: 4, totalSize: 10 });
+
+    const resumeCommand = waitForMessage(
+      hostWs,
+      (m) => m.type === 'CMD_UPLOAD_RESUME',
+      5000,
+      'CMD_UPLOAD_RESUME 未转发到 Host',
+    );
+    clientWs.send(
+      JSON.stringify({
+        id: 'ul-resume-1',
+        type: 'CMD_UPLOAD_RESUME',
+        payload: { uploadId: 'uid-1' },
+        timestamp: Date.now(),
+        sessionId: session.sessionId,
+      }),
+    );
+
+    const resumeCmd = await resumeCommand;
+    expect(resumeCmd.payload.uploadId).toBe('uid-1');
+    expect(resumeCmd.payload.clientId).toBe(session.clientId);
+
+    const resumeResponse = waitForMessage(
+      clientWs,
+      (m) => m.type === 'RESP_UPLOAD_RESUME',
+      5000,
+      'RESP_UPLOAD_RESUME 未路由回 Client',
+    );
+    hostWs.send(
+      JSON.stringify({
+        id: 'ul-resume-resp-1',
+        type: 'RESP_UPLOAD_RESUME',
+        sessionId: resumeCmd.payload.sessionId,
+        payload: {
+          uploadId: 'uid-1',
+          receivedBytes: 4,
+          nextSeq: 1,
+          totalSize: 10,
+          clientId: resumeCmd.payload.clientId,
+          sessionId: resumeCmd.payload.sessionId,
+        },
+        timestamp: Date.now(),
+      }),
+    );
+
+    const resumed = await resumeResponse;
+    expect(resumed.payload).toMatchObject({
+      uploadId: 'uid-1',
+      receivedBytes: 4,
+      nextSeq: 1,
+      totalSize: 10,
+    });
   });
 
   it('会话吊销即时生效：Client 收到 SESSION_REVOKED 并被关闭 (4003)', async () => {
