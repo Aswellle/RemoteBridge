@@ -2,6 +2,7 @@ import Fastify, { FastifyRequest, FastifyReply } from 'fastify';
 import { open } from 'fs/promises';
 import type { FileHandle } from 'fs/promises';
 import path from 'path';
+import { parseRangeHeader, validateRangeAgainstSize } from '@remotebridge/shared';
 import { validateDownloadToken, markTokenUsed } from './token-manager';
 import { validatePath, validatePathTOCTOU } from '../security/path-guard';
 import { db } from '../db/client';
@@ -143,17 +144,16 @@ export async function startFileServer(): Promise<number> {
       reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`);
       reply.header('Accept-Ranges', 'bytes');
       if (rangeHeader) {
-        // Range 请求（断点续传）
-        const parts = rangeHeader.replace(/bytes=/, '').split('-');
-        const start = parseInt(parts[0], 10);
-        const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
-        // PR-04: 严格 Range 校验 — 起点 >= fileSize 也必须 416
-        if (isNaN(start) || isNaN(end) || start < 0 || start >= stat.size || end >= stat.size || start > end) {
+        // Range 请求（断点续传）：统一使用 shared 解析，语义与 Relay 代理一致
+        const range = parseRangeHeader(rangeHeader);
+        if (!range || validateRangeAgainstSize(range, stat.size)) {
           await handle.close();
           reply.code(416);
           reply.header('Content-Range', `bytes */${stat.size}`);
-          return reply.send({ error: "Invalid Range header" });
+          return reply.send({ error: 'Invalid Range header' });
         }
+        const start = range.start;
+        const end = range.end ?? stat.size - 1;
         const chunkSize = end - start + 1;
 
         reply.code(206);
@@ -249,16 +249,16 @@ export async function startFileServer(): Promise<number> {
       const rangeHeader = request.headers.range;
       // 6. 支持 Range 请求（用于大文本文件分段加载）
       if (rangeHeader) {
-        const parts = rangeHeader.replace(/bytes=/, '').split('-');
-        const start = parseInt(parts[0], 10);
-        const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
-        // PR-04: 严格 Range 校验 — 起点 >= fileSize 也必须 416
-        if (isNaN(start) || isNaN(end) || start < 0 || start >= stat.size || end >= stat.size || start > end) {
+        // Range 请求：统一使用 shared 解析，语义与 Relay 代理一致
+        const range = parseRangeHeader(rangeHeader);
+        if (!range || validateRangeAgainstSize(range, stat.size)) {
           await handle.close();
           reply.code(416);
           reply.header('Content-Range', `bytes */${stat.size}`);
-          return reply.send({ error: "Invalid Range header" });
+          return reply.send({ error: 'Invalid Range header' });
         }
+        const start = range.start;
+        const end = range.end ?? stat.size - 1;
         const chunkSize = end - start + 1;
 
         reply.code(206);

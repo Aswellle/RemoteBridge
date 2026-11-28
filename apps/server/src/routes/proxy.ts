@@ -9,7 +9,7 @@ import { getHostSocket } from '../ws/connection-registry';
 import { waitForHostResponse } from '../ws/pending-requests';
 import { beginFileTransfer, endFileTransfer, cancelFileTransfer } from '../ws/file-tunnel';
 import type { NormalizedFileChunk } from '../ws/file-tunnel';
-import { WSMessageType } from '@remotebridge/shared';
+import { WSMessageType, parseRangeHeader, validateRangeAgainstSize } from '@remotebridge/shared';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 // reply.hijack() 之后 @fastify/cors 的钩子不再执行，流式响应必须手动补 CORS 头，
@@ -19,29 +19,8 @@ import { resourceRegistry } from './resource-registry';
 type ProxyRequest = FastifyRequest<{ Params: { sessionId: string }; Querystring: { filePath: string } }>;
 
 // ===== Range 头解析（PR-04: 严格 Range 语义） =====
-
-/** 仅做语法解析，不校验可满足性。返回 null=无 Range 头；返回 'invalid'=语法错误或 end<start */
-function parseRangeHeader(rangeHeader: string | undefined): { start: number; end?: number } | null | 'invalid' {
-  if (!rangeHeader) return null;
-  const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim());
-  if (!match) return 'invalid';
-  const start = parseInt(match[1], 10);
-  const end = match[2] ? parseInt(match[2], 10) : undefined;
-  if (end != null && end < start) return 'invalid';
-  return { start, end };
-}
-
-/** 在已知 fileSize 后校验 Range 的可满足性；返回 null 表示可满足，否则返回 416 错误消息 */
-function validateRangeAgainstSize(
-  range: { start: number; end?: number },
-  fileSize: number,
-): string | null {
-  if (fileSize === 0) return 'empty file';
-  if (range.start >= fileSize) return 'start >= fileSize';
-  // end 超过 fileSize-1 时，按 HTTP 规范应返回 416（不 silent clamp）
-  if (range.end != null && range.end >= fileSize) return 'end >= fileSize';
-  return null;
-}
+// 语法解析与可满足性校验统一复用 @remotebridge/shared，避免 Proxy / Host
+// 各自实现导致行为漂移；parseRangeHeader 返回 null 表示语法非法。
 
 // ===== 经 WS 隧道从 Host 拉取文件并流式写入 HTTP 响应 =====
 // Host 的文件服务器只监听 127.0.0.1，Relay 跨 NAT 无法 HTTP 直连——
@@ -77,7 +56,7 @@ async function tunnelFromHost(
   const corsHdrs = corsHeadersFor(origin);
   const transferId = randomUUID();
 
-  if (range === 'invalid') {
+  if (rangeHeader && !range) {
     reply.code(416)
       .header('Accept-Ranges', 'bytes')
       .header('Content-Type', 'application/json; charset=utf-8')

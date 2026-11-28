@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import type { FileHandle } from 'fs/promises';
 import path from 'path';
-import { WSMessageType, encodeFileChunkFrame } from '@remotebridge/shared';
+import { WSMessageType, encodeFileChunkFrame, validateRangeAgainstSize } from '@remotebridge/shared';
 import type { CmdFetchFilePayload, CmdCancelTransferPayload } from '@remotebridge/shared';
 import { getRelayClient } from './client';
 import db from '../db/client';
@@ -127,26 +127,19 @@ export function setupFileTunnelHandler(): void {
       }
       const totalSize = stat.size;
 
-      // PR-04: Strict range validation — reject unsatisfiable ranges instead of clamping
-      // end < start → 416 (PR-04 RB-P0-04)
-      if (rangeStart != null && rangeEnd != null && rangeEnd < rangeStart) {
-        sendError('INVALID_RANGE', 'Range end < start');
-        cleanup();
-        return;
-      }
-      if (rangeStart != null && rangeStart >= 0 && rangeStart < totalSize) {
-        // valid start
-      } else if (rangeStart != null) {
-        sendError('INVALID_RANGE', 'Range start >= fileSize');
-        cleanup();
-        return;
-      }
-      if (rangeEnd != null && rangeEnd >= (rangeStart ?? 0) && rangeEnd < totalSize) {
-        // valid end
-      } else if (rangeEnd != null && rangeEnd >= totalSize) {
-        sendError('INVALID_RANGE', 'Range end >= fileSize');
-        cleanup();
-        return;
+      // Range 校验统一复用 shared，与 Relay 代理/本地文件服务器保持同一组边界语义
+      if (rangeStart != null || rangeEnd != null) {
+        const range = { start: rangeStart ?? 0, end: rangeEnd };
+        if (range.start < 0 || (range.end != null && range.end < range.start)) {
+          sendError('INVALID_RANGE', 'Range end < start');
+          cleanup();
+          return;
+        }
+        if (validateRangeAgainstSize(range, totalSize)) {
+          sendError('INVALID_RANGE', 'Range 超出文件大小');
+          cleanup();
+          return;
+        }
       }
 
       const start = rangeStart != null ? rangeStart : 0;
