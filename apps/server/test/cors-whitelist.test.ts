@@ -9,6 +9,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { API_BASE } from './helpers';
+import { corsHeadersFor } from '../src/utils/cors';
 
 // 把 fetch 的 Headers 转成普通对象，便于断言
 function headersToObj(headers: Headers): Record<string, string | null> {
@@ -61,6 +62,28 @@ describe('CORS 来源白名单 (TST-CORS)', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.status).toBe('ok');
+  });
+
+  it('预检允许 If-Range，并暴露 Range/ETag 响应头供续传读取', async () => {
+    const res = await fetch(`${API_BASE}/proxy/resource/probe`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://localhost:3000',
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'if-range,range',
+      },
+    });
+    const h = headersToObj(res.headers);
+    expect(h['access-control-allow-headers']?.toLowerCase()).toContain('if-range');
+    expect(h['access-control-expose-headers']?.toLowerCase()).toContain('content-range');
+    expect(h['access-control-expose-headers']?.toLowerCase()).toContain('etag');
+  });
+
+  it('hijack 隧道响应手动补头时同样暴露续传所需响应头', () => {
+    const headers = corsHeadersFor('http://localhost:3000');
+    expect(headers['Access-Control-Expose-Headers']).toContain('Content-Range');
+    expect(headers['Access-Control-Expose-Headers']).toContain('ETag');
+    expect(headers['Access-Control-Allow-Credentials']).toBe('true');
   });
 
   it('API 路由同样遵循白名单（带鉴权头的预检/实际请求）', async () => {

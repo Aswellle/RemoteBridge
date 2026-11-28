@@ -18,6 +18,17 @@ function validateOrigin(origin: string | undefined): boolean {
   return ALLOWED_ORIGINS.includes(origin);
 }
 
+// 浏览器默认只暴露少数安全响应头；断点续传需要读取 Content-Range/ETag，
+// 且 If-Range 不是可安全发送的请求头，必须由预检允许
+const EXPOSED_HEADERS = [
+  'Content-Range',
+  'Content-Length',
+  'Content-Disposition',
+  'Accept-Ranges',
+  'ETag',
+  'Last-Modified',
+];
+
 export const CORS_OPTIONS: FastifyCorsOptions = {
   origin: (origin, cb) => {
     if (!origin) return cb(null, true);
@@ -25,6 +36,7 @@ export const CORS_OPTIONS: FastifyCorsOptions = {
     return cb(new Error('Not allowed by CORS'), false);
   },
   credentials: true,
+  exposedHeaders: EXPOSED_HEADERS,
 };
 
 // 为接管（hijack）的原始响应手动生成 CORS 头；来源不在白名单时返回空对象
@@ -36,6 +48,7 @@ export function corsHeadersFor(origin: string | undefined): Record<string, strin
     return {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Expose-Headers': EXPOSED_HEADERS.join(', '),
       'Vary': 'Origin',
     };
   }
