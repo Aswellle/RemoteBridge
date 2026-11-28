@@ -60,6 +60,8 @@ CMD_FETCH_FILE → TRANSFER_ACCEPTED → STREAMING → COMPLETED
 
 Key invariants:
 - Each transfer has a unique `transferId` and explicit `TransferState` (PENDING → ACCEPTED → STREAMING → COMPLETED | FAILED | CANCELLED)
+- Terminal states are irreversible: `BaseTransferManager` ignores `markStreaming`/`recordBytes`/`complete`/`fail` after COMPLETED/FAILED/CANCELLED, and duplicate `begin` never resets an existing record; terminal records are retained up to `maxRetainedTerminal` (default 1000) then evicted
+- Relay file-tunnel failure paths must end all three layers together (`failFileTransfer`): local tunnel map, `transferRegistry`, and the proxy callback — otherwise `/health` active counts leak
 - Cancel is protocol-level (`CMD_CANCEL_TRANSFER`), idempotent, and propagates: browser close → Relay sends cancel → Host aborts disk read via `AbortController`
 - Session revoke cancels all session-bound transfers before disconnecting client
 - Sequence gaps and byte-count mismatches trigger `FAILED` state
