@@ -175,6 +175,20 @@ export function getSessionTransferIds(sessionId: string): string[] {
   }
   return ids;
 }
+
+/**
+ * Host 断开/重启时立即失败它正在提供下载的传输，避免客户端一直等到 30s 空闲超时。
+ * onError 会销毁 HTTP 响应；registry 同时进入 FAILED。
+ */
+export function failTransfersByHost(hostId: string, reason = 'Host 已断开'): number {
+  let count = 0;
+  for (const [transferId, transfer] of [...transfers]) {
+    if (transfer.hostId !== hostId) continue;
+    failFileTransfer(transferId, transfer, new Error(reason), 'HOST_DISCONNECTED');
+    count++;
+  }
+  return count;
+}
 /**
  * Get transfer state (for tests / observability).
  */

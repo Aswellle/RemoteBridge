@@ -40,7 +40,7 @@ import {
   sweepPendingResources,
 } from './pending-resources';
 import { resourceRegistry } from '../routes/resource-registry';
-import { resolveFileTunnelMessage, resolveFileTunnelBinaryFrame, cancelFileTransfer, cancelTransfersBySession, getFileTransfer } from './file-tunnel';
+import { resolveFileTunnelMessage, resolveFileTunnelBinaryFrame, cancelFileTransfer, cancelTransfersBySession, failTransfersByHost, getFileTransfer } from './file-tunnel';
 import { redeemTicket } from './tickets';
 import { BinaryFrameLimiter } from './binary-frame-limiter';
 import { decodeFileChunkFrame } from '@remotebridge/shared';
@@ -253,6 +253,8 @@ export function setupWebSocket(app: FastifyInstance): void {
           app.log.info(`Host ${meta.id} 已断开 (${code}: ${reason})`);
           resourceRegistry.invalidateHost(meta.id);
           rejectPendingRequestsForHost(meta.id);
+          // 正在经隧道回传的下载立即失败，客户端不必等到空闲超时
+          failTransfersByHost(meta.id);
           clearHostClients(meta.id).forEach((clientId) => {
             const clientWs = getClientSocket(clientId);
             if (clientWs) {
