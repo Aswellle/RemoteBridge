@@ -30,7 +30,7 @@ All four packages share protocol types from `@remotebridge/shared`.
 ### File transfer
 
 - **Download/preview:** web → relay issues `CMD_REQUEST_DOWNLOAD/PREVIEW` → host responds `RESP_*_READY` → relay hijacks HTTP reply and streams `CMD_FETCH_FILE` binary frames (256 KB chunks, 4 MB backpressure watermark, Range preserved for resume)
-- **Upload (web → host):** chunked through WS relay using V2 binary frames
+- **Upload (web → host):** chunked through WS relay using V2 binary frames. Before sending, the web client lists the Host's configured upload directories (`CMD_LIST_UPLOAD_TARGETS`) and prechecks same-name conflicts (`CMD_UPLOAD_PRECHECK`); `UPLOAD_START` carries `targetCategory` + `conflictPolicy` (`rename` default / `skip` / `overwrite`), and the Host enforces the policy both at start (skip fast-fail) and at finalize (re-check + overwrite replace). The Host reports Host-confirmed bytes with throttled `RESP_UPLOAD_PROGRESS`; the web shows that instead of locally sent bytes
 - **Binary framing:** non-empty chunks use self-describing binary WS frames (`file-tunnel-codec.ts`, ADR-004); empty/error stay JSON
 
 ### Security model
@@ -230,10 +230,10 @@ pnpm --filter @remotebridge/<pkg> test:watch
 
 Only the **shared** package enforces coverage thresholds (v8: statements 65, branches 70, functions 80, lines 65). CI runs coverage for shared; server/web/desktop have no coverage gates.
 
-|server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime|89|
-|web|useWebSocket (reconnect, revoke, backoff), stores, preview-threshold, transfer-manager|20|
-|desktop|file-server, handlers, path-guard, path-guard-v2, path-guard-symlink, upload-atomic, upload-streaming, upload-quota, range-validation, token-manager, file-tunnel, audit-log|66|
-|shared|security, file-tunnel-codec, file-utils, protocol-schemas (V2), range-validation (V2), transfer-manager|56|
+|server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime|130|
+|web|useWebSocket (reconnect, revoke, backoff), stores, preview-threshold, transfer-manager, download-manager, transfer-view, preview-stream, file-browser-view, upload-negotiation, upload-plan|91|
+|desktop|file-server, handlers, path-guard, path-guard-v2, path-guard-symlink, upload-atomic, upload-streaming, upload-quota, upload-conflicts, range-validation, token-manager, file-tunnel, audit-log|144|
+|shared|security, file-tunnel-codec, file-utils, protocol-schemas (V2), range-validation (V2), transfer-manager|157|
 
 Recent fixes covered by tests: PIN atomic consumption (`pin-race.test.ts`), CORS whitelist (`cors-whitelist.test.ts`), upload quota enforcement (`upload-quota.test.ts`), path-guard symlink resolution (`path-guard-symlink.test.ts`), proxy rate limiting (`proxy-ratelimit.test.ts`), clientid validation (`clientid-validation.test.ts`), session lifetime expiry (`session-lifetime.test.ts`).
 ---
@@ -264,6 +264,7 @@ Recent fixes covered by tests: PIN atomic consumption (`pin-race.test.ts`), CORS
 ### Web (Next.js 15 + Zustand)
 
 - State: `useAppStore` (monolith, actively used) + `store/slices/` (split stores: session/file/preview/message/transfer). WS manager is a separate module singleton (`hooks/useWebSocket.ts`). The transfer center (`components/TransferCenter.tsx`) renders `buildTransferRows()` (`lib/transfer-view.ts`) from live `activeDownloads` and upload message status; do not wire it back to the unused top-level `store/transfer-store.ts`, which nothing writes to.
+- Upload UX: file selection opens `components/UploadDialog.tsx`; it loads Host upload directories and same-name prechecks through `lib/upload-negotiation.ts` (request/response promise maps with 5s timeouts), and `lib/upload-plan.ts` decides which files to send/skip. Progress comes from `RESP_UPLOAD_PROGRESS` (host-confirmed bytes), never from local send counters.
 - StrictMode-safe: WS connect must collapse concurrent calls via `connectPromise` dedup.
 - **Preview security (V2):** active content (html/htm/xhtml/svg) must be forced to attachment (`Content-Disposition: attachment; application/octet-stream`), never inline preview. All preview/download responses include `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Preview responses add `Content-Security-Policy: sandbox`.
 - No `middleware.ts` — security headers centralized in `next.config.mjs` via `headers()`.
@@ -272,7 +273,7 @@ Recent fixes covered by tests: PIN atomic consumption (`pin-race.test.ts`), CORS
 
 - Main/renderer/preload split. `electron-binding.ts` **must** be the first import (redirects `better_sqlite3` `.node` path via `Module._resolveFilename` hook).
 - **Path TOCTOU:** open the file first, call `validatePathTOCTOU(fd, allowedDirs)`, then read from the same handle. Full fd→path revalidation is Linux-only; Windows/macOS perform handle-type checks only (documented limitation, do not claim full protection).
-- **Uploads:** temp files are created inside the destination directory with Host-generated names (`flags: 'wx'`, mode 0600) so rename is atomic; never build temp paths from client-supplied `uploadId`. Orphan `.rb-upload-*.part` files are swept at startup.
+- **Uploads:** temp files are created inside the destination directory with Host-generated names (`flags: 'wx'`, mode 0600) so rename is atomic; never build temp paths from client-supplied `uploadId`. Orphan `.rb-upload-*.part` files are swept at startup. Same-name policy is enforced at `UPLOAD_START` (skip fast-fail) and again at finalize; overwrite uses rename-replace and falls back to copyFile, preserving the temp file (`preserveTemp`) if commit fails.
 - IPC: handlers registered in `main/ipc/*`, exposed to renderer through `preload/index.ts` `contextBridge`.
 - IPC invoke channels namespaced `domain:action` (auth:, dirs:, clients:, messages:, settings:, relay-local:, updater:, system:, host:, upload:, logs:, notification:, relay:).
 - Push channels `event:*` (client-joined/left, connection-status, new-message, session-revoked, file-received, update-status, local-relay-status/log). Preload auto-cleans listeners before re-subscribing.
