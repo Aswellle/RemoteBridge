@@ -1,4 +1,4 @@
-import { WSMessageType, getFileCategory, isPreviewableFile } from '@remotebridge/shared';
+import { WSMessageType, buildFileEtag, getFileCategory, isPreviewableFile } from '@remotebridge/shared';
 import { BrowserWindow } from 'electron';
 import { getRelayClient } from './client';
 import db from '../db/client';
@@ -329,6 +329,9 @@ export function setupDirWsHandlers(_mainWindow: BrowserWindow | null): void {
           fileName: path.basename(filePath),
           fileSize: stat.size,
           expiresAt: token.expiresAt,
+          // 下载端用它们做条件 Range 续传：只有文件身份未变化才允许拼接
+          etag: buildFileEtag(stat.size, stat.mtimeMs),
+          lastModified: stat.mtime.toUTCString(),
         }, payload),
       });
     } catch (err) {

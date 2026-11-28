@@ -168,6 +168,58 @@ describe('/download — Range requests', () => {
   });
 });
 
+describe('/download — conditional Range (If-Range)', () => {
+  const content = 'Hello, World! This is test content.';
+
+  it('exposes ETag and Last-Modified for resume', async () => {
+    allowToken(testFilePath);
+    const res = await get('/download?token=etag');
+    expect(res.headers.get('etag')).toMatch(/^".+-\d+"$/);
+    expect(res.headers.get('last-modified')).toBeTruthy();
+    await res.text();
+  });
+
+  it('honors Range when If-Range matches the current ETag', async () => {
+    allowToken(testFilePath);
+    const first = await get('/download?token=if-range-match-1');
+    const etag = first.headers.get('etag');
+    await first.text();
+
+    allowToken(testFilePath);
+    const res = await get('/download?token=if-range-match-2', {
+      Range: 'bytes=7-',
+      'If-Range': etag as string,
+    });
+    expect(res.status).toBe(206);
+    expect(await res.text()).toBe(content.slice(7));
+  });
+
+  it('ignores Range and sends the full body when If-Range does not match', async () => {
+    allowToken(testFilePath);
+    const res = await get('/download?token=if-range-stale', {
+      Range: 'bytes=7-',
+      'If-Range': '"stale-0"',
+    });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(content);
+  });
+
+  it('ignores Range when If-Range is weak even for the same tag', async () => {
+    allowToken(testFilePath);
+    const first = await get('/download?token=weak-1');
+    const etag = first.headers.get('etag');
+    await first.text();
+
+    allowToken(testFilePath);
+    const res = await get('/download?token=weak-2', {
+      Range: 'bytes=7-',
+      'If-Range': `W/${etag}`,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(content);
+  });
+});
+
 describe('/download — access log', () => {
   it('writes an access log entry on successful download', async () => {
     allowToken(testFilePath, 'audit-client');

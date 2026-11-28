@@ -3,7 +3,12 @@ import rateLimit from '@fastify/rate-limit';
 import { open } from 'fs/promises';
 import type { FileHandle } from 'fs/promises';
 import path from 'path';
-import { parseRangeHeader, validateRangeAgainstSize } from '@remotebridge/shared';
+import {
+  buildFileEtag,
+  parseRangeHeader,
+  shouldHonorIfRange,
+  validateRangeAgainstSize,
+} from '@remotebridge/shared';
 import { validateDownloadToken, markTokenUsed } from './token-manager';
 import { validatePath, validatePathTOCTOU } from '../security/path-guard';
 import { db } from '../db/client';
@@ -48,6 +53,11 @@ const CONTENT_TYPES: Record<string, string> = {
   sql: 'application/sql; charset=utf-8',
   sh: 'application/x-sh; charset=utf-8',
 };
+
+// Node 把重复头解析成数组；If-Range 只接受单个校验器，取第一个即可
+function singleHeader(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
 
 export function getContentTypeForExt(ext: string): string {
   return CONTENT_TYPES[ext.toLowerCase()] || 'application/octet-stream';
@@ -145,15 +155,25 @@ export async function startFileServer(): Promise<number> {
       const fileName = path.basename(filePath);
       const rangeHeader = request.headers.range;
 
-      // 6. 设置响应头
-      const etag = `"${stat.size}-${stat.mtimeMs}"`;
+      // 6. 设置响应头（ETag/Last-Modified 同时用作 If-Range 校验基准）
+      const etag = buildFileEtag(stat.size, stat.mtimeMs);
+      const lastModified = stat.mtime.toUTCString();
       reply.header('ETag', etag);
-      reply.header('Last-Modified', stat.mtime.toUTCString());
+      reply.header('Last-Modified', lastModified);
       reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`);
       reply.header('Accept-Ranges', 'bytes');
-      if (rangeHeader) {
+      // 文件在两次请求之间发生变化时忽略 Range，改为完整 200 响应，
+      // 避免把两个版本的片段拼成“看似完整”的文件
+      const effectiveRangeHeader = shouldHonorIfRange(
+        singleHeader(request.headers['if-range']),
+        etag,
+        lastModified,
+      )
+        ? rangeHeader
+        : undefined;
+      if (effectiveRangeHeader) {
         // Range 请求（断点续传）：统一使用 shared 解析，语义与 Relay 代理一致
-        const range = parseRangeHeader(rangeHeader);
+        const range = parseRangeHeader(effectiveRangeHeader);
         if (!range || validateRangeAgainstSize(range, stat.size)) {
           await handle.close();
           reply.code(416);
@@ -255,10 +275,24 @@ export async function startFileServer(): Promise<number> {
       const fileName = path.basename(filePath);
       const ext = path.extname(fileName).slice(1).toLowerCase();
       const rangeHeader = request.headers.range;
-      // 6. 支持 Range 请求（用于大文本文件分段加载）
-      if (rangeHeader) {
+
+      // 6. 校验器先于 Range 解析写入响应头；If-Range 不匹配时按完整响应处理
+      const etag = buildFileEtag(stat.size, stat.mtimeMs);
+      const lastModified = stat.mtime.toUTCString();
+      reply.header('ETag', etag);
+      reply.header('Last-Modified', lastModified);
+      const effectiveRangeHeader = shouldHonorIfRange(
+        singleHeader(request.headers['if-range']),
+        etag,
+        lastModified,
+      )
+        ? rangeHeader
+        : undefined;
+
+      // 7. 支持 Range 请求（用于大文本文件分段加载）
+      if (effectiveRangeHeader) {
         // Range 请求：统一使用 shared 解析，语义与 Relay 代理一致
-        const range = parseRangeHeader(rangeHeader);
+        const range = parseRangeHeader(effectiveRangeHeader);
         if (!range || validateRangeAgainstSize(range, stat.size)) {
           await handle.close();
           reply.code(416);
@@ -281,10 +315,7 @@ export async function startFileServer(): Promise<number> {
         return reply.send(handle.createReadStream({ start, end, autoClose: true }));
       }
 
-      // 7. 设置 Content-Type / Content-Disposition（无 Range）
-      const etag = `"${stat.size}-${stat.mtimeMs}"`;
-      reply.header('ETag', etag);
-      reply.header('Last-Modified', stat.mtime.toUTCString());
+      // 8. 设置 Content-Type / Content-Disposition（无 Range）
       if (ACTIVE_CONTENT_EXTS[ext] === true) {
         reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`);
         reply.header('Content-Type', 'application/octet-stream');
