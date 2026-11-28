@@ -1,4 +1,4 @@
-import { WSMessage, WSMessageType, TransferState } from '@remotebridge/shared';
+import { WSMessage, WSMessageType, TransferState, isTerminalTransferState } from '@remotebridge/shared';
 import { db } from '../db/client';
 import { securityLogs } from '../db/schema';
 import { randomUUID } from 'node:crypto';
@@ -45,13 +45,31 @@ function armTimer(transferId: string, transfer: ActiveTransfer): void {
   clearTimeout(transfer.timer);
   transfer.timer = setTimeout(() => {
     const t = transfers.get(transferId);
-    if (t && t.state !== TransferState.CANCELLED && t.state !== TransferState.FAILED && t.state !== TransferState.COMPLETED) {
-      t.state = TransferState.FAILED;
-      t.cancelReason = 'timeout';
-      t.onError(new Error('文件隧道传输超时（Host 无响应）'));
+    if (t && !isTerminalTransferState(t.state)) {
+      failFileTransfer(transferId, t, new Error('文件隧道传输超时（Host 无响应）'), 'TIMEOUT');
+      return;
     }
     transfers.delete(transferId);
   }, transfer.idleTimeoutMs);
+}
+
+/**
+ * 统一失败收尾：本地 map、统一 Transfer Engine、消费者回调三处必须一起结束，
+ * 否则 /health 的 active 计数会永久偏高，取消/失败后的资源也不会释放。
+ */
+function failFileTransfer(
+  transferId: string,
+  transfer: ActiveTransfer,
+  err: Error,
+  code?: string,
+): void {
+  clearTimeout(transfer.timer);
+  if (!isTerminalTransferState(transfer.state)) {
+    transfer.state = TransferState.FAILED;
+  }
+  transfers.delete(transferId);
+  transferRegistry.fail(transferId, err.message, code);
+  transfer.onError(err);
 }
 
 /** 登记一次传输。必须在向 Host 发送 CMD_FETCH_FILE【之前】调用 */
@@ -185,12 +203,11 @@ export function getFileTransfer(transferId: string): {
 /** 主动结束（HTTP 客户端断开等场景）。后续到达的残余分块会被静默丢弃 */
 export function endFileTransfer(transferId: string): void {
   const transfer = transfers.get(transferId);
-  if (transfer) {
-    clearTimeout(transfer.timer);
-    transfer.state = TransferState.COMPLETED;
-    transfers.delete(transferId);
-    transferRegistry.complete(transferId);
-  }
+  if (!transfer || isTerminalTransferState(transfer.state)) return;
+  clearTimeout(transfer.timer);
+  transfer.state = TransferState.COMPLETED;
+  transfers.delete(transferId);
+  transferRegistry.complete(transferId);
 }
 /** 分块到达（任一格式）的共用收尾逻辑：到 eof 清理传输，否则续期空闲计时器 */
 async function deliverChunk(transferId: string, transfer: ActiveTransfer, chunk: NormalizedFileChunk): Promise<void> {
@@ -203,13 +220,14 @@ async function deliverChunk(transferId: string, transfer: ActiveTransfer, chunk:
   if (chunk.eof) {
     // P0-03: Validate byte integrity before marking complete
     if (transfer.expectedBytes !== undefined && transfer.receivedBytes !== transfer.expectedBytes) {
-      transfer.state = TransferState.FAILED;
-      clearTimeout(transfer.timer);
-      transfers.delete(transferId);
-      transferRegistry.fail(transferId, 'integrity mismatch: expected ' + transfer.expectedBytes + ' bytes but received ' + transfer.receivedBytes, 'INTEGRITY_ERROR');
-      transfer.onError(new Error(
-        'integrity mismatch: expected ' + transfer.expectedBytes + ' bytes but received ' + transfer.receivedBytes,
-      ));
+      failFileTransfer(
+        transferId,
+        transfer,
+        new Error(
+          'integrity mismatch: expected ' + transfer.expectedBytes + ' bytes but received ' + transfer.receivedBytes,
+        ),
+        'INTEGRITY_ERROR',
+      );
       return;
     }
     clearTimeout(transfer.timer);
@@ -236,28 +254,30 @@ export async function resolveFileTunnelMessage(message: WSMessage): Promise<bool
   if (!transfer) return true;
 
   // P0-02: Discard chunks for cancelled transfers
-  if (transfer.state === TransferState.CANCELLED || transfer.state === TransferState.FAILED) {
+  if (isTerminalTransferState(transfer.state)) {
     return true;
   }
 
   // P0-03: Sequence validation
   const seq = (message.payload as { seq?: number } | undefined)?.seq;
   if (seq !== undefined && seq !== transfer.expectedSeq) {
-    transfer.state = TransferState.FAILED;
-    clearTimeout(transfer.timer);
-    transfers.delete(transferId);
-    transfer.onError(new Error(
-      'sequence error: expected ' + transfer.expectedSeq + ' but got ' + seq,
-    ));
+    failFileTransfer(
+      transferId,
+      transfer,
+      new Error('sequence error: expected ' + transfer.expectedSeq + ' but got ' + seq),
+      'SEQUENCE_ERROR',
+    );
     return true;
   }
 
   if (message.type === WSMessageType.RESP_FILE_ERROR) {
-    clearTimeout(transfer.timer);
-    transfer.state = TransferState.FAILED;
-    transfers.delete(transferId);
     const payload = message.payload as RespFileErrorPayload;
-    transfer.onError(new Error(payload.message || 'Host 文件读取失败'));
+    failFileTransfer(
+      transferId,
+      transfer,
+      new Error(payload.message || 'Host 文件读取失败'),
+      payload.code || 'HOST_READ_ERROR',
+    );
     return true;
   }
 
@@ -287,18 +307,18 @@ export async function resolveFileTunnelBinaryFrame(decoded: DecodedFileChunkFram
   if (!transfer) return;
 
   // P0-02: Discard chunks for cancelled transfers
-  if (transfer.state === TransferState.CANCELLED || transfer.state === TransferState.FAILED) {
+  if (isTerminalTransferState(transfer.state)) {
     return;
   }
 
   // P0-03: Sequence validation
   if (decoded.seq !== transfer.expectedSeq) {
-    transfer.state = TransferState.FAILED;
-    clearTimeout(transfer.timer);
-    transfers.delete(decoded.transferId);
-    transfer.onError(new Error(
-      'sequence error: expected ' + transfer.expectedSeq + ' but got ' + decoded.seq,
-    ));
+    failFileTransfer(
+      decoded.transferId,
+      transfer,
+      new Error('sequence error: expected ' + transfer.expectedSeq + ' but got ' + decoded.seq),
+      'SEQUENCE_ERROR',
+    );
     return;
   }
 
@@ -327,4 +347,13 @@ export async function resolveFileTunnelBinaryFrame(decoded: DecodedFileChunkFram
 /** 当前进行中的传输数（监控/测试用） */
 export function activeTransferCount(): number {
   return transfers.size;
+}
+
+/** 仅测试使用：清空本地隧道表与统一 Transfer Engine，避免用例间串扰 */
+export function resetFileTransfersForTests(): void {
+  for (const transfer of transfers.values()) {
+    clearTimeout(transfer.timer);
+  }
+  transfers.clear();
+  transferRegistry.clear();
 }

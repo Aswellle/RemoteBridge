@@ -59,6 +59,13 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **传输状态机终态不可逆**：`BaseTransferManager` 的 `markStreaming`/`recordBytes`/
+  `complete`/`fail` 在 `COMPLETED`/`FAILED`/`CANCELLED` 后不再改变状态或字节数，
+  重复 `begin` 也不会覆盖已有记录；终态记录按上限淘汰，避免长期运行无限累积
+- **文件隧道失败未同步统一注册表**：Relay 在序列错误、Host 读错误、空闲超时、
+  完整性校验失败时，此前只清理本地隧道表，`transferRegistry` 会永久停留在活跃状态，
+  导致 `/health` 与 `/metrics/transfers` 计数偏高；现在统一走 `failFileTransfer`
+  同时结束本地表、统一状态机与代理回调
 - **客户端断开后上传立即收尾**：Host 收到 `CLIENT_LEFT`/`SESSION_REVOKED` 时按
   clientId/sessionId 取消对应上传，删除临时文件并释放并发槽位，不再等到 5 分钟超时
 - **CI 在 Node 20 下失败**：`local-relay.ts` 的端口探测使用了 `Promise.withResolvers`，
