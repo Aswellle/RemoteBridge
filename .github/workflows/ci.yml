@@ -35,8 +35,8 @@ jobs:
       - name: Build desktop package
         run: pnpm --filter @remotebridge/desktop build
 
-      - name: Lint web
-        run: pnpm --filter @remotebridge/web lint
+      - name: Lint all packages
+        run: pnpm lint
 
       - name: Typecheck
         run: |
