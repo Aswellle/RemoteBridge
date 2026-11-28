@@ -11,6 +11,7 @@ import {
   relayMessage,
   relayBinaryToHost,
   relayToClient,
+  relayToClientFromHost,
   notifyHost,
   broadcastToHostClients,
 } from './relay';
@@ -569,8 +570,13 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
       if (resolvePendingRequest(message)) {
         break;
       }
-      // Host 响应，转发给对应的 Client
-      {
+      // Host 响应，转发给对应的 Client（必须验证 Client 属于该 Host）
+      if (meta.type === 'host') {
+        const sessionId = message.sessionId || (message.payload as any)?.sessionId;
+        const clientId = (message.payload as any)?.clientId;
+        relayToClientFromHost(message, clientId || '', sessionId, meta.id);
+      } else {
+        // 方向校验已禁止 Client 发送 RESP_*，保留防御性分支
         const sessionId = message.sessionId || (message.payload as any)?.sessionId;
         const clientId = (message.payload as any)?.clientId;
         relayToClient(message, clientId || '', sessionId);

@@ -72,6 +72,41 @@ export function relayToClient(msg: WSMessage, clientId: string, sessionId?: stri
   return false;
 }
 
+/**
+ * Host → Client 投递：除了 clientId/sessionId，还必须验证目标 Client 确实属于
+ * 该 Host，防止一个 Host 向其他 Host 的 Client 发送消息或响应。
+ */
+export function relayToClientFromHost(
+  msg: WSMessage,
+  clientId: string,
+  sessionId: string | undefined,
+  hostId: string,
+): boolean {
+  if (clientId) {
+    const clientWs = getClientSocket(clientId);
+    const clientMeta = clientWs ? getConnMeta(clientWs) : undefined;
+    if (clientWs && clientMeta?.hostId === hostId) {
+      sendWSMessage(clientWs, msg);
+      return true;
+    }
+    return false;
+  }
+
+  if (sessionId) {
+    let found = false;
+    forEachClient((_id, ws) => {
+      const clientMeta = getConnMeta(ws);
+      if (clientMeta?.sessionId === sessionId && clientMeta.hostId === hostId) {
+        sendWSMessage(ws, msg);
+        found = true;
+      }
+    });
+    return found;
+  }
+
+  return false;
+}
+
 // ===== 通用中继：根据发送者类型自动路由 =====
 export function relayMessage(
   senderSocket: WebSocket,
@@ -102,7 +137,7 @@ export function relayMessage(
       if (relayToHost(enrichedMessage as WSMessage, hostId)) return;
     }
   } else {
-    // Host -> Client
+    // Host -> Client：只允许发给自己 Host 房间内的 Client
     const clientId = (message.payload as any)?.clientId;
     if (clientId) {
       const enrichedMessage = {
@@ -116,7 +151,7 @@ export function relayMessage(
         senderId: meta.id,
         senderType: meta.type,
       };
-      if (relayToClient(enrichedMessage as WSMessage, clientId)) return;
+      if (relayToClientFromHost(enrichedMessage as WSMessage, clientId, undefined, meta.id)) return;
     }
   }
 
