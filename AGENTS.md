@@ -247,6 +247,7 @@ Recent fixes covered by tests: PIN atomic consumption (`pin-race.test.ts`), CORS
 - Binary frame changes must follow `file-tunnel-codec.ts` version/flags scheme (ADR-004).
 - **Protocol validation (V2):** every `WSMessageType` has a registered validator; `validateMessage(raw, senderRole)` fail-closes on unregistered types, enforces field/length/range limits, and rejects wrong-direction sends via `MESSAGE_DIRECTION`. When adding a message type, add both a validator and a direction entry. Never use `payload: any` — use typed payloads from `ws-types.ts`.
 - **Range validation (V2):** use shared `parseRangeHeader()` + `validateRangeAgainstSize()` for all Range header parsing; never silently clamp unsatisfiable ranges — return 416.
+- **Conditional resume (V2):** download-ready payloads carry the host's strong `etag`/`lastModified` (built with `buildFileEtag()`); resumed requests send `If-Range`, and the relay/file server must ignore Range when `shouldHonorIfRange()` cannot prove the file identity is unchanged. The web download manager checks received bytes against the declared total and must never save or mark complete a truncated stream.
 
 ### Server (Fastify + Drizzle)
 
@@ -254,7 +255,7 @@ Recent fixes covered by tests: PIN atomic consumption (`pin-race.test.ts`), CORS
 - Rate limiting: `@fastify/rate-limit` with `global: false`, per-route overrides from shared `RATE_LIMIT_CONFIG`.
 - Logging: pino via `utils/logger.ts` — **no** `console.*` (ADR `observability-logging-design.md`).
 - JWT: `utils/jwt.ts` signs/verifies; `utils/secrets.ts` validates strength at startup in production (≥32 chars, non-default, independent, non-derived).
-- File proxy uses `reply.hijack()` for raw streaming; manual CORS headers via `corsHeadersFor()`.
+- File proxy uses `reply.hijack()` for raw streaming; manual CORS headers via `corsHeadersFor()`. CORS exposes `Content-Range`/`ETag`/`Last-Modified` and allows `If-Range` (needed by browser resume) — keep `CORS_OPTIONS.exposedHeaders` and `corsHeadersFor()` in sync.
 - **Routing contract:** relay injects `clientId`/`sessionId`/`messageId` into payloads; hosts MUST echo `clientId`/`sessionId` back (withRouting helper) or responses cannot be routed. Host→Client delivery must use `relayToClientFromHost()` so a Host can only reach clients bound to its own room.
 - **Opaque resource grants:** create via `resourceRegistry.create()`, access via `consume(resourceId, clientId, sessionId)` only. Downloads are single-use, previews have bounded reuse, and grants are invalidated on session revoke / host or client disconnect. Do not reintroduce `resolve()`-then-use for access paths.
 - **Non-fatal fire-and-forget:** message persistence, audit logs, and toast triggers use `void promise.catch(log)` — persistence failure never blocks relay routing.

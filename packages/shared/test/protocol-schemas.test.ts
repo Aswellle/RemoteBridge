@@ -411,3 +411,36 @@ describe('validator registry — every message type validates a sample', () => {
     });
   }
 });
+
+describe('validatePayload — RESP_DOWNLOAD_READY resume validators', () => {
+  const base = {
+    requestId: 'r1',
+    downloadUrl: 'http://127.0.0.1/download?token=t',
+    fileName: 'a.txt',
+    fileSize: 1024,
+    expiresAt: 1,
+  };
+
+  it('keeps etag and lastModified', () => {
+    const p = validatePayload(WSMessageType.RESP_DOWNLOAD_READY, {
+      ...base,
+      etag: '"1024-1770000000000"',
+      lastModified: 'Tue, 01 Jan 2030 00:00:00 GMT',
+    });
+    expect(p).toMatchObject({
+      etag: '"1024-1770000000000"',
+      lastModified: 'Tue, 01 Jan 2030 00:00:00 GMT',
+    });
+  });
+
+  it('accepts a ready payload without validators', () => {
+    expect(() => validatePayload(WSMessageType.RESP_DOWNLOAD_READY, base)).not.toThrow();
+  });
+
+  it('rejects an over-long etag', () => {
+    expect(() => validatePayload(WSMessageType.RESP_DOWNLOAD_READY, {
+      ...base,
+      etag: '"' + 'x'.repeat(300) + '"',
+    })).toThrow(InvalidPayloadError);
+  });
+});

@@ -151,6 +151,10 @@ export interface RespDownloadReadyPayload extends RelayRoutingFields {
   expiresAt: number;
   /** P1-04: Opaque resource ID for URL-safe file access (filePath not in URL) */
   resourceId?: string;
+  /** File identity validator for conditional Range resume (strong ETag). */
+  etag?: string;
+  /** HTTP-date identity validator, used when If-Range carries a date. */
+  lastModified?: string;
 }
 
 export interface RespDownloadErrorPayload extends RelayRoutingFields {

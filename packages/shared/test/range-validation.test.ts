@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseRangeHeader, validateRangeAgainstSize } from '../src/protocol/schemas';
+import { parseRangeHeader, shouldHonorIfRange, validateRangeAgainstSize } from '../src/protocol/schemas';
 
 // Re-import the range functions from proxy.ts logic (they're not exported from shared,
 // so we re-implement the test against the shared validateRangeAgainstSize helper
@@ -67,5 +67,41 @@ describe('validateRangeAgainstSize — satisfiability', () => {
 
   it('accepts range at end of file', () => {
     expect(validateRangeAgainstSize({ start: 999, end: 999 }, 1000)).toBeNull();
+  });
+});
+
+describe('shouldHonorIfRange — conditional Range resume', () => {
+  const etag = '"1024-1770000000000"';
+  const lastModified = 'Tue, 01 Jan 2030 00:00:00 GMT';
+
+  it('honors Range when no If-Range validator was sent', () => {
+    expect(shouldHonorIfRange(undefined, etag, lastModified)).toBe(true);
+    expect(shouldHonorIfRange('', etag, lastModified)).toBe(true);
+  });
+
+  it('honors Range when the entity tag matches exactly', () => {
+    expect(shouldHonorIfRange(etag, etag, lastModified)).toBe(true);
+  });
+
+  it('ignores Range when the entity tag differs', () => {
+    expect(shouldHonorIfRange('"1024-1770000000001"', etag, lastModified)).toBe(false);
+  });
+
+  it('ignores Range for weak entity tags (strong comparison required)', () => {
+    expect(shouldHonorIfRange(`W/${etag}`, etag, lastModified)).toBe(false);
+  });
+
+  it('honors Range for the same HTTP-date', () => {
+    expect(shouldHonorIfRange(lastModified, undefined, lastModified)).toBe(true);
+  });
+
+  it('ignores Range for a different HTTP-date', () => {
+    expect(shouldHonorIfRange('Wed, 02 Jan 2030 00:00:00 GMT', undefined, lastModified)).toBe(false);
+  });
+
+  it('ignores Range when the validator cannot be verified', () => {
+    expect(shouldHonorIfRange(etag, undefined, undefined)).toBe(false);
+    expect(shouldHonorIfRange(lastModified, undefined, undefined)).toBe(false);
+    expect(shouldHonorIfRange('not-a-date', undefined, lastModified)).toBe(false);
   });
 });

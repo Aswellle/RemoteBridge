@@ -9,7 +9,12 @@ import { getHostSocket } from '../ws/connection-registry';
 import { waitForHostResponse } from '../ws/pending-requests';
 import { beginFileTransfer, endFileTransfer, cancelFileTransfer } from '../ws/file-tunnel';
 import type { NormalizedFileChunk } from '../ws/file-tunnel';
-import { WSMessageType, parseRangeHeader, validateRangeAgainstSize } from '@remotebridge/shared';
+import {
+  WSMessageType,
+  parseRangeHeader,
+  shouldHonorIfRange,
+  validateRangeAgainstSize,
+} from '@remotebridge/shared';
 import { randomUUID } from 'node:crypto';
 import { waitForDrainOrClose } from '../utils/http-drain';
 // reply.hijack() 之后 @fastify/cors 的钩子不再执行，流式响应必须手动补 CORS 头，
@@ -17,6 +22,11 @@ import { waitForDrainOrClose } from '../utils/http-drain';
 import { corsHeadersFor } from '../utils/cors';
 import { resourceRegistry } from './resource-registry';
 type ProxyRequest = FastifyRequest<{ Params: { sessionId: string }; Querystring: { filePath: string } }>;
+
+// Node 把重复头解析成数组；If-Range 只接受单个校验器，取第一个即可
+function singleHeader(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
 
 // ===== Range 头解析（PR-04: 严格 Range 语义） =====
 // 语法解析与可满足性校验统一复用 @remotebridge/shared，避免 Proxy / Host
@@ -33,9 +43,11 @@ async function tunnelFromHost(
   hostWs: WebSocket,
   hostUrl: string,
   rangeHeader: string | undefined,
+  ifRangeHeader: string | undefined,
   origin: string | undefined,
   reply: FastifyReply,
   extraHeaders: Record<string, string> = {},
+  validators: { etag?: string; lastModified?: string } = {},
   clientId?: string,
   sessionId?: string,
   hostId?: string,
@@ -52,11 +64,14 @@ async function tunnelFromHost(
     });
     return;
   }
-  const range = parseRangeHeader(rangeHeader);
+  // If-Range 不匹配说明文件已在两次请求之间变化：忽略 Range 发完整 200，
+  // 让客户端丢弃旧片段重新下载，而不是把两个版本拼接成“完整”文件
+  const honorRange = shouldHonorIfRange(ifRangeHeader, validators.etag, validators.lastModified);
+  const range = honorRange ? parseRangeHeader(rangeHeader) : undefined;
   const corsHdrs = corsHeadersFor(origin);
   const transferId = randomUUID();
 
-  if (rangeHeader && !range) {
+  if (rangeHeader && honorRange && !range) {
     reply.code(416)
       .header('Accept-Ranges', 'bytes')
       .header('Content-Type', 'application/json; charset=utf-8')
@@ -118,6 +133,9 @@ async function tunnelFromHost(
               ...corsHdrs,
               ...extraHeaders,
             };
+            // 客户端续传时用 If-Range 回传这些校验器；下一次请求也要能读到
+            if (validators.etag) headers['ETag'] = validators.etag;
+            if (validators.lastModified) headers['Last-Modified'] = validators.lastModified;
             if (isPartial) {
               headers['Content-Range'] = `bytes ${rangeStart}-${rangeEnd}/${totalSize}`;
             }
@@ -338,7 +356,19 @@ async function proxyFileRequest(
         }
       : { 'Cache-Control': 'no-store' };
 
-    await tunnelFromHost(hostWs, fileUrl, request.headers.range, request.headers.origin, reply, extraHeaders, payload.sub, sessionId, hostId);
+    await tunnelFromHost(
+      hostWs,
+      fileUrl,
+      request.headers.range,
+      singleHeader(request.headers['if-range']),
+      request.headers.origin,
+      reply,
+      extraHeaders,
+      { etag: resp.etag, lastModified: resp.lastModified },
+      payload.sub,
+      sessionId,
+      hostId,
+    );
   } catch (err: any) {
     request.log.error({ err }, isDownload ? '代理下载失败' : '代理预览失败');
     return reply.code(502).send({
@@ -424,7 +454,19 @@ export async function proxyRoutes(fastify: FastifyInstance): Promise<void> {
         const fileUrl = isDownload ? resp.downloadUrl : resp.previewUrl;
         const fileName = resp.fileName || grant.filePath.split(/[/\\]/).pop() || 'download';
         const extraHeaders: Record<string, string> = isDownload ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`, 'Content-Type': 'application/octet-stream' } : { 'Cache-Control': 'no-store' };
-        await tunnelFromHost(hostWs, fileUrl, request.headers.range, request.headers.origin, reply, extraHeaders, payload.sub, grant.sessionId, grant.hostId);
+        await tunnelFromHost(
+          hostWs,
+          fileUrl,
+          request.headers.range,
+          singleHeader(request.headers['if-range']),
+          request.headers.origin,
+          reply,
+          extraHeaders,
+          { etag: resp.etag, lastModified: resp.lastModified },
+          payload.sub,
+          grant.sessionId,
+          grant.hostId,
+        );
       } catch (err: any) {
         request.log.error({ err }, isDownload ? '资源代理下载失败' : '资源代理预览失败');
         return reply.code(502).send({ success: false, data: null, error: { code: 'PROXY_ERROR', message: isDownload ? '代理下载失败' : '代理预览失败' }, timestamp: Date.now() });

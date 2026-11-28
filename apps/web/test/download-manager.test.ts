@@ -1,0 +1,286 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { useAppStore } from '../src/store/app-store';
+import { cancelDownload, handleDownloadReady } from '../src/lib/download-manager';
+
+vi.mock('sonner', () => ({
+  toast: { error: vi.fn(), success: vi.fn() },
+}));
+
+type Chunk = Uint8Array;
+
+interface FakeResponseOptions {
+  status?: number;
+  headers?: Record<string, string>;
+  chunks?: Chunk[];
+  /** Throw this after all chunks have been read (simulates a mid-stream reset). */
+  failAfterChunks?: Error;
+}
+
+function fakeResponse({ status = 200, headers = {}, chunks = [], failAfterChunks }: FakeResponseOptions) {
+  let index = 0;
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: {
+      get: (name: string) => headers[name.toLowerCase()] ?? null,
+    },
+    body: {
+      getReader: () => ({
+        read: async () => {
+          if (index < chunks.length) {
+            return { done: false, value: chunks[index++] };
+          }
+          if (failAfterChunks) throw failAfterChunks;
+          return { done: true, value: undefined };
+        },
+      }),
+    },
+    blob: async () => new Blob(chunks as BlobPart[]),
+  };
+}
+
+const bytes = (...values: number[]) => new Uint8Array(values);
+
+function seedDownload(id: string, filePath = '/docs/a.bin') {
+  const send = vi.fn();
+  useAppStore.setState({
+    wsInstance: { readyState: WebSocket.OPEN, send } as unknown as WebSocket,
+    sessionId: 's1',
+    activeDownloads: [{
+      id,
+      fileName: 'a.bin',
+      filePath,
+      fileSize: 8,
+      progress: 0,
+      status: 'pending',
+      startedAt: Date.now(),
+    }],
+  });
+  return send;
+}
+
+function ready(id: string, overrides: Record<string, unknown> = {}) {
+  return {
+    requestId: id,
+    downloadUrl: 'http://127.0.0.1:1234/download?token=t',
+    fileName: 'a.bin',
+    fileSize: 8,
+    expiresAt: Date.now() + 60_000,
+    resourceId: `res-${id}`,
+    etag: '"8-1"',
+    lastModified: 'Tue, 01 Jan 2030 00:00:00 GMT',
+    ...overrides,
+  };
+}
+
+function download(id: string) {
+  return useAppStore.getState().activeDownloads.find((d) => d.id === id);
+}
+
+let savedBlobs: Blob[];
+
+beforeEach(() => {
+  savedBlobs = [];
+  vi.useFakeTimers();
+  (URL as unknown as Record<string, unknown>).createObjectURL = vi.fn((blob: Blob) => {
+    savedBlobs.push(blob);
+    return 'blob:mock';
+  });
+  (URL as unknown as Record<string, unknown>).revokeObjectURL = vi.fn();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('download-manager — integrity', () => {
+  it('saves the file only after every declared byte arrived', async () => {
+    seedDownload('d-complete');
+    const fetchMock = vi.fn().mockResolvedValueOnce(fakeResponse({
+      headers: { 'content-length': '8' },
+      chunks: [bytes(1, 2, 3, 4), bytes(5, 6, 7, 8)],
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await handleDownloadReady(ready('d-complete') as never);
+
+    expect(download('d-complete')?.status).toBe('completed');
+    expect(download('d-complete')?.progress).toBe(100);
+    expect(savedBlobs).toHaveLength(1);
+    expect(savedBlobs[0].size).toBe(8);
+  });
+
+  it('rejects a truncated response instead of saving a partial file', async () => {
+    seedDownload('d-truncated');
+    const fetchMock = vi.fn().mockResolvedValueOnce(fakeResponse({
+      headers: { 'content-length': '8' },
+      chunks: [bytes(1, 2, 3, 4)],
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await handleDownloadReady(ready('d-truncated', {
+      etag: undefined,
+      lastModified: undefined,
+    }) as never);
+
+    expect(download('d-truncated')?.status).toBe('error');
+    expect(download('d-truncated')?.error).toContain('下载不完整');
+    expect(savedBlobs).toHaveLength(0);
+  });
+});
+
+describe('download-manager — conditional Range resume', () => {
+  it('re-requests authorization and appends a 206 range after a network reset', async () => {
+    const send = seedDownload('d-resume');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(fakeResponse({
+        headers: { 'content-length': '8' },
+        chunks: [bytes(1, 2, 3, 4)],
+        failAfterChunks: new Error('network reset'),
+      }))
+      .mockResolvedValueOnce(fakeResponse({
+        status: 206,
+        headers: { 'content-range': 'bytes 4-7/8', 'content-length': '4' },
+        chunks: [bytes(5, 6, 7, 8)],
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await handleDownloadReady(ready('d-resume', { resourceId: 'res-1' }) as never);
+
+    // 第一次中断后立即以同一 requestId 重新申请授权；不能标记失败
+    expect(download('d-resume')?.status).toBe('downloading');
+    const resumeMessage = JSON.parse(send.mock.calls[0][0] as string);
+    expect(resumeMessage.payload.requestId).toBe('d-resume');
+
+    await handleDownloadReady(ready('d-resume', { resourceId: 'res-2' }) as never);
+
+    const secondInit = fetchMock.mock.calls[1][1] as RequestInit;
+    expect((secondInit.headers as Record<string, string>).Range).toBe('bytes=4-');
+    expect((secondInit.headers as Record<string, string>)['If-Range']).toBe('"8-1"');
+    expect(download('d-resume')?.status).toBe('completed');
+    expect(savedBlobs).toHaveLength(1);
+    expect(savedBlobs[0].size).toBe(8);
+  });
+
+  it('uses Last-Modified as the If-Range validator when ETag is absent', async () => {
+    seedDownload('d-last-modified');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(fakeResponse({
+        headers: { 'content-length': '8' },
+        chunks: [bytes(1, 2, 3, 4)],
+        failAfterChunks: new Error('network reset'),
+      }))
+      .mockResolvedValueOnce(fakeResponse({
+        status: 206,
+        headers: { 'content-range': 'bytes 4-7/8', 'content-length': '4' },
+        chunks: [bytes(5, 6, 7, 8)],
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await handleDownloadReady(ready('d-last-modified', { etag: undefined }) as never);
+    await handleDownloadReady(ready('d-last-modified', {
+      etag: undefined,
+      resourceId: 'res-2',
+    }) as never);
+
+    const secondInit = fetchMock.mock.calls[1][1] as RequestInit;
+    expect((secondInit.headers as Record<string, string>)['If-Range'])
+      .toBe('Tue, 01 Jan 2030 00:00:00 GMT');
+    expect(download('d-last-modified')?.status).toBe('completed');
+  });
+
+  it('discards partial data when the file identity changed between attempts', async () => {
+    seedDownload('d-changed');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(fakeResponse({
+        headers: { 'content-length': '8' },
+        chunks: [bytes(1, 2, 3, 4)],
+        failAfterChunks: new Error('network reset'),
+      }))
+      .mockResolvedValueOnce(fakeResponse({
+        headers: { 'content-length': '8' },
+        chunks: [bytes(9, 10, 11, 12, 13, 14, 15, 16)],
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await handleDownloadReady(ready('d-changed', { resourceId: 'res-1' }) as never);
+    // 文件在两次尝试之间被修改：ETag 变化，必须重新完整下载
+    await handleDownloadReady(ready('d-changed', {
+      resourceId: 'res-2',
+      etag: '"8-2"',
+      lastModified: 'Wed, 02 Jan 2030 00:00:00 GMT',
+    }) as never);
+
+    const secondInit = fetchMock.mock.calls[1][1] as RequestInit;
+    expect((secondInit.headers as Record<string, string>).Range).toBeUndefined();
+    expect(download('d-changed')?.status).toBe('completed');
+    expect(savedBlobs[0].size).toBe(8);
+  });
+
+  it('restarts from zero when the server answers 200 to a resume attempt', async () => {
+    seedDownload('d-restart');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(fakeResponse({
+        headers: { 'content-length': '8' },
+        chunks: [bytes(1, 2, 3, 4)],
+        failAfterChunks: new Error('network reset'),
+      }))
+      .mockResolvedValueOnce(fakeResponse({
+        status: 200,
+        headers: { 'content-length': '8' },
+        chunks: [bytes(21, 22, 23, 24, 25, 26, 27, 28)],
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await handleDownloadReady(ready('d-restart', { resourceId: 'res-1' }) as never);
+    await handleDownloadReady(ready('d-restart', { resourceId: 'res-2' }) as never);
+
+    expect(download('d-restart')?.status).toBe('completed');
+    expect(savedBlobs[0].size).toBe(8);
+  });
+
+  it('ignores a late ready after the download was cancelled', async () => {
+    seedDownload('d-cancelled');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    cancelDownload('d-cancelled');
+    expect(download('d-cancelled')?.status).toBe('error');
+
+    await handleDownloadReady(ready('d-cancelled') as never);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(savedBlobs).toHaveLength(0);
+  });
+
+  it('rejects a resourceId that is not a plain token', async () => {
+    seedDownload('d-bad-resource');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await handleDownloadReady(ready('d-bad-resource', { resourceId: '../evil' }) as never);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(download('d-bad-resource')?.status).toBe('error');
+  });
+
+  it('treats 416 after all bytes arrived as a completed download', async () => {
+    seedDownload('d-416');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(fakeResponse({
+        headers: { 'content-length': '8' },
+        chunks: [bytes(1, 2, 3, 4, 5, 6, 7, 8)],
+        failAfterChunks: new Error('connection closed before EOF'),
+      }))
+      .mockResolvedValueOnce(fakeResponse({ status: 416 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await handleDownloadReady(ready('d-416', { resourceId: 'res-1' }) as never);
+    await handleDownloadReady(ready('d-416', { resourceId: 'res-2' }) as never);
+
+    expect(download('d-416')?.status).toBe('completed');
+    expect(savedBlobs[0].size).toBe(8);
+  });
+});
