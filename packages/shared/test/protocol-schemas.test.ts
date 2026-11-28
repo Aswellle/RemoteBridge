@@ -395,6 +395,13 @@ describe('validator registry — every message type validates a sample', () => {
     }],
     [WSMessageType.UPLOAD_END, { uploadId: 'u1' }],
     [WSMessageType.UPLOAD_CANCEL, { uploadId: 'u1', reason: 'user_cancel' }],
+    [WSMessageType.CMD_UPLOAD_RESUME, { uploadId: 'u1' }],
+    [WSMessageType.RESP_UPLOAD_RESUME, {
+      uploadId: 'u1',
+      receivedBytes: 1,
+      nextSeq: 1,
+      totalSize: 2,
+    }],
     [WSMessageType.CMD_LIST_UPLOAD_TARGETS, { requestId: 'r1' }],
     [WSMessageType.RESP_UPLOAD_TARGETS, {
       requestId: 'r1',
@@ -596,6 +603,76 @@ describe('validatePayload — upload integrity', () => {
     expect(() => validatePayload(WSMessageType.UPLOAD_START, {
       ...startPayload,
       integrity: digest,
+    })).toThrow(InvalidPayloadError);
+  });
+});
+
+describe('validatePayload — upload resume', () => {
+  it('accepts UPLOAD_START.resumable when it is a boolean', () => {
+    const payload = validatePayload(WSMessageType.UPLOAD_START, {
+      uploadId: 'u1',
+      fileName: 'a.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      totalSize: 1,
+      resumable: true,
+    }) as Record<string, unknown>;
+    expect(payload.resumable).toBe(true);
+  });
+
+  it('rejects a non-boolean resumable flag', () => {
+    expect(() => validatePayload(WSMessageType.UPLOAD_START, {
+      uploadId: 'u1',
+      fileName: 'a.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      totalSize: 1,
+      resumable: 'yes',
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('accepts a resume command', () => {
+    expect(validatePayload(WSMessageType.CMD_UPLOAD_RESUME, { uploadId: 'u1' }))
+      .toMatchObject({ uploadId: 'u1' });
+  });
+
+  it('accepts a resume response describing a completed upload', () => {
+    const payload = validatePayload(WSMessageType.RESP_UPLOAD_RESUME, {
+      uploadId: 'u1',
+      receivedBytes: 10,
+      nextSeq: 1,
+      totalSize: 10,
+      status: 'completed',
+      savedPath: '/uploads/a.txt',
+    }) as Record<string, unknown>;
+    expect(payload.status).toBe('completed');
+  });
+
+  it('rejects an unknown resume status', () => {
+    expect(() => validatePayload(WSMessageType.RESP_UPLOAD_RESUME, {
+      uploadId: 'u1',
+      receivedBytes: 0,
+      nextSeq: 0,
+      totalSize: 10,
+      status: 'failed',
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects a negative received byte count', () => {
+    expect(() => validatePayload(WSMessageType.RESP_UPLOAD_RESUME, {
+      uploadId: 'u1',
+      receivedBytes: -1,
+      nextSeq: 0,
+      totalSize: 10,
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects a nextSeq above the chunk cap', () => {
+    expect(() => validatePayload(WSMessageType.RESP_UPLOAD_RESUME, {
+      uploadId: 'u1',
+      receivedBytes: 0,
+      nextSeq: 2_000_000,
+      totalSize: 10,
     })).toThrow(InvalidPayloadError);
   });
 });

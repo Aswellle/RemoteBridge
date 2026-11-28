@@ -60,6 +60,9 @@ export enum WSMessageType {
   CMD_UPLOAD_PRECHECK = 'CMD_UPLOAD_PRECHECK',
   RESP_UPLOAD_PRECHECK = 'RESP_UPLOAD_PRECHECK',
   RESP_UPLOAD_PROGRESS = 'RESP_UPLOAD_PROGRESS',
+  // 断点续传（WebSocket 临时断线后从 Host 已写入字节处继续）
+  CMD_UPLOAD_RESUME = 'CMD_UPLOAD_RESUME',
+  RESP_UPLOAD_RESUME = 'RESP_UPLOAD_RESUME',
    // 目录变更推送（Host → Relay → All Clients）
    HOST_DIRS_UPDATED = 'HOST_DIRS_UPDATED',
   // 错误处理
@@ -410,6 +413,27 @@ export interface UploadStartPayload extends RelayRoutingFields {
   conflictPolicy?: UploadConflictPolicy;
   /** 可选：Host 提交前校验整份文件摘要，不匹配则丢弃临时文件 */
   integrity?: UploadIntegrity;
+  /** 断线后保留临时文件并允许续传；缺省 false（旧客户端断连即取消） */
+  resumable?: boolean;
+}
+
+/** 客户端请求从 Host 已写入的字节处继续上传 */
+export interface CmdUploadResumePayload extends RelayRoutingFields {
+  uploadId: string;
+}
+
+/**
+ * Host 返回可续传位置。`status` 表示任务已在旧连接上提交完成——ACK 可能
+ * 丢在已断开的连接上，客户端据此收尾而不是重新上传。
+ */
+export interface RespUploadResumePayload extends RelayRoutingFields {
+  uploadId: string;
+  receivedBytes: number;
+  nextSeq: number;
+  totalSize: number;
+  status?: 'completed' | 'skipped';
+  savedPath?: string;
+  error?: string;
 }
 
 export interface UploadEndPayload extends RelayRoutingFields {
