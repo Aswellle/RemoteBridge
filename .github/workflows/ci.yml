@@ -22,12 +22,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # CH1: audit 改为 --audit-level=high，高危/严重漏洞时中断构建；
-      # 低/中危误报通过 .auditrc / overrides 处理，不再全局静默。
-      # CH3: 使用官方 registry 运行审计（npmmirror 不支持 audit 端点）
-      - name: Audit dependencies
-        run: pnpm audit --prod --audit-level=high --registry https://registry.npmjs.org
-
       # apps/server, apps/web and apps/desktop all import @remotebridge/shared
       # from its compiled dist/, so it must be built before anything else.
       - name: Build shared package
@@ -65,6 +59,13 @@ jobs:
 
       - name: Test web
         run: pnpm --filter @remotebridge/web test
+
+      # 依赖审计放在最后：公告库更新导致 audit 失败时，构建、类型检查和
+      # 测试结果仍然可见，不会因为一个外部公告把整条流水线跳过。
+      # 只审计生产依赖；高危/严重漏洞中断构建。使用官方 registry
+      #（npmmirror 不提供 audit 端点）。
+      - name: Audit dependencies
+        run: pnpm audit --prod --audit-level=high --registry https://registry.npmjs.org
 
   # CD-M1: Windows runner validates Windows-specific path blacklists
   # (path-guard.ts has OS-specific blocked dirs) and exercises the
