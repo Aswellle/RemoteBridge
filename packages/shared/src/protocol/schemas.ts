@@ -1,25 +1,46 @@
 /**
  * Runtime WS-message schema validators (V2 Transfer Engine, RB-P0-06).
  *
- * Pure-TS validators (no Zod dependency) for the messages that touch the
- * transfer / filesystem / auth boundary. Every validator returns the
- * narrowed payload on success or throws InvalidPayloadError on failure.
+ * Pure-TS validators (no Zod dependency) for every message type that can
+ * arrive over the network. Every validator returns a normalized payload
+ * containing only the fields declared below, or throws InvalidPayloadError.
  *
  * The goal is NOT to replace TypeScript types at compile time; it is to
  * enforce the same contracts at runtime against untrusted wire input.
+ * Unregistered message types are rejected (fail-closed).
  */
 
 import type { WSMessage } from '../ws-types';
 import type {
+  ClientJoinedPayload,
+  ClientLeftPayload,
   CmdFetchFilePayload,
   CmdCancelTransferPayload,
   CmdListDirPayload,
   CmdRequestDownloadPayload,
   CmdRequestPreviewPayload,
   CmdUploadFileChunkPayload,
+  ErrorPayload,
+  FileEntry,
+  HostOfflinePayload,
+  HostOnlinePayload,
+  MsgSystemPayload,
   MsgTextPayload,
+  RespDirErrorPayload,
+  RespDirListPayload,
+  RespDownloadErrorPayload,
+  RespDownloadReadyPayload,
   RespFileChunkPayload,
   RespFileErrorPayload,
+  RespPreviewErrorPayload,
+  RespPreviewReadyPayload,
+  RespTransferStatePayload,
+  RespUploadAckPayload,
+  RespUploadErrorPayload,
+  SessionRevokedPayload,
+  UploadCancelPayload,
+  UploadEndPayload,
+  UploadStartPayload,
 } from '../ws-types';
 import {
   WSMessageType,
@@ -27,34 +48,104 @@ import {
 } from '../ws-types';
 import { InvalidPayloadError, InvalidEnvelopeError } from './errors';
 
+// ===== limits =====
+// Every external field is bounded so a malicious peer cannot force unbounded
+// strings/arrays through validation, logging or persistence.
+const LIMITS = {
+  id: 128,
+  path: 4096,
+  name: 255,
+  url: 8192,
+  text: 32 * 1024,
+  errorMessage: 1024,
+  errorCode: 64,
+  token: 4096,
+  base64: 4 * 1024 * 1024,
+  entries: 10_000,
+  futureSkewMs: 24 * 60 * 60 * 1000,
+} as const;
+
 // ===== helpers =====
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function asString(v: unknown, field: string): string {
+function asString(v: unknown, field: string, maxLength: number = LIMITS.id): string {
   if (typeof v !== 'string') {
     throw new InvalidPayloadError('', 'field ' + field + ' must be string');
   }
-  return v;
-}
-
-function asOptionalString(v: unknown, field: string): string | undefined {
-  if (v === undefined) return undefined;
-  return asString(v, field);
-}
-
-function asNonNegativeInt(v: unknown, field: string): number {
-  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) {
-    throw new InvalidPayloadError('', 'field ' + field + ' must be non-negative integer');
+  if (v.length > maxLength) {
+    throw new InvalidPayloadError('', 'field ' + field + ' exceeds ' + maxLength + ' characters');
   }
   return v;
 }
 
-function asOptionalNonNegativeInt(v: unknown, field: string): number | undefined {
+function asNonEmptyString(v: unknown, field: string, maxLength: number = LIMITS.id): string {
+  const s = asString(v, field, maxLength);
+  if (s.length === 0) {
+    throw new InvalidPayloadError('', 'field ' + field + ' must not be empty');
+  }
+  return s;
+}
+
+function asOptionalString(
+  v: unknown,
+  field: string,
+  maxLength: number = LIMITS.id,
+): string | undefined {
   if (v === undefined) return undefined;
-  return asNonNegativeInt(v, field);
+  return asString(v, field, maxLength);
+}
+
+function asOptionalNonEmptyString(
+  v: unknown,
+  field: string,
+  maxLength: number = LIMITS.id,
+): string | undefined {
+  if (v === undefined) return undefined;
+  return asNonEmptyString(v, field, maxLength);
+}
+
+function asNullableString(
+  v: unknown,
+  field: string,
+  maxLength: number,
+): string | null {
+  if (v === null) return null;
+  return asString(v, field, maxLength);
+}
+
+function asPlainFileName(v: unknown, field: string): string {
+  const s = asNonEmptyString(v, field, LIMITS.name);
+  // 只接受单个文件名：拒绝路径分隔符、NUL 和控制字符
+  // eslint-disable-next-line no-control-regex
+  if (s === '.' || s === '..' || /[/\\]/.test(s) || /[\u0000-\u001f\u007f]/.test(s)) {
+    throw new InvalidPayloadError('', 'field ' + field + ' must be a plain file name');
+  }
+  return s;
+}
+
+function asNonNegativeInt(v: unknown, field: string, max?: number): number {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) {
+    throw new InvalidPayloadError('', 'field ' + field + ' must be non-negative integer');
+  }
+  if (max !== undefined && v > max) {
+    throw new InvalidPayloadError('', 'field ' + field + ' exceeds ' + max);
+  }
+  return v;
+}
+
+function asOptionalNonNegativeInt(v: unknown, field: string, max?: number): number | undefined {
+  if (v === undefined) return undefined;
+  return asNonNegativeInt(v, field, max);
+}
+
+function asFiniteNumber(v: unknown, field: string): number {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
+    throw new InvalidPayloadError('', 'field ' + field + ' must be non-negative finite number');
+  }
+  return v;
 }
 
 function asBoolean(v: unknown, field: string): boolean {
@@ -64,126 +155,447 @@ function asBoolean(v: unknown, field: string): boolean {
   return v;
 }
 
+function asEnum<T extends string>(v: unknown, field: string, values: readonly T[]): T {
+  if (typeof v !== 'string' || !values.includes(v as T)) {
+    throw new InvalidPayloadError('', 'field ' + field + ' has invalid value: ' + String(v));
+  }
+  return v as T;
+}
+
 function asBase64(v: unknown, field: string): string {
-  const s = asString(v, field);
+  const s = asString(v, field, LIMITS.base64);
   if (s.length > 0 && !/^[A-Za-z0-9+/]*={0,2}$/.test(s)) {
     throw new InvalidPayloadError('', 'field ' + field + ' must be base64 string');
   }
   return s;
 }
 
+function asPayloadObject(payload: unknown, type: WSMessageType): Record<string, unknown> {
+  if (!isObject(payload)) {
+    throw new InvalidPayloadError(type, 'payload must be object');
+  }
+  return payload;
+}
+
 // ===== per-message validators =====
 
+function validateEmptyPayload(payload: unknown): Record<string, never> {
+  if (payload !== undefined && !isObject(payload)) {
+    throw new InvalidPayloadError('', 'payload must be object or omitted');
+  }
+  return {};
+}
+
 function validateCmdFetchFilePayload(payload: unknown): CmdFetchFilePayload {
-  if (!isObject(payload)) throw new InvalidPayloadError(WSMessageType.CMD_FETCH_FILE, 'payload must be object');
+  const p = asPayloadObject(payload, WSMessageType.CMD_FETCH_FILE);
   return {
-    ...payload,
-    transferId: asString(payload.transferId, 'transferId'),
-    token: asString(payload.token, 'token'),
-    rangeStart: asOptionalNonNegativeInt(payload.rangeStart, 'rangeStart'),
-    rangeEnd: asOptionalNonNegativeInt(payload.rangeEnd, 'rangeEnd'),
-    clientId: asOptionalString(payload.clientId, 'clientId'),
+    transferId: asNonEmptyString(p.transferId, 'transferId'),
+    token: asNonEmptyString(p.token, 'token', LIMITS.token),
+    rangeStart: asOptionalNonNegativeInt(p.rangeStart, 'rangeStart', Number.MAX_SAFE_INTEGER),
+    rangeEnd: asOptionalNonNegativeInt(p.rangeEnd, 'rangeEnd', Number.MAX_SAFE_INTEGER),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
   };
 }
 
-const CANCEL_REASONS: string[] = ['user_cancel', 'client_disconnect', 'session_revoked', 'proxy_closed', 'timeout'];
+const CANCEL_REASONS = ['user_cancel', 'client_disconnect', 'session_revoked', 'proxy_closed', 'timeout'] as const;
+const UPLOAD_CANCEL_REASONS = ['user_cancel', 'client_disconnect', 'timeout'] as const;
 
 function validateCmdCancelTransferPayload(payload: unknown): CmdCancelTransferPayload {
-  if (!isObject(payload)) throw new InvalidPayloadError(WSMessageType.CMD_CANCEL_TRANSFER, 'payload must be object');
-  const reason = payload.reason as CmdCancelTransferPayload['reason'] | undefined;
-  if (reason !== undefined && !CANCEL_REASONS.includes(reason)) {
-    throw new InvalidPayloadError(WSMessageType.CMD_CANCEL_TRANSFER, 'invalid reason: ' + String(reason));
-  }
+  const p = asPayloadObject(payload, WSMessageType.CMD_CANCEL_TRANSFER);
+  const reason = p.reason === undefined ? undefined : asEnum(p.reason, 'reason', CANCEL_REASONS);
   return {
-    ...payload,
-    transferId: asString(payload.transferId, 'transferId'),
+    transferId: asNonEmptyString(p.transferId, 'transferId'),
     reason,
   };
 }
 
 function validateCmdListDirPayload(payload: unknown): CmdListDirPayload {
-  if (!isObject(payload)) throw new InvalidPayloadError(WSMessageType.CMD_LIST_DIR, 'payload must be object');
+  const p = asPayloadObject(payload, WSMessageType.CMD_LIST_DIR);
   return {
-    ...payload,
-    path: asString(payload.path, 'path'),
-    requestId: asString(payload.requestId, 'requestId'),
-    clientId: asOptionalString(payload.clientId, 'clientId'),
-    sessionId: asOptionalString(payload.sessionId, 'sessionId'),
+    path: asNonEmptyString(p.path, 'path', LIMITS.path),
+    requestId: asNonEmptyString(p.requestId, 'requestId'),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateCmdListAllowedPayload(payload: unknown): {
+  requestId: string;
+  clientId?: string;
+  sessionId?: string;
+} {
+  const p = asPayloadObject(payload, WSMessageType.CMD_LIST_ALLOWED);
+  return {
+    requestId: asNonEmptyString(p.requestId, 'requestId'),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
 }
 
 function validateCmdRequestDownloadPayload(payload: unknown): CmdRequestDownloadPayload {
-  if (!isObject(payload)) throw new InvalidPayloadError(WSMessageType.CMD_REQUEST_DOWNLOAD, 'payload must be object');
+  const p = asPayloadObject(payload, WSMessageType.CMD_REQUEST_DOWNLOAD);
   return {
-    ...payload,
-    filePath: asString(payload.filePath, 'filePath'),
-    requestId: asString(payload.requestId, 'requestId'),
-    clientId: asOptionalString(payload.clientId, 'clientId'),
-    sessionId: asOptionalString(payload.sessionId, 'sessionId'),
+    filePath: asNonEmptyString(p.filePath, 'filePath', LIMITS.path),
+    requestId: asNonEmptyString(p.requestId, 'requestId'),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
 }
 
 function validateCmdRequestPreviewPayload(payload: unknown): CmdRequestPreviewPayload {
-  if (!isObject(payload)) throw new InvalidPayloadError(WSMessageType.CMD_REQUEST_PREVIEW, 'payload must be object');
+  const p = asPayloadObject(payload, WSMessageType.CMD_REQUEST_PREVIEW);
   return {
-    ...payload,
-    filePath: asString(payload.filePath, 'filePath'),
-    requestId: asString(payload.requestId, 'requestId'),
-    clientId: asOptionalString(payload.clientId, 'clientId'),
-    sessionId: asOptionalString(payload.sessionId, 'sessionId'),
+    filePath: asNonEmptyString(p.filePath, 'filePath', LIMITS.path),
+    requestId: asNonEmptyString(p.requestId, 'requestId'),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
 }
+
+const UPLOAD_CATEGORIES = ['images', 'videos', 'documents', 'archives', 'markdown'] as const;
+// 保持与 Host 端单文件上限一致（100 GiB），避免校验层放行不合理声明
+const MAX_UPLOAD_SIZE = 100 * 1024 * 1024 * 1024;
+const MAX_UPLOAD_CHUNKS = 1_000_000;
 
 function validateCmdUploadFileChunkPayload(payload: unknown): CmdUploadFileChunkPayload {
-  if (!isObject(payload)) throw new InvalidPayloadError(WSMessageType.CMD_UPLOAD_FILE_CHUNK, 'payload must be object');
+  const p = asPayloadObject(payload, WSMessageType.CMD_UPLOAD_FILE_CHUNK);
+  const totalChunks = asNonNegativeInt(p.totalChunks, 'totalChunks', MAX_UPLOAD_CHUNKS);
+  const chunkIndex = asNonNegativeInt(p.chunkIndex, 'chunkIndex', MAX_UPLOAD_CHUNKS - 1);
+  if (totalChunks < 1 || chunkIndex >= totalChunks) {
+    throw new InvalidPayloadError(
+      WSMessageType.CMD_UPLOAD_FILE_CHUNK,
+      'chunkIndex must be lower than totalChunks and totalChunks must be >= 1',
+    );
+  }
   return {
-    ...payload,
-    uploadId: asString(payload.uploadId, 'uploadId'),
-    fileName: asString(payload.fileName, 'fileName'),
-    mimeType: asString(payload.mimeType, 'mimeType'),
-    category: asString(payload.category, 'category') as CmdUploadFileChunkPayload['category'],
-    chunkIndex: asNonNegativeInt(payload.chunkIndex, 'chunkIndex'),
-    totalChunks: asNonNegativeInt(payload.totalChunks, 'totalChunks'),
-    totalSize: asNonNegativeInt(payload.totalSize, 'totalSize'),
-    data: asBase64(payload.data, 'data'),
-    clientId: asOptionalString(payload.clientId, 'clientId'),
-    sessionId: asOptionalString(payload.sessionId, 'sessionId'),
+    uploadId: asNonEmptyString(p.uploadId, 'uploadId'),
+    fileName: asPlainFileName(p.fileName, 'fileName'),
+    mimeType: asString(p.mimeType, 'mimeType', LIMITS.name),
+    category: asEnum(p.category, 'category', UPLOAD_CATEGORIES),
+    chunkIndex,
+    totalChunks,
+    totalSize: asNonNegativeInt(p.totalSize, 'totalSize', MAX_UPLOAD_SIZE),
+    data: asBase64(p.data, 'data'),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
 }
 
-function validateMsgTextPayload(payload: unknown): MsgTextPayload {
-  if (!isObject(payload)) throw new InvalidPayloadError(WSMessageType.MSG_TEXT, 'payload must be object');
+function validateUploadStartPayload(payload: unknown): UploadStartPayload {
+  const p = asPayloadObject(payload, WSMessageType.UPLOAD_START);
   return {
-    ...payload,
-    content: asString(payload.content, 'content'),
-    senderId: asOptionalString(payload.senderId, 'senderId'),
-    senderLabel: asOptionalString(payload.senderLabel, 'senderLabel'),
+    uploadId: asNonEmptyString(p.uploadId, 'uploadId'),
+    fileName: asPlainFileName(p.fileName, 'fileName'),
+    mimeType: asString(p.mimeType, 'mimeType', LIMITS.name),
+    category: asEnum(p.category, 'category', UPLOAD_CATEGORIES),
+    totalSize: asNonNegativeInt(p.totalSize, 'totalSize', MAX_UPLOAD_SIZE),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateUploadEndPayload(payload: unknown): UploadEndPayload {
+  const p = asPayloadObject(payload, WSMessageType.UPLOAD_END);
+  return {
+    uploadId: asNonEmptyString(p.uploadId, 'uploadId'),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateUploadCancelPayload(payload: unknown): UploadCancelPayload {
+  const p = asPayloadObject(payload, WSMessageType.UPLOAD_CANCEL);
+  return {
+    uploadId: asNonEmptyString(p.uploadId, 'uploadId'),
+    reason: p.reason === undefined ? undefined : asEnum(p.reason, 'reason', UPLOAD_CANCEL_REASONS),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateMsgTextPayload(payload: unknown): MsgTextPayload & {
+  clientId?: string;
+  sessionId?: string;
+  messageId?: string;
+  senderType?: string;
+} {
+  const p = asPayloadObject(payload, WSMessageType.MSG_TEXT);
+  return {
+    content: asNonEmptyString(p.content, 'content', LIMITS.text),
+    senderId: asOptionalNonEmptyString(p.senderId, 'senderId'),
+    senderLabel: asOptionalString(p.senderLabel, 'senderLabel', LIMITS.name),
+    // 路由字段：Host → Client 的消息用 clientId 定位接收方，必须保留
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+    messageId: asOptionalNonEmptyString(p.messageId, 'messageId'),
+    senderType: p.senderType === undefined
+      ? undefined
+      : asEnum(p.senderType, 'senderType', ['host', 'client', 'system'] as const),
+  };
+}
+
+const MSG_LEVELS = ['info', 'warning', 'error'] as const;
+
+function validateMsgSystemPayload(payload: unknown): MsgSystemPayload {
+  const p = asPayloadObject(payload, WSMessageType.MSG_SYSTEM);
+  return {
+    content: asNonEmptyString(p.content, 'content', LIMITS.text),
+    level: asEnum(p.level, 'level', MSG_LEVELS),
+  };
+}
+
+function validateMsgNotificationPayload(payload: unknown): {
+  message?: string;
+  content?: string;
+  level?: (typeof MSG_LEVELS)[number];
+  clientId?: string;
+  sessionId?: string;
+} {
+  const p = asPayloadObject(payload, WSMessageType.MSG_NOTIFICATION);
+  return {
+    message: asOptionalString(p.message, 'message', LIMITS.text),
+    content: asOptionalString(p.content, 'content', LIMITS.text),
+    level: p.level === undefined ? undefined : asEnum(p.level, 'level', MSG_LEVELS),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
 }
 
 function validateRespFileChunkPayload(payload: unknown): RespFileChunkPayload {
-  if (!isObject(payload)) throw new InvalidPayloadError(WSMessageType.RESP_FILE_CHUNK, 'payload must be object');
+  const p = asPayloadObject(payload, WSMessageType.RESP_FILE_CHUNK);
   return {
-    ...payload,
-    transferId: asString(payload.transferId, 'transferId'),
-    seq: asNonNegativeInt(payload.seq, 'seq'),
-    data: asBase64(payload.data, 'data'),
-    eof: asBoolean(payload.eof, 'eof'),
-    totalSize: asOptionalNonNegativeInt(payload.totalSize, 'totalSize'),
-    rangeStart: asOptionalNonNegativeInt(payload.rangeStart, 'rangeStart'),
-    rangeEnd: asOptionalNonNegativeInt(payload.rangeEnd, 'rangeEnd'),
-    contentType: asOptionalString(payload.contentType, 'contentType'),
-    fileName: asOptionalString(payload.fileName, 'fileName'),
+    transferId: asNonEmptyString(p.transferId, 'transferId'),
+    seq: asNonNegativeInt(p.seq, 'seq', Number.MAX_SAFE_INTEGER),
+    data: asBase64(p.data, 'data'),
+    eof: asBoolean(p.eof, 'eof'),
+    totalSize: asOptionalNonNegativeInt(p.totalSize, 'totalSize', Number.MAX_SAFE_INTEGER),
+    rangeStart: asOptionalNonNegativeInt(p.rangeStart, 'rangeStart', Number.MAX_SAFE_INTEGER),
+    rangeEnd: asOptionalNonNegativeInt(p.rangeEnd, 'rangeEnd', Number.MAX_SAFE_INTEGER),
+    contentType: asOptionalString(p.contentType, 'contentType', LIMITS.name),
+    fileName: p.fileName === undefined ? undefined : asPlainFileName(p.fileName, 'fileName'),
   };
 }
 
 function validateRespFileErrorPayload(payload: unknown): RespFileErrorPayload {
-  if (!isObject(payload)) throw new InvalidPayloadError(WSMessageType.RESP_FILE_ERROR, 'payload must be object');
+  const p = asPayloadObject(payload, WSMessageType.RESP_FILE_ERROR);
   return {
-    ...payload,
-    transferId: asString(payload.transferId, 'transferId'),
-    code: asString(payload.code, 'code'),
-    message: asString(payload.message, 'message'),
+    transferId: asNonEmptyString(p.transferId, 'transferId'),
+    code: asNonEmptyString(p.code, 'code', LIMITS.errorCode),
+    message: asString(p.message, 'message', LIMITS.errorMessage),
+  };
+}
+
+function validateFileEntry(entry: unknown): FileEntry {
+  if (!isObject(entry)) {
+    throw new InvalidPayloadError('', 'entry must be object');
+  }
+  return {
+    name: asNonEmptyString(entry.name, 'entry.name', LIMITS.name),
+    path: asNonEmptyString(entry.path, 'entry.path', LIMITS.path),
+    type: asEnum(entry.type, 'entry.type', ['file', 'dir'] as const),
+    size: asNonNegativeInt(entry.size, 'entry.size', Number.MAX_SAFE_INTEGER),
+    modifiedAt: asFiniteNumber(entry.modifiedAt, 'entry.modifiedAt'),
+    extension: asString(entry.extension, 'entry.extension', 32),
+    isPreviewable: asBoolean(entry.isPreviewable, 'entry.isPreviewable'),
+    permission: entry.permission === undefined
+      ? undefined
+      : asEnum(entry.permission, 'entry.permission', ['readonly', 'download'] as const),
+  };
+}
+
+function validateRespDirListPayload(payload: unknown): RespDirListPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_DIR_LIST);
+  if (!Array.isArray(p.entries)) {
+    throw new InvalidPayloadError(WSMessageType.RESP_DIR_LIST, 'entries must be array');
+  }
+  if (p.entries.length > LIMITS.entries) {
+    throw new InvalidPayloadError(WSMessageType.RESP_DIR_LIST, 'entries exceeds ' + LIMITS.entries);
+  }
+  return {
+    requestId: asNonEmptyString(p.requestId, 'requestId'),
+    path: asNullableString(p.path, 'path', LIMITS.path),
+    entries: p.entries.map(validateFileEntry),
+    parentPath: asNullableString(p.parentPath, 'parentPath', LIMITS.path),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateRespDirErrorPayload(payload: unknown): RespDirErrorPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_DIR_ERROR);
+  return {
+    requestId: asNonEmptyString(p.requestId, 'requestId'),
+    code: asNonEmptyString(p.code, 'code', LIMITS.errorCode),
+    message: asString(p.message, 'message', LIMITS.errorMessage),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateRespDownloadReadyPayload(payload: unknown): RespDownloadReadyPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_DOWNLOAD_READY);
+  return {
+    requestId: asNonEmptyString(p.requestId, 'requestId'),
+    downloadUrl: asNonEmptyString(p.downloadUrl, 'downloadUrl', LIMITS.url),
+    fileName: asPlainFileName(p.fileName, 'fileName'),
+    fileSize: asNonNegativeInt(p.fileSize, 'fileSize', Number.MAX_SAFE_INTEGER),
+    expiresAt: asNonNegativeInt(p.expiresAt, 'expiresAt', Number.MAX_SAFE_INTEGER),
+    resourceId: asOptionalNonEmptyString(p.resourceId, 'resourceId'),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateRespDownloadErrorPayload(payload: unknown): RespDownloadErrorPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_DOWNLOAD_ERROR);
+  return {
+    requestId: asNonEmptyString(p.requestId, 'requestId'),
+    code: asNonEmptyString(p.code, 'code', LIMITS.errorCode),
+    message: asString(p.message, 'message', LIMITS.errorMessage),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+const PREVIEW_CATEGORIES = ['image', 'text', 'pdf', 'unknown'] as const;
+
+function validateRespPreviewReadyPayload(payload: unknown): RespPreviewReadyPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_PREVIEW_READY);
+  return {
+    requestId: asNonEmptyString(p.requestId, 'requestId'),
+    previewUrl: asNonEmptyString(p.previewUrl, 'previewUrl', LIMITS.url),
+    fileName: asPlainFileName(p.fileName, 'fileName'),
+    fileSize: asNonNegativeInt(p.fileSize, 'fileSize', Number.MAX_SAFE_INTEGER),
+    extension: asString(p.extension, 'extension', 32),
+    category: asEnum(p.category, 'category', PREVIEW_CATEGORIES),
+    expiresAt: asNonNegativeInt(p.expiresAt, 'expiresAt', Number.MAX_SAFE_INTEGER),
+    resourceId: asOptionalNonEmptyString(p.resourceId, 'resourceId'),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateRespPreviewErrorPayload(payload: unknown): RespPreviewErrorPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_PREVIEW_ERROR);
+  return {
+    requestId: asNonEmptyString(p.requestId, 'requestId'),
+    code: asNonEmptyString(p.code, 'code', LIMITS.errorCode),
+    message: asString(p.message, 'message', LIMITS.errorMessage),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateRespUploadAckPayload(payload: unknown): RespUploadAckPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_UPLOAD_ACK);
+  return {
+    uploadId: asNonEmptyString(p.uploadId, 'uploadId'),
+    fileName: asPlainFileName(p.fileName, 'fileName'),
+    savedPath: asNonEmptyString(p.savedPath, 'savedPath', LIMITS.path),
+    fileSize: asNonNegativeInt(p.fileSize, 'fileSize', Number.MAX_SAFE_INTEGER),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateRespUploadErrorPayload(payload: unknown): RespUploadErrorPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_UPLOAD_ERROR);
+  return {
+    uploadId: asNonEmptyString(p.uploadId, 'uploadId'),
+    message: asString(p.message, 'message', LIMITS.errorMessage),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+const TRANSFER_STATES = [
+  TransferState.PENDING,
+  TransferState.ACCEPTED,
+  TransferState.STREAMING,
+  TransferState.PAUSED,
+  TransferState.CANCELLED,
+  TransferState.FAILED,
+  TransferState.COMPLETED,
+] as const;
+
+function validateRespTransferStatePayload(payload: unknown): RespTransferStatePayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_TRANSFER_STATE);
+  return {
+    transferId: asNonEmptyString(p.transferId, 'transferId'),
+    state: asEnum(p.state, 'state', TRANSFER_STATES),
+    transferredBytes: asOptionalNonNegativeInt(p.transferredBytes, 'transferredBytes', Number.MAX_SAFE_INTEGER),
+    expectedBytes: asOptionalNonNegativeInt(p.expectedBytes, 'expectedBytes', Number.MAX_SAFE_INTEGER),
+    errorCode: asOptionalString(p.errorCode, 'errorCode', LIMITS.errorCode),
+    errorMessage: asOptionalString(p.errorMessage, 'errorMessage', LIMITS.errorMessage),
+    cancelReason: p.cancelReason === undefined
+      ? undefined
+      : asEnum(p.cancelReason, 'cancelReason', CANCEL_REASONS),
+  };
+}
+
+function validateClientJoinedPayload(payload: unknown): ClientJoinedPayload {
+  const p = asPayloadObject(payload, WSMessageType.CLIENT_JOINED);
+  return {
+    clientId: asNonEmptyString(p.clientId, 'clientId'),
+    clientLabel: asString(p.clientLabel, 'clientLabel', LIMITS.name),
+    timestamp: asNonNegativeInt(p.timestamp, 'timestamp', Number.MAX_SAFE_INTEGER),
+  };
+}
+
+function validateClientLeftPayload(payload: unknown): ClientLeftPayload {
+  const p = asPayloadObject(payload, WSMessageType.CLIENT_LEFT);
+  return {
+    clientId: asNonEmptyString(p.clientId, 'clientId'),
+    timestamp: asNonNegativeInt(p.timestamp, 'timestamp', Number.MAX_SAFE_INTEGER),
+  };
+}
+
+function validateHostOnlinePayload(payload: unknown): HostOnlinePayload {
+  const p = asPayloadObject(payload, WSMessageType.HOST_ONLINE);
+  return {
+    hostId: asNonEmptyString(p.hostId, 'hostId'),
+    hostName: asString(p.hostName, 'hostName', LIMITS.name),
+    timestamp: asNonNegativeInt(p.timestamp, 'timestamp', Number.MAX_SAFE_INTEGER),
+  };
+}
+
+function validateHostOfflinePayload(payload: unknown): HostOfflinePayload {
+  const p = asPayloadObject(payload, WSMessageType.HOST_OFFLINE);
+  return {
+    hostId: asNonEmptyString(p.hostId, 'hostId'),
+    timestamp: asNonNegativeInt(p.timestamp, 'timestamp', Number.MAX_SAFE_INTEGER),
+  };
+}
+
+function validateSessionRevokedPayload(payload: unknown): SessionRevokedPayload {
+  const p = asPayloadObject(payload, WSMessageType.SESSION_REVOKED);
+  return {
+    sessionId: asNonEmptyString(p.sessionId, 'sessionId'),
+    reason: asString(p.reason, 'reason', LIMITS.name),
+    timestamp: asNonNegativeInt(p.timestamp, 'timestamp', Number.MAX_SAFE_INTEGER),
+  };
+}
+
+function validateHostDirsUpdatedPayload(payload: unknown): { timestamp?: number } {
+  const p = payload === undefined ? {} : asPayloadObject(payload, WSMessageType.HOST_DIRS_UPDATED);
+  return {
+    timestamp: asOptionalNonNegativeInt(p.timestamp, 'timestamp', Number.MAX_SAFE_INTEGER),
+  };
+}
+
+function validateErrorPayload(payload: unknown): ErrorPayload {
+  const p = asPayloadObject(payload, WSMessageType.ERROR);
+  return {
+    code: asNonEmptyString(p.code, 'code', LIMITS.errorCode),
+    message: asString(p.message, 'message', LIMITS.errorMessage),
+  };
+}
+
+function validateAckPayload(payload: unknown): { message?: string; type?: 'host' | 'client' } {
+  const p = asPayloadObject(payload, WSMessageType.ACK);
+  return {
+    message: asOptionalString(p.message, 'message', LIMITS.errorMessage),
+    type: p.type === undefined ? undefined : asEnum(p.type, 'type', ['host', 'client'] as const),
   };
 }
 
@@ -192,36 +604,122 @@ function validateRespFileErrorPayload(payload: unknown): RespFileErrorPayload {
 type ValidatorFn = (payload: unknown) => unknown;
 
 const validators = new Map<WSMessageType, ValidatorFn>([
-  [WSMessageType.CMD_FETCH_FILE, validateCmdFetchFilePayload],
-  [WSMessageType.CMD_CANCEL_TRANSFER, validateCmdCancelTransferPayload],
+  [WSMessageType.PING, validateEmptyPayload],
+  [WSMessageType.PONG, validateEmptyPayload],
+  [WSMessageType.CLIENT_JOINED, validateClientJoinedPayload],
+  [WSMessageType.CLIENT_LEFT, validateClientLeftPayload],
+  [WSMessageType.HOST_ONLINE, validateHostOnlinePayload],
+  [WSMessageType.HOST_OFFLINE, validateHostOfflinePayload],
+  [WSMessageType.SESSION_REVOKED, validateSessionRevokedPayload],
   [WSMessageType.CMD_LIST_DIR, validateCmdListDirPayload],
-  [WSMessageType.CMD_REQUEST_DOWNLOAD, validateCmdRequestDownloadPayload],
+  [WSMessageType.RESP_DIR_LIST, validateRespDirListPayload],
+  [WSMessageType.RESP_DIR_ERROR, validateRespDirErrorPayload],
+  [WSMessageType.CMD_LIST_ALLOWED, validateCmdListAllowedPayload],
   [WSMessageType.CMD_REQUEST_PREVIEW, validateCmdRequestPreviewPayload],
-  [WSMessageType.CMD_UPLOAD_FILE_CHUNK, validateCmdUploadFileChunkPayload],
-  [WSMessageType.MSG_TEXT, validateMsgTextPayload],
+  [WSMessageType.RESP_PREVIEW_READY, validateRespPreviewReadyPayload],
+  [WSMessageType.RESP_PREVIEW_ERROR, validateRespPreviewErrorPayload],
+  [WSMessageType.CMD_REQUEST_DOWNLOAD, validateCmdRequestDownloadPayload],
+  [WSMessageType.RESP_DOWNLOAD_READY, validateRespDownloadReadyPayload],
+  [WSMessageType.RESP_DOWNLOAD_ERROR, validateRespDownloadErrorPayload],
+  [WSMessageType.CMD_FETCH_FILE, validateCmdFetchFilePayload],
   [WSMessageType.RESP_FILE_CHUNK, validateRespFileChunkPayload],
   [WSMessageType.RESP_FILE_ERROR, validateRespFileErrorPayload],
+  [WSMessageType.MSG_TEXT, validateMsgTextPayload],
+  [WSMessageType.MSG_SYSTEM, validateMsgSystemPayload],
+  [WSMessageType.MSG_NOTIFICATION, validateMsgNotificationPayload],
+  [WSMessageType.CMD_CANCEL_TRANSFER, validateCmdCancelTransferPayload],
+  [WSMessageType.RESP_TRANSFER_STATE, validateRespTransferStatePayload],
+  [WSMessageType.CMD_UPLOAD_FILE_CHUNK, validateCmdUploadFileChunkPayload],
+  [WSMessageType.RESP_UPLOAD_ACK, validateRespUploadAckPayload],
+  [WSMessageType.RESP_UPLOAD_ERROR, validateRespUploadErrorPayload],
+  [WSMessageType.UPLOAD_START, validateUploadStartPayload],
+  [WSMessageType.UPLOAD_END, validateUploadEndPayload],
+  [WSMessageType.UPLOAD_CANCEL, validateUploadCancelPayload],
+  [WSMessageType.HOST_DIRS_UPDATED, validateHostDirsUpdatedPayload],
+  [WSMessageType.ERROR, validateErrorPayload],
+  [WSMessageType.ACK, validateAckPayload],
 ]);
+
+// ===== direction policy =====
+// Which peer role may originate each message type. `relay` messages are
+// generated by the relay itself and must never be accepted from a peer.
+export type WSMessageSender = 'host' | 'client';
+type DirectionPolicy = WSMessageSender | 'both' | 'relay';
+
+export const MESSAGE_DIRECTION: Record<WSMessageType, DirectionPolicy> = {
+  [WSMessageType.PING]: 'both',
+  [WSMessageType.PONG]: 'both',
+  [WSMessageType.CLIENT_JOINED]: 'relay',
+  [WSMessageType.CLIENT_LEFT]: 'relay',
+  [WSMessageType.HOST_ONLINE]: 'relay',
+  [WSMessageType.HOST_OFFLINE]: 'relay',
+  [WSMessageType.SESSION_REVOKED]: 'relay',
+  [WSMessageType.CMD_LIST_DIR]: 'client',
+  [WSMessageType.RESP_DIR_LIST]: 'host',
+  [WSMessageType.RESP_DIR_ERROR]: 'host',
+  [WSMessageType.CMD_LIST_ALLOWED]: 'client',
+  [WSMessageType.CMD_REQUEST_PREVIEW]: 'client',
+  [WSMessageType.RESP_PREVIEW_READY]: 'host',
+  [WSMessageType.RESP_PREVIEW_ERROR]: 'host',
+  [WSMessageType.CMD_REQUEST_DOWNLOAD]: 'client',
+  [WSMessageType.RESP_DOWNLOAD_READY]: 'host',
+  [WSMessageType.RESP_DOWNLOAD_ERROR]: 'host',
+  [WSMessageType.CMD_FETCH_FILE]: 'relay',
+  [WSMessageType.RESP_FILE_CHUNK]: 'host',
+  [WSMessageType.RESP_FILE_ERROR]: 'host',
+  [WSMessageType.MSG_TEXT]: 'both',
+  [WSMessageType.MSG_SYSTEM]: 'relay',
+  [WSMessageType.MSG_NOTIFICATION]: 'host',
+  [WSMessageType.CMD_CANCEL_TRANSFER]: 'both',
+  [WSMessageType.RESP_TRANSFER_STATE]: 'host',
+  [WSMessageType.CMD_UPLOAD_FILE_CHUNK]: 'client',
+  [WSMessageType.RESP_UPLOAD_ACK]: 'host',
+  [WSMessageType.RESP_UPLOAD_ERROR]: 'host',
+  [WSMessageType.UPLOAD_START]: 'client',
+  [WSMessageType.UPLOAD_END]: 'client',
+  [WSMessageType.UPLOAD_CANCEL]: 'client',
+  [WSMessageType.HOST_DIRS_UPDATED]: 'host',
+  [WSMessageType.ERROR]: 'relay',
+  [WSMessageType.ACK]: 'relay',
+};
+
+export function isMessageAllowedFrom(type: WSMessageType, sender: WSMessageSender): boolean {
+  const policy = MESSAGE_DIRECTION[type];
+  return policy === 'both' || policy === sender;
+}
 
 /**
  * Validate a message payload against its declared type.
  * Returns the narrowed/validated payload on success.
- * Throws InvalidPayloadError on failure.
- *
- * For message types without a registered validator, returns the payload as-is.
+ * Throws InvalidPayloadError on failure or when no validator is registered.
  */
 export function validatePayload(type: WSMessageType, payload: unknown): unknown {
   const validator = validators.get(type);
-  if (!validator) return payload;
+  if (!validator) {
+    throw new InvalidPayloadError(type, 'no validator registered for ' + type);
+  }
   return validator(payload);
+}
+
+function envelopeOptionalString(v: unknown, field: string): string | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || v.length === 0 || v.length > LIMITS.id) {
+    throw new InvalidEnvelopeError(
+      'field ' + field + ' must be a non-empty string of at most ' + LIMITS.id + ' characters',
+    );
+  }
+  return v;
 }
 
 /**
  * Validate a complete message envelope.
  * Returns the validated WSMessage on success.
- * Throws InvalidEnvelopeError on failure.
+ * Throws InvalidEnvelopeError / InvalidPayloadError on failure.
+ *
+ * @param sender peer role that sent the message; when provided, messages whose
+ *   direction policy does not allow that role are rejected.
  */
-export function validateMessage(message: unknown): WSMessage {
+export function validateMessage(message: unknown, sender?: WSMessageSender): WSMessage {
   if (!isObject(message)) {
     throw new InvalidEnvelopeError('message must be JSON object');
   }
@@ -231,21 +729,42 @@ export function validateMessage(message: unknown): WSMessage {
     throw new InvalidEnvelopeError('unknown or missing type: ' + String(type));
   }
 
-  const timestamp = message.timestamp;
-  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) {
-    throw new InvalidEnvelopeError('timestamp must be finite number');
+  const messageType = type as WSMessageType;
+
+  if (sender && !isMessageAllowedFrom(messageType, sender)) {
+    throw new InvalidEnvelopeError(
+      'message type ' + messageType + ' is not allowed from ' + sender,
+    );
   }
 
-  const validatedPayload = validatePayload(type as WSMessageType, message.payload);
+  const timestamp = message.timestamp;
+  if (
+    typeof timestamp !== 'number' ||
+    !Number.isFinite(timestamp) ||
+    timestamp < 0 ||
+    timestamp > Date.now() + LIMITS.futureSkewMs
+  ) {
+    throw new InvalidEnvelopeError('timestamp must be a finite, non-negative number');
+  }
+
+  let senderType: string | undefined;
+  if (message.senderType !== undefined) {
+    if (typeof message.senderType !== 'string' || !['host', 'client', 'system'].includes(message.senderType)) {
+      throw new InvalidEnvelopeError('senderType must be host, client or system');
+    }
+    senderType = message.senderType;
+  }
+
+  const validatedPayload = validatePayload(messageType, message.payload);
 
   return {
-    id: typeof message.id === 'string' ? message.id : '',
-    type: type as WSMessageType,
+    id: message.id === undefined ? '' : envelopeOptionalString(message.id, 'id') as string,
+    type: messageType,
     payload: validatedPayload,
     timestamp,
-    sessionId: typeof message.sessionId === 'string' ? message.sessionId : undefined,
-    senderId: typeof message.senderId === 'string' ? message.senderId : undefined,
-    senderType: typeof message.senderType === 'string' ? message.senderType : undefined,
+    sessionId: envelopeOptionalString(message.sessionId, 'sessionId'),
+    senderId: envelopeOptionalString(message.senderId, 'senderId'),
+    senderType,
   };
 }
 

@@ -228,7 +228,7 @@ export function setupWebSocket(app: FastifyInstance): void {
 
       try {
         const raw = JSON.parse(data.toString());
-        const message = validateMessage(raw);
+        const message = validateMessage(raw, meta.type);
         void handleMessage(socket, message, meta).catch((err: unknown) => app.log.error({ err }, 'handleMessage 未捕获异常'));
       } catch (err) {
         app.log.error({ err }, '解析 WebSocket 消息失败');
