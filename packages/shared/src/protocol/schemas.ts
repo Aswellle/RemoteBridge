@@ -17,9 +17,11 @@ import type {
   CmdFetchFilePayload,
   CmdCancelTransferPayload,
   CmdListDirPayload,
+  CmdListUploadTargetsPayload,
   CmdRequestDownloadPayload,
   CmdRequestPreviewPayload,
   CmdUploadFileChunkPayload,
+  CmdUploadPrecheckPayload,
   ErrorPayload,
   FileEntry,
   HostOfflinePayload,
@@ -37,10 +39,14 @@ import type {
   RespTransferStatePayload,
   RespUploadAckPayload,
   RespUploadErrorPayload,
+  RespUploadPrecheckPayload,
+  RespUploadProgressPayload,
+  RespUploadTargetsPayload,
   SessionRevokedPayload,
   UploadCancelPayload,
   UploadEndPayload,
   UploadStartPayload,
+  UploadTargetInfo,
 } from '../ws-types';
 import {
   WSMessageType,
@@ -264,6 +270,9 @@ function validateCmdRequestPreviewPayload(payload: unknown): CmdRequestPreviewPa
 }
 
 const UPLOAD_CATEGORIES = ['images', 'videos', 'documents', 'archives', 'markdown'] as const;
+const UPLOAD_CONFLICT_POLICIES = ['rename', 'overwrite', 'skip'] as const;
+// Host 目前固定返回 5 个配置目录；上限用于阻止恶意端强制解析超大数组
+const MAX_UPLOAD_TARGETS = 16;
 // 保持与 Host 端单文件上限一致（100 GiB），避免校验层放行不合理声明
 const MAX_UPLOAD_SIZE = 100 * 1024 * 1024 * 1024;
 const MAX_UPLOAD_CHUNKS = 1_000_000;
@@ -300,6 +309,12 @@ function validateUploadStartPayload(payload: unknown): UploadStartPayload {
     mimeType: asString(p.mimeType, 'mimeType', LIMITS.name),
     category: asEnum(p.category, 'category', UPLOAD_CATEGORIES),
     totalSize: asNonNegativeInt(p.totalSize, 'totalSize', MAX_UPLOAD_SIZE),
+    targetCategory: p.targetCategory === undefined
+      ? undefined
+      : asEnum(p.targetCategory, 'targetCategory', UPLOAD_CATEGORIES),
+    conflictPolicy: p.conflictPolicy === undefined
+      ? undefined
+      : asEnum(p.conflictPolicy, 'conflictPolicy', UPLOAD_CONFLICT_POLICIES),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
     sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
@@ -319,6 +334,82 @@ function validateUploadCancelPayload(payload: unknown): UploadCancelPayload {
   return {
     uploadId: asUploadId(p.uploadId),
     reason: p.reason === undefined ? undefined : asEnum(p.reason, 'reason', UPLOAD_CANCEL_REASONS),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateCmdListUploadTargetsPayload(payload: unknown): CmdListUploadTargetsPayload {
+  const p = asPayloadObject(payload, WSMessageType.CMD_LIST_UPLOAD_TARGETS);
+  return {
+    requestId: asNonEmptyString(p.requestId, 'requestId', LIMITS.id),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateUploadTarget(value: unknown, index: number): UploadTargetInfo {
+  if (!isObject(value)) {
+    throw new InvalidPayloadError('', `targets[${index}] must be object`);
+  }
+  return {
+    category: asEnum(value.category, `targets[${index}].category`, UPLOAD_CATEGORIES),
+    path: asNonEmptyString(value.path, `targets[${index}].path`, LIMITS.path),
+  };
+}
+
+function validateRespUploadTargetsPayload(payload: unknown): RespUploadTargetsPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_UPLOAD_TARGETS);
+  if (!Array.isArray(p.targets)) {
+    throw new InvalidPayloadError('', 'targets must be array');
+  }
+  if (p.targets.length > MAX_UPLOAD_TARGETS) {
+    throw new InvalidPayloadError('', `targets exceeds ${MAX_UPLOAD_TARGETS} entries`);
+  }
+  return {
+    requestId: asNonEmptyString(p.requestId, 'requestId', LIMITS.id),
+    targets: p.targets.map((target, index) => validateUploadTarget(target, index)),
+    error: asOptionalString(p.error, 'error', LIMITS.errorMessage),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateCmdUploadPrecheckPayload(payload: unknown): CmdUploadPrecheckPayload {
+  const p = asPayloadObject(payload, WSMessageType.CMD_UPLOAD_PRECHECK);
+  return {
+    requestId: asNonEmptyString(p.requestId, 'requestId', LIMITS.id),
+    fileName: asPlainFileName(p.fileName, 'fileName'),
+    category: asEnum(p.category, 'category', UPLOAD_CATEGORIES),
+    targetCategory: p.targetCategory === undefined
+      ? undefined
+      : asEnum(p.targetCategory, 'targetCategory', UPLOAD_CATEGORIES),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateRespUploadPrecheckPayload(payload: unknown): RespUploadPrecheckPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_UPLOAD_PRECHECK);
+  return {
+    requestId: asNonEmptyString(p.requestId, 'requestId', LIMITS.id),
+    fileName: asPlainFileName(p.fileName, 'fileName'),
+    exists: asBoolean(p.exists, 'exists'),
+    suggestedName: p.suggestedName === undefined
+      ? undefined
+      : asPlainFileName(p.suggestedName, 'suggestedName'),
+    error: asOptionalString(p.error, 'error', LIMITS.errorMessage),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateRespUploadProgressPayload(payload: unknown): RespUploadProgressPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_UPLOAD_PROGRESS);
+  return {
+    uploadId: asUploadId(p.uploadId),
+    receivedBytes: asNonNegativeInt(p.receivedBytes, 'receivedBytes', MAX_UPLOAD_SIZE),
+    totalSize: asNonNegativeInt(p.totalSize, 'totalSize', MAX_UPLOAD_SIZE),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
     sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
@@ -515,6 +606,7 @@ function validateRespUploadErrorPayload(payload: unknown): RespUploadErrorPayloa
   const p = asPayloadObject(payload, WSMessageType.RESP_UPLOAD_ERROR);
   return {
     uploadId: asNonEmptyString(p.uploadId, 'uploadId'),
+    code: asOptionalNonEmptyString(p.code, 'code', LIMITS.errorCode),
     message: asString(p.message, 'message', LIMITS.errorMessage),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
     sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
@@ -648,6 +740,11 @@ const validators = new Map<WSMessageType, ValidatorFn>([
   [WSMessageType.UPLOAD_START, validateUploadStartPayload],
   [WSMessageType.UPLOAD_END, validateUploadEndPayload],
   [WSMessageType.UPLOAD_CANCEL, validateUploadCancelPayload],
+  [WSMessageType.CMD_LIST_UPLOAD_TARGETS, validateCmdListUploadTargetsPayload],
+  [WSMessageType.RESP_UPLOAD_TARGETS, validateRespUploadTargetsPayload],
+  [WSMessageType.CMD_UPLOAD_PRECHECK, validateCmdUploadPrecheckPayload],
+  [WSMessageType.RESP_UPLOAD_PRECHECK, validateRespUploadPrecheckPayload],
+  [WSMessageType.RESP_UPLOAD_PROGRESS, validateRespUploadProgressPayload],
   [WSMessageType.HOST_DIRS_UPDATED, validateHostDirsUpdatedPayload],
   [WSMessageType.ERROR, validateErrorPayload],
   [WSMessageType.ACK, validateAckPayload],
@@ -691,6 +788,11 @@ export const MESSAGE_DIRECTION: Record<WSMessageType, DirectionPolicy> = {
   [WSMessageType.UPLOAD_START]: 'client',
   [WSMessageType.UPLOAD_END]: 'client',
   [WSMessageType.UPLOAD_CANCEL]: 'client',
+  [WSMessageType.CMD_LIST_UPLOAD_TARGETS]: 'client',
+  [WSMessageType.RESP_UPLOAD_TARGETS]: 'host',
+  [WSMessageType.CMD_UPLOAD_PRECHECK]: 'client',
+  [WSMessageType.RESP_UPLOAD_PRECHECK]: 'host',
+  [WSMessageType.RESP_UPLOAD_PROGRESS]: 'host',
   [WSMessageType.HOST_DIRS_UPDATED]: 'host',
   [WSMessageType.ERROR]: 'relay',
   [WSMessageType.ACK]: 'relay',

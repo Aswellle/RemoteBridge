@@ -14,7 +14,7 @@ export interface TransferRow {
   filePath: string;
   fileSize: number;
   transferredBytes: number;
-  status: 'pending' | 'streaming' | 'completed' | 'error' | 'cancelled';
+  status: 'pending' | 'streaming' | 'completed' | 'error' | 'cancelled' | 'skipped';
   progress: number;
   speed: number;
   eta: number;
@@ -67,9 +67,11 @@ export function buildTransferRows(
         : Math.min(99, message.uploadProgress ?? 0);
       const status: TransferRow['status'] = message.uploadStatus === 'completed'
         ? 'completed'
-        : message.uploadStatus === 'error'
-          ? 'error'
-          : 'streaming';
+        : message.uploadStatus === 'skipped'
+          ? 'skipped'
+          : message.uploadStatus === 'error'
+            ? 'error'
+            : 'streaming';
       return {
         id: message.uploadId as string,
         kind: 'upload',
@@ -79,10 +81,12 @@ export function buildTransferRows(
         transferredBytes: fileSize > 0 ? Math.round((progress / 100) * fileSize) : 0,
         status,
         progress,
-        // 上传没有逐块 ACK，Web 端只能报告已发送字节，不虚构速度/剩余时间
+        // 上传进度是 Host 已确认写入的字节；Host 不提供速度，这里不虚构速度/剩余时间
         speed: 0,
         eta: 0,
-        error: message.uploadStatus === 'error' ? '上传失败' : undefined,
+        error: status === 'error' || status === 'skipped'
+          ? (message.uploadError || (status === 'skipped' ? '同名文件已存在，已跳过' : '上传失败'))
+          : undefined,
         startedAt: message.timestamp,
       };
     });

@@ -54,6 +54,12 @@ export enum WSMessageType {
   UPLOAD_START = 'UPLOAD_START',
   UPLOAD_END = 'UPLOAD_END',
   UPLOAD_CANCEL = 'UPLOAD_CANCEL',
+  // 上传目标目录与同名冲突协商
+  CMD_LIST_UPLOAD_TARGETS = 'CMD_LIST_UPLOAD_TARGETS',
+  RESP_UPLOAD_TARGETS = 'RESP_UPLOAD_TARGETS',
+  CMD_UPLOAD_PRECHECK = 'CMD_UPLOAD_PRECHECK',
+  RESP_UPLOAD_PRECHECK = 'RESP_UPLOAD_PRECHECK',
+  RESP_UPLOAD_PROGRESS = 'RESP_UPLOAD_PROGRESS',
    // 目录变更推送（Host → Relay → All Clients）
    HOST_DIRS_UPDATED = 'HOST_DIRS_UPDATED',
   // 错误处理
@@ -325,10 +331,62 @@ export interface RespUploadAckPayload extends RelayRoutingFields {
 
 export interface RespUploadErrorPayload extends RelayRoutingFields {
   uploadId: string;
+  /** 机器可读的错误码（UPLOAD_SKIPPED / DISK_FULL / SIZE_MISMATCH …） */
+  code?: string;
   message: string;
 }
 
 // ===== V2 Upload Binary Streaming Payload（P1-01） =====
+
+/** 同名文件处理策略：自动重命名 / 覆盖 / 跳过 */
+export type UploadConflictPolicy = 'rename' | 'overwrite' | 'skip';
+
+/** Host 配置的一个上传目标目录 */
+export interface UploadTargetInfo {
+  category: UploadCategory;
+  /** Host 上的绝对保存目录 */
+  path: string;
+}
+
+export interface CmdListUploadTargetsPayload extends RelayRoutingFields {
+  requestId: string;
+}
+
+export interface RespUploadTargetsPayload extends RelayRoutingFields {
+  requestId: string;
+  targets: UploadTargetInfo[];
+  /** 查询失败时的用户可读原因（targets 为空） */
+  error?: string;
+}
+
+/**
+ * 上传前预检：在不发送文件内容的前提下确认目标目录是否已有同名文件，
+ * 供 Web 端在冲突时让用户选择跳过/覆盖/重命名。
+ */
+export interface CmdUploadPrecheckPayload extends RelayRoutingFields {
+  requestId: string;
+  fileName: string;
+  category: UploadCategory;
+  /** 覆盖 category 推导出的目标目录；缺省按 category */
+  targetCategory?: UploadCategory;
+}
+
+export interface RespUploadPrecheckPayload extends RelayRoutingFields {
+  requestId: string;
+  fileName: string;
+  exists: boolean;
+  /** 自动重命名策略下的建议文件名（仅 exists 时返回） */
+  suggestedName?: string;
+  /** 预检失败原因（如 Host 无法访问目标目录） */
+  error?: string;
+}
+
+/** Host 已确认写入的字节数，用于驱动真实上传进度 */
+export interface RespUploadProgressPayload extends RelayRoutingFields {
+  uploadId: string;
+  receivedBytes: number;
+  totalSize: number;
+}
 
 export interface UploadStartPayload extends RelayRoutingFields {
   uploadId: string;
@@ -336,6 +394,10 @@ export interface UploadStartPayload extends RelayRoutingFields {
   mimeType: string;
   category: UploadCategory;
   totalSize: number;
+  /** 保存到 Host 的哪个配置目录；缺省按 category */
+  targetCategory?: UploadCategory;
+  /** 同名文件处理策略；缺省 rename（保持旧行为） */
+  conflictPolicy?: UploadConflictPolicy;
 }
 
 export interface UploadEndPayload extends RelayRoutingFields {

@@ -2,10 +2,11 @@
 
 import { useCallback } from 'react';
 import { toast } from 'sonner';
-import { WSMessage, WSMessageType, RespUploadAckPayload, RespUploadErrorPayload } from '@remotebridge/shared';
+import { WSMessage, WSMessageType, RespUploadAckPayload, RespUploadErrorPayload, RespUploadPrecheckPayload, RespUploadProgressPayload, RespUploadTargetsPayload } from '@remotebridge/shared';
 import { useAppStore } from '@/store/app-store';
 import api, { refreshAccessToken } from '@/lib/api';
 import { handleDownloadReady, handleDownloadError } from '@/lib/download-manager';
+import { resolveUploadPrecheck, resolveUploadTargets } from '@/lib/upload-negotiation';
 import { logger } from '@/lib/logger';
 import { RELAY_WS_URL, APP_VERSION } from '@/lib/env';
 
@@ -259,10 +260,36 @@ export class WebSocketManager {
 
       case WSMessageType.RESP_UPLOAD_ERROR: {
         const p = message.payload as RespUploadErrorPayload;
+        const skipped = p.code === 'UPLOAD_SKIPPED';
         this.store.getState().updateFileMessage(p.uploadId, {
-          uploadStatus: 'error',
+          uploadStatus: skipped ? 'skipped' : 'error',
+          uploadError: p.message,
         });
-        toast.error('文件发送失败', { description: p.message, id: 'file-send-err' });
+        if (skipped) {
+          toast.info('已跳过同名文件', { description: p.message, id: `file-skip-${p.uploadId}` });
+        } else {
+          toast.error('文件发送失败', { description: p.message, id: 'file-send-err' });
+        }
+        break;
+      }
+
+      case WSMessageType.RESP_UPLOAD_PROGRESS: {
+        const p = message.payload as RespUploadProgressPayload;
+        // 进度使用 Host 已确认写入的字节数，而不是 Web 端已发送的字节数
+        const percent = p.totalSize > 0
+          ? Math.min(99, Math.floor((p.receivedBytes / p.totalSize) * 100))
+          : 0;
+        this.store.getState().updateFileMessage(p.uploadId, { uploadProgress: percent });
+        break;
+      }
+
+      case WSMessageType.RESP_UPLOAD_TARGETS: {
+        resolveUploadTargets(message.payload as RespUploadTargetsPayload);
+        break;
+      }
+
+      case WSMessageType.RESP_UPLOAD_PRECHECK: {
+        resolveUploadPrecheck(message.payload as RespUploadPrecheckPayload);
         break;
       }
 

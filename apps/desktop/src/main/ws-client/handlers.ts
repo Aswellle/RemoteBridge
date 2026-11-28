@@ -1,16 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { createWriteStream, type WriteStream } from 'node:fs';
 import { open as fsOpen, copyFile, mkdir, rename, unlink, readdir, stat } from 'node:fs/promises';
-import { WSMessageType, UploadCategory, decodeUploadChunkFrame } from '@remotebridge/shared';
+import { WSMessageType, decodeUploadChunkFrame } from '@remotebridge/shared';
 import type {
   ClientJoinedPayload,
   ClientLeftPayload,
+  CmdListUploadTargetsPayload,
+  CmdUploadPrecheckPayload,
   MsgTextPayload,
   MsgSystemPayload,
   SessionRevokedPayload,
   UploadStartPayload,
   UploadEndPayload,
   UploadCancelPayload,
+  UploadCategory,
+  UploadConflictPolicy,
 } from '@remotebridge/shared';
 import { BrowserWindow, Notification } from 'electron';
 import { getRelayClient } from './client';
@@ -23,15 +27,19 @@ import log from '../logger';
 // ===== V2 Upload Streaming (P1-01) =====
 // Streams upload chunks directly to a temp file instead of buffering in memory.
 interface UploadTransferV2 {
+  uploadId: string;
   tempPath: string;
   saveDir: string;
   writeStream: WriteStream | null;
   fileName: string;
   mimeType: string;
   category: UploadCategory;
+  targetCategory: UploadCategory;
+  conflictPolicy: UploadConflictPolicy;
   totalSize: number;
   actualBytes: number;
   seq: number;
+  lastProgressAt: number;
   clientId?: string;
   sessionId?: string;
   timer: NodeJS.Timeout;
@@ -299,6 +307,131 @@ const MAX_CONCURRENT_UPLOADS_PER_CLIENT = 3;
 const MAX_CONCURRENT_UPLOADS_PER_SESSION = 3;
 const MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MB per file cap
 
+const UPLOAD_TARGET_CATEGORIES: readonly UploadCategory[] = [
+  'images',
+  'videos',
+  'documents',
+  'archives',
+  'markdown',
+];
+const UPLOAD_CONFLICT_POLICIES: readonly UploadConflictPolicy[] = ['rename', 'overwrite', 'skip'];
+const PROGRESS_INTERVAL_MS = 250;
+
+function isUploadCategory(value: unknown): value is UploadCategory {
+  return typeof value === 'string' && UPLOAD_TARGET_CATEGORIES.includes(value as UploadCategory);
+}
+
+function isConflictPolicy(value: unknown): value is UploadConflictPolicy {
+  return typeof value === 'string' && UPLOAD_CONFLICT_POLICIES.includes(value as UploadConflictPolicy);
+}
+
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await stat(targetPath);
+    return true;
+  } catch (err: any) {
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return false;
+    // 权限/IO 错误不能当成“不存在”，否则 skip 会误判为可以覆盖
+    throw err;
+  }
+}
+
+/** 解析文件最终保存目录；targetCategory 只能选择 Host 自己配置的目录 */
+async function resolveUploadDir(
+  category: UploadCategory,
+  targetCategory?: UploadCategory,
+): Promise<string> {
+  const stored = config.getUploadPaths();
+  const paths = stored ?? await getDefaultUploadPaths();
+  const effective = targetCategory ?? category;
+  return paths[effective] ?? paths.documents;
+}
+
+/**
+ * 预检用：返回一个当前不存在的候选名（不占位）。
+ * 真正的落盘命名仍由 getUniqueSavePathV2 以 O_EXCL 原子分配。
+ */
+async function suggestUniqueFileName(dir: string, fileName: string): Promise<string> {
+  const safeName = path.basename(fileName);
+  if (!(await pathExists(path.join(dir, safeName)))) return safeName;
+
+  const ext = path.extname(safeName);
+  const base = path.basename(safeName, ext);
+  for (let i = 1; i < 10000; i++) {
+    const candidate = `${base} (${i})${ext}`;
+    if (!(await pathExists(path.join(dir, candidate)))) return candidate;
+  }
+  return `${base} (${Date.now()})${ext}`;
+}
+
+function uploadErrorCode(err: any): string {
+  if (err?.code === 'ENOSPC' || err?.code === 'EDQUOT') return 'DISK_FULL';
+  return 'WRITE_ERROR';
+}
+
+function uploadErrorMessage(err: any, fallback: string): string {
+  if (err?.code === 'ENOSPC' || err?.code === 'EDQUOT') return '磁盘空间不足，上传已中止';
+  return err?.message || fallback;
+}
+
+/**
+ * overwrite 策略的原子提交：优先直接 rename（POSIX/Windows 均可替换已存在文件）。
+ * 若平台/占用状态拒绝替换，确认目标不是目录后改用 copyFile 覆盖；
+ * copyFile 也失败时标记保留临时文件，避免旧文件已不可用、新数据又被清理。
+ */
+async function renameReplacing(tempPath: string, savePath: string): Promise<void> {
+  try {
+    await rename(tempPath, savePath);
+    return;
+  } catch (err: any) {
+    if (err?.code === 'EXDEV') {
+      try {
+        await copyFile(tempPath, savePath);
+        await unlink(tempPath);
+        return;
+      } catch (copyErr: any) {
+        copyErr.preserveTemp = true;
+        throw copyErr;
+      }
+    }
+    if (err?.code !== 'EEXIST' && err?.code !== 'EPERM' && err?.code !== 'EACCES') {
+      throw err;
+    }
+
+    const existing = await stat(savePath).catch(() => null);
+    if (existing?.isDirectory()) {
+      throw new Error('同名路径是文件夹，无法覆盖');
+    }
+
+    try {
+      log.warn(`覆盖提交 rename 被拒绝，改用 copyFile: ${savePath} (${err?.code})`);
+      await copyFile(tempPath, savePath);
+      await unlink(tempPath);
+    } catch (copyErr: any) {
+      copyErr.preserveTemp = true;
+      throw copyErr;
+    }
+  }
+}
+
+/** 上报 Host 已确认写入的字节数；按时间节流，避免每 256KB 都发一条消息 */
+function sendUploadProgress(transfer: UploadTransferV2): void {
+  const now = Date.now();
+  if (now - transfer.lastProgressAt < PROGRESS_INTERVAL_MS) return;
+  transfer.lastProgressAt = now;
+  const client = getRelayClient();
+  client?.send({
+    type: WSMessageType.RESP_UPLOAD_PROGRESS,
+    payload: {
+      uploadId: transfer.uploadId,
+      receivedBytes: transfer.actualBytes,
+      totalSize: transfer.totalSize,
+      clientId: transfer.clientId,
+      sessionId: transfer.sessionId,
+    },
+  });
+}
+
 // V2: Finalize streaming upload — close stream, atomic rename, notify
 async function uploadFinalize(uploadId: string): Promise<void> {
   const transfer = uploadTransfers.get(uploadId);
@@ -334,22 +467,55 @@ async function uploadFinalize(uploadId: string): Promise<void> {
 
     // 保存目录在 UPLOAD_START 时确定（临时文件也在同一目录，保证 rename 原子）
     const saveDir = transfer.saveDir;
+    const targetName = path.basename(transfer.fileName);
+    let savePath: string;
 
-    // P1-03: Race-safe unique filename
-    const savePath = await getUniqueSavePathV2(saveDir, transfer.fileName);
-    reservedPath = savePath;
+    if (transfer.conflictPolicy === 'overwrite') {
+      // 覆盖：直接用原文件名替换目标文件，不再分配 (1) 之类的重命名
+      savePath = path.join(saveDir, targetName);
+      await renameReplacing(transfer.tempPath, savePath);
+    } else {
+      if (
+        transfer.conflictPolicy === 'skip' &&
+        await pathExists(path.join(saveDir, targetName))
+      ) {
+        // 跳过：不落盘、不覆盖，明确告知客户端
+        uploadTransfers.delete(uploadId);
+        await unlink(transfer.tempPath).catch(() => {});
+        client?.send({
+          type: WSMessageType.RESP_UPLOAD_ERROR,
+          payload: {
+            uploadId,
+            code: 'UPLOAD_SKIPPED',
+            message: '同名文件已存在，已跳过',
+            clientId: transfer.clientId,
+            sessionId: transfer.sessionId,
+          },
+        });
+        return;
+      }
 
-    // Atomic rename: temp → final (with cross-filesystem fallback)
-    try {
-      await rename(transfer.tempPath, savePath);
-    } catch (renameErr: any) {
-      // EXDEV: temp and saveDir on different filesystems (e.g. /tmp vs home) — fall back to copy+unlink
-      if (renameErr?.code === 'EXDEV') {
-        log.warn(`rename 跨文件系统，改用 copy+unlink: ${transfer.tempPath} -> ${savePath}`);
-        await copyFile(transfer.tempPath, savePath);
-        await unlink(transfer.tempPath);
-      } else {
-        throw renameErr;
+      // P1-03: Race-safe unique filename（rename 策略及无冲突的 skip）
+      savePath = await getUniqueSavePathV2(saveDir, transfer.fileName);
+      reservedPath = savePath;
+
+      // Atomic rename: temp → final (with cross-filesystem fallback)
+      try {
+        await rename(transfer.tempPath, savePath);
+      } catch (renameErr: any) {
+        // EXDEV: temp and saveDir on different filesystems (e.g. /tmp vs home) — fall back to copy+unlink
+        if (renameErr?.code === 'EXDEV') {
+          log.warn(`rename 跨文件系统，改用 copy+unlink: ${transfer.tempPath} -> ${savePath}`);
+          try {
+            await copyFile(transfer.tempPath, savePath);
+            await unlink(transfer.tempPath);
+          } catch (copyErr: any) {
+            copyErr.preserveTemp = true;
+            throw copyErr;
+          }
+        } else {
+          throw renameErr;
+        }
       }
     }
 
@@ -408,12 +574,17 @@ async function uploadFinalize(uploadId: string): Promise<void> {
 
     log.error('保存上传文件失败:', err);
 
-    // Ensure map entry is removed and temp file cleaned up on failure
+    // Ensure map entry is removed on failure; 若提交阶段数据仍完整保留在临时文件，
+    // 不要删除它（preserveTemp），否则覆盖失败会同时丢掉旧文件与新数据
     uploadTransfers.delete(uploadId);
-    try {
-      await unlink(transfer.tempPath);
-    } catch {
-      // already moved/deleted
+    if (err?.preserveTemp) {
+      log.error(`上传提交失败，临时文件保留以便恢复: ${transfer.tempPath}`);
+    } else {
+      try {
+        await unlink(transfer.tempPath);
+      } catch {
+        // already moved/deleted
+      }
     }
     // 若已预留最终文件名但提交失败，删除残留的空占位文件
     if (reservedPath) {
@@ -427,8 +598,8 @@ async function uploadFinalize(uploadId: string): Promise<void> {
       type: WSMessageType.RESP_UPLOAD_ERROR,
       payload: {
         uploadId,
-        code: 'SAVE_ERROR',
-        message: err?.message || '文件保存失败',
+        code: uploadErrorCode(err) === 'DISK_FULL' ? 'DISK_FULL' : 'SAVE_ERROR',
+        message: uploadErrorMessage(err, '文件保存失败'),
         clientId: transfer.clientId,
         sessionId: transfer.sessionId,
       },
@@ -500,9 +671,99 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
     mainWindow?.webContents.send('event:new-message', payload);
   });
 
+  // --- 上传目标目录列表：只暴露 Host 自己配置的分类目录 ---
+  client.on(WSMessageType.CMD_LIST_UPLOAD_TARGETS, async (rawPayload: CmdListUploadTargetsPayload) => {
+    const { requestId, clientId, sessionId } = rawPayload || {};
+    if (typeof requestId !== 'string' || requestId.length === 0) return;
+
+    try {
+      const stored = config.getUploadPaths();
+      const paths = stored ?? await getDefaultUploadPaths();
+      const targets = UPLOAD_TARGET_CATEGORIES
+        .filter((category) => typeof paths[category] === 'string' && paths[category].length > 0)
+        .map((category) => ({ category, path: paths[category] }));
+
+      client?.send({
+        type: WSMessageType.RESP_UPLOAD_TARGETS,
+        payload: { requestId, targets, clientId, sessionId },
+      });
+    } catch (err: any) {
+      log.error('读取上传目标目录失败:', err);
+      client?.send({
+        type: WSMessageType.RESP_UPLOAD_TARGETS,
+        payload: {
+          requestId,
+          targets: [],
+          error: err?.message || '读取上传目标目录失败',
+          clientId,
+          sessionId,
+        },
+      });
+    }
+  });
+
+  // --- 上传预检：只检查目标目录是否有同名文件，不创建/占用任何文件 ---
+  client.on(WSMessageType.CMD_UPLOAD_PRECHECK, async (rawPayload: CmdUploadPrecheckPayload) => {
+    const { requestId, fileName, category, targetCategory, clientId, sessionId } = rawPayload || {};
+    if (typeof requestId !== 'string' || requestId.length === 0) return;
+
+    const respondError = (message: string) => {
+      client?.send({
+        type: WSMessageType.RESP_UPLOAD_PRECHECK,
+        payload: {
+          requestId,
+          fileName: typeof fileName === 'string' ? path.basename(fileName) : '',
+          exists: false,
+          error: message,
+          clientId,
+          sessionId,
+        },
+      });
+    };
+
+    if (typeof fileName !== 'string' || fileName.length === 0 || !isUploadCategory(category)) {
+      respondError('预检参数无效');
+      return;
+    }
+    if (targetCategory !== undefined && !isUploadCategory(targetCategory)) {
+      respondError('无效的上传目标目录');
+      return;
+    }
+
+    try {
+      const safeName = path.basename(fileName);
+      const saveDir = await resolveUploadDir(category, targetCategory);
+      const exists = await pathExists(path.join(saveDir, safeName));
+      client?.send({
+        type: WSMessageType.RESP_UPLOAD_PRECHECK,
+        payload: {
+          requestId,
+          fileName: safeName,
+          exists,
+          suggestedName: exists ? await suggestUniqueFileName(saveDir, safeName) : undefined,
+          clientId,
+          sessionId,
+        },
+      });
+    } catch (err: any) {
+      log.error('上传预检失败:', err);
+      respondError(err?.message || '无法检查目标目录');
+    }
+  });
+
   // --- V2 UPLOAD_START: begin streaming upload (P1-01) ---
   client.on(WSMessageType.UPLOAD_START, async (rawPayload: UploadStartPayload) => {
-    const { uploadId, fileName, mimeType, category, totalSize, clientId, sessionId } = rawPayload || {};
+    const {
+      uploadId,
+      fileName,
+      mimeType,
+      category,
+      totalSize,
+      targetCategory,
+      conflictPolicy,
+      clientId,
+      sessionId,
+    } = rawPayload || {};
 
     // uploadId 会参与映射键与临时文件命名，先按安全字符集校验
     if (!isValidUploadId(uploadId)) {
@@ -529,12 +790,29 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
     }
 
     // SL4: 校验 category 合法性
-    const VALID_CATEGORIES: UploadCategory[] = ['images', 'videos', 'documents', 'archives', 'markdown'];
-    if (!VALID_CATEGORIES.includes(category)) {
+    if (!isUploadCategory(category)) {
       log.warn('上传：非法分类:', category);
       client?.send({
         type: WSMessageType.RESP_UPLOAD_ERROR,
         payload: { uploadId, code: 'INVALID_CATEGORY', message: `无效的文件分类: ${category}`, clientId, sessionId },
+      });
+      return;
+    }
+
+    // 目标目录只能从 Host 自己配置的分类目录中选择，不接受任意路径
+    if (targetCategory !== undefined && !isUploadCategory(targetCategory)) {
+      client?.send({
+        type: WSMessageType.RESP_UPLOAD_ERROR,
+        payload: { uploadId, code: 'INVALID_TARGET_CATEGORY', message: '无效的上传目标目录', clientId, sessionId },
+      });
+      return;
+    }
+
+    const effectivePolicy: UploadConflictPolicy = conflictPolicy === undefined ? 'rename' : conflictPolicy;
+    if (!isConflictPolicy(effectivePolicy)) {
+      client?.send({
+        type: WSMessageType.RESP_UPLOAD_ERROR,
+        payload: { uploadId, code: 'INVALID_CONFLICT_POLICY', message: '无效的同名文件处理策略', clientId, sessionId },
       });
       return;
     }
@@ -579,11 +857,22 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
     }
 
     try {
+      const saveDir = await resolveUploadDir(category, targetCategory);
+
+      // skip 策略在开始阶段就快速失败，避免把整个文件传完才发现同名
+      if (
+        effectivePolicy === 'skip' &&
+        await pathExists(path.join(saveDir, path.basename(fileName)))
+      ) {
+        client?.send({
+          type: WSMessageType.RESP_UPLOAD_ERROR,
+          payload: { uploadId, code: 'UPLOAD_SKIPPED', message: '同名文件已存在，已跳过', clientId, sessionId },
+        });
+        return;
+      }
+
       // 临时文件放在最终保存目录内：保证 rename 处于同一文件系统且原子提交；
       // 文件名完全由 Host 生成，不使用客户端提供的 uploadId 拼接路径。
-      const stored = config.getUploadPaths();
-      const paths = stored ?? await getDefaultUploadPaths();
-      const saveDir = paths[category] ?? paths.documents;
       await mkdir(saveDir, { recursive: true });
       const tempPath = path.join(
         saveDir,
@@ -602,15 +891,19 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
       }, 5 * 60 * 1000);
 
       uploadTransfers.set(uploadId, {
+        uploadId,
         tempPath,
         saveDir,
         writeStream,
         fileName,
         mimeType,
         category,
+        targetCategory: targetCategory ?? category,
+        conflictPolicy: effectivePolicy,
         totalSize,
         actualBytes: 0,
         seq: 0,
+        lastProgressAt: 0,
         clientId,
         sessionId,
         timer,
@@ -620,7 +913,7 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
       // 写入流错误必须显式收尾，避免未处理的 'error' 事件导致进程崩溃
       writeStream.on('error', (err) => {
         log.error(`上传写入流错误 uploadId=${uploadId}:`, err);
-        void abortUploadTransfer(uploadId, 'WRITE_ERROR', '写入临时文件失败');
+        void abortUploadTransfer(uploadId, uploadErrorCode(err), uploadErrorMessage(err, '写入临时文件失败'));
       });
     } catch (err: any) {
       log.error('初始化上传失败:', err);
@@ -670,6 +963,9 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
           abortUploadTransfer(transferId, 'TIMEOUT', '上传超时').catch(() => {});
         }
       }, 5 * 60 * 1000);
+
+      // 进度只上报 Host 已确认写入的字节数（不是客户端已发送的字节数）
+      sendUploadProgress(transfer);
 
       // EOF received — validate size consistency then finalize
       if (eof) {

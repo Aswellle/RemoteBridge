@@ -10,6 +10,15 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **上传前选择保存目录与同名冲突处理**：Web 端发送前向 Host 查询其配置的上传目录
+  （`CMD_LIST_UPLOAD_TARGETS` / `RESP_UPLOAD_TARGETS`），可指定目标分类或按文件类型
+  自动分类；`CMD_UPLOAD_PRECHECK` 预检同名文件并返回建议名称。同名策略支持自动重命名
+  （默认，保持旧行为）、跳过、覆盖，覆盖需在弹窗中二次确认；Host 在 `UPLOAD_START`
+  与提交阶段各执行一次策略，预检后出现的同名文件也不会被误覆盖或漏跳过
+- **上传进度反映 Host 已确认字节**：Host 写入临时文件后按 250ms 节流发送
+  `RESP_UPLOAD_PROGRESS`，Web 端不再用本地已发送字节冒充进度；失败响应携带错误码与
+  可读原因（如磁盘空间不足 `DISK_FULL`、同名跳过 `UPLOAD_SKIPPED`），消息与传输中心
+  直接展示
 - **文件浏览搜索 / 筛选 / 排序 / 分页**：当前目录内按名称搜索，按文件夹/图片/
   文档/视频/其他筛选，支持名称、大小、修改时间排序；超过 200 项分页渲染，
   避免大目录一次挂载上千个节点。切换目录时重置筛选条件

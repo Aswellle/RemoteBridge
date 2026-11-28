@@ -434,6 +434,8 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     case WSMessageType.UPLOAD_START:
     case WSMessageType.UPLOAD_END:
     case WSMessageType.UPLOAD_CANCEL:
+    case WSMessageType.CMD_LIST_UPLOAD_TARGETS:
+    case WSMessageType.CMD_UPLOAD_PRECHECK:
       // P1-04: Create an opaque resource grant for download/preview requests
       // from clients, so the Host's RESP_*_READY can carry a resourceId.
       if (
@@ -493,6 +495,9 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     case WSMessageType.RESP_PREVIEW_ERROR:
     case WSMessageType.RESP_UPLOAD_ACK:
     case WSMessageType.RESP_UPLOAD_ERROR:
+    case WSMessageType.RESP_UPLOAD_TARGETS:
+    case WSMessageType.RESP_UPLOAD_PRECHECK:
+    case WSMessageType.RESP_UPLOAD_PROGRESS:
     case WSMessageType.MSG_NOTIFICATION:
       // 文件上传成功：persist 一条 type:'file' 的消息，否则这次文件发送在
       // P1-04: Inject resourceId into download/preview responses (host → client).

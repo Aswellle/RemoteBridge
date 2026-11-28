@@ -33,7 +33,7 @@ export default function TransferCenter() {
 
   const activeRows = rows.filter(isActiveTransfer);
   const completedRows = rows.filter(
-    (row) => row.status === 'completed' || row.status === 'cancelled' || row.status === 'error',
+    (row) => row.status === 'completed' || row.status === 'cancelled' || row.status === 'error' || row.status === 'skipped',
   );
   const completedDownloads = activeDownloads.filter((d) => d.status === 'completed').length;
 
@@ -41,7 +41,7 @@ export default function TransferCenter() {
     if (activeTab === 'all') return true;
     if (activeTab === 'downloading') return row.kind === 'download' && isActiveTransfer(row);
     if (activeTab === 'uploading') return row.kind === 'upload' && isActiveTransfer(row);
-    return row.status === 'completed' || row.status === 'cancelled' || row.status === 'error';
+    return row.status === 'completed' || row.status === 'cancelled' || row.status === 'error' || row.status === 'skipped';
   });
 
   const totalBytes = rows.reduce((sum, row) => sum + row.transferredBytes, 0);
@@ -166,6 +166,7 @@ function TransferItem({ transfer, onCancel }: TransferItemProps) {
   const isCompleted = transfer.status === 'completed';
   const isError = transfer.status === 'error';
   const isCancelled = transfer.status === 'cancelled';
+  const isSkipped = transfer.status === 'skipped';
 
   return (
     <div className="px-4 py-3 hover:bg-secondary/30 transition-colors">
@@ -196,6 +197,7 @@ function TransferItem({ transfer, onCancel }: TransferItemProps) {
               {isCompleted && <CheckCircle className="w-4 h-4 text-green-500" />}
               {isError && <XCircle className="w-4 h-4 text-destructive" />}
               {isCancelled && <XCircle className="w-4 h-4 text-muted-foreground" />}
+              {isSkipped && <XCircle className="w-4 h-4 text-muted-foreground" />}
             </div>
           </div>
 
@@ -229,6 +231,7 @@ function TransferItem({ transfer, onCancel }: TransferItemProps) {
               {isCompleted && <span>已完成 · {formatFileSize(transfer.fileSize)}</span>}
               {isError && <span className="text-destructive">{transfer.error || '传输失败'}</span>}
               {isCancelled && <span>已取消</span>}
+              {isSkipped && <span>已跳过 · {transfer.error || '同名文件已存在'}</span>}
             </div>
           )}
         </div>

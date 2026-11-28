@@ -113,6 +113,79 @@ describe('Relay 全链路路由 (P1-14)', () => {
     expect(pong.id).toBe('ping-42');
   });
 
+  it('上传目标/预检响应按 clientId 路由，进度消息不被持久化阻断', async () => {
+    const hostReceived = waitForMessage(
+      hostWs,
+      (m) => m.type === 'CMD_LIST_UPLOAD_TARGETS',
+      5000,
+      'CMD_LIST_UPLOAD_TARGETS 未转发到 Host',
+    );
+    clientWs.send(
+      JSON.stringify({
+        id: 'ul-targets-1',
+        type: 'CMD_LIST_UPLOAD_TARGETS',
+        payload: { requestId: 'req-ul-1' },
+        timestamp: Date.now(),
+        sessionId: session.sessionId,
+      }),
+    );
+
+    const cmd = await hostReceived;
+    expect(cmd.payload.requestId).toBe('req-ul-1');
+    expect(cmd.payload.clientId).toBe(session.clientId);
+    expect(cmd.payload.sessionId).toBe(session.sessionId);
+
+    const targetsResponse = waitForMessage(
+      clientWs,
+      (m) => m.type === 'RESP_UPLOAD_TARGETS',
+      5000,
+      'RESP_UPLOAD_TARGETS 未路由回 Client',
+    );
+    hostWs.send(
+      JSON.stringify({
+        id: 'ul-resp-1',
+        type: 'RESP_UPLOAD_TARGETS',
+        sessionId: cmd.payload.sessionId,
+        payload: {
+          requestId: 'req-ul-1',
+          targets: [{ category: 'documents', path: '/home/user/RemoteBridge-Files/documents' }],
+          clientId: cmd.payload.clientId,
+          sessionId: cmd.payload.sessionId,
+        },
+        timestamp: Date.now(),
+      }),
+    );
+
+    const targets = await targetsResponse;
+    expect(targets.payload.requestId).toBe('req-ul-1');
+    expect(targets.payload.targets).toHaveLength(1);
+
+    const progressResponse = waitForMessage(
+      clientWs,
+      (m) => m.type === 'RESP_UPLOAD_PROGRESS',
+      5000,
+      'RESP_UPLOAD_PROGRESS 未路由回 Client',
+    );
+    hostWs.send(
+      JSON.stringify({
+        id: 'ul-progress-1',
+        type: 'RESP_UPLOAD_PROGRESS',
+        sessionId: cmd.payload.sessionId,
+        payload: {
+          uploadId: 'uid-1',
+          receivedBytes: 4,
+          totalSize: 10,
+          clientId: cmd.payload.clientId,
+          sessionId: cmd.payload.sessionId,
+        },
+        timestamp: Date.now(),
+      }),
+    );
+
+    const progress = await progressResponse;
+    expect(progress.payload).toMatchObject({ uploadId: 'uid-1', receivedBytes: 4, totalSize: 10 });
+  });
+
   it('会话吊销即时生效：Client 收到 SESSION_REVOKED 并被关闭 (4003)', async () => {
     let gotNotify = false;
     clientWs.on('message', (data) => {
