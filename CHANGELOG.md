@@ -44,7 +44,8 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
-
+- **客户端断开后上传立即收尾**：Host 收到 `CLIENT_LEFT`/`SESSION_REVOKED` 时按
+  clientId/sessionId 取消对应上传，删除临时文件并释放并发槽位，不再等到 5 分钟超时
 - **CI 在 Node 20 下失败**：`local-relay.ts` 的端口探测使用了 `Promise.withResolvers`，
   该 API 需要 Node ≥22（V8 ≥12.4），而仓库 `engines` 为 `>=20`、CI 使用 `node-version: 20`，
   导致 `local-relay-probe` 4 个用例全挂（失败同时把 `starting` 标志永久置位，连带
