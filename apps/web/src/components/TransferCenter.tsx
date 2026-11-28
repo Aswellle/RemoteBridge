@@ -9,11 +9,13 @@ import {
   X,
   Trash2,
   HardDrive,
+  RotateCcw,
 } from 'lucide-react';
 import { WSMessageType, formatFileSize } from '@remotebridge/shared';
 import { useAppStore, cancelPendingUpload } from '@/store/app-store';
 import { cancelDownload } from '@/lib/download-manager';
 import { buildTransferRows, isActiveTransfer, type TransferRow } from '@/lib/transfer-view';
+import { hasRetryableUpload } from '@/lib/upload-retry';
 
 // ===== 传输中心 =====
 // 数据全部来自 useAppStore 的真实运行时状态：下载看 activeDownloads，
@@ -70,6 +72,14 @@ export default function TransferCenter() {
     }
     // Host 会用 RESP_UPLOAD_ERROR 收尾；先回写错误，避免断线时行一直显示进行中
     updateFileMessage(row.id, { uploadStatus: 'error' });
+  };
+
+  const handleRetry = (row: TransferRow) => {
+    if (row.kind === 'download') {
+      useAppStore.getState().requestDownload(row.filePath);
+      return;
+    }
+    useAppStore.getState().retryUpload(row.id);
   };
 
   return (
@@ -136,6 +146,7 @@ export default function TransferCenter() {
                 key={`${row.kind}-${row.id}`}
                 transfer={row}
                 onCancel={() => handleCancel(row)}
+                onRetry={() => handleRetry(row)}
               />
             ))}
           </div>
@@ -160,9 +171,10 @@ export default function TransferCenter() {
 interface TransferItemProps {
   transfer: TransferRow;
   onCancel: () => void;
+  onRetry: () => void;
 }
 
-function TransferItem({ transfer, onCancel }: TransferItemProps) {
+function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
   const isDownloading = transfer.kind === 'download';
   const isActive = isActiveTransfer(transfer);
   const isCompleted = transfer.status === 'completed';
@@ -198,6 +210,15 @@ function TransferItem({ transfer, onCancel }: TransferItemProps) {
                 </button>
               )}
               {isCompleted && <CheckCircle className="w-4 h-4 text-green-500" />}
+              {isError && (transfer.kind === 'download' || hasRetryableUpload(transfer.id)) && (
+                <button
+                  onClick={onRetry}
+                  className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-primary transition-colors"
+                  title="重试"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+              )}
               {isError && <XCircle className="w-4 h-4 text-destructive" />}
               {isCancelled && <XCircle className="w-4 h-4 text-muted-foreground" />}
               {isSkipped && <XCircle className="w-4 h-4 text-muted-foreground" />}

@@ -16,6 +16,7 @@ import { waitForSendCapacity } from '@/lib/send-backpressure';
 import { getUploadCategoryForFile } from '@/lib/upload-options';
 import { FileTooLargeError, hashFileSha256 } from '@/lib/file-hash';
 import { requestUploadResume } from '@/lib/upload-negotiation';
+import { clearRetryableUploads, rememberRetryableUpload, takeRetryableUpload } from '@/lib/upload-retry';
 
 export interface SendFileOptions {
   /** 保存到 Host 的哪个配置目录；缺省按文件类型 */
@@ -185,6 +186,8 @@ export interface AppState {
   sendFile: (file: File, options?: SendFileOptions) => Promise<void>;
   /** WebSocket 重连后，从 Host 已写入字节处继续暂停的上传 */
   resumePendingUploads: () => void;
+  /** 用失败时保留的 File 重新发起一次上传；没有可重试文件时返回 false */
+  retryUpload: (uploadId: string) => boolean;
   connect: (pin: string, clientLabel: string) => Promise<void>;
   disconnect: () => void;
   listAllowed: () => void;
@@ -223,6 +226,17 @@ export function finishPendingUpload(uploadId: string): void {
 /** 用户取消后释放 File 引用（Host 侧暂停文件由 TTL 或重连后的取消清理） */
 export function cancelPendingUpload(uploadId: string): void {
   pendingUploads.delete(uploadId);
+}
+
+/**
+ * 上传失败后把 File 转移到重试表，传输中心因此可以「重试」。
+ * 用户主动取消会先删除 pending，这里自然成为 no-op。
+ */
+export function movePendingUploadToRetry(uploadId: string): void {
+  const pending = pendingUploads.get(uploadId);
+  if (!pending) return;
+  pendingUploads.delete(uploadId);
+  rememberRetryableUpload(uploadId, pending.file, pending.options);
 }
 
 export function clearPendingUploads(): void {
@@ -544,7 +558,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         : (err?.message || '无法读取文件');
       get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: description });
       showErrorToast('文件校验失败', description);
-      pendingUploads.delete(uploadId);
+      if (err instanceof FileTooLargeError) {
+        pendingUploads.delete(uploadId);
+      } else {
+        movePendingUploadToRetry(uploadId);
+      }
       return;
     }
 
@@ -553,7 +571,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!currentWs || currentWs.readyState !== WebSocket.OPEN) {
       get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: '连接已断开' });
       showErrorToast('发送失败', '连接已断开');
-      pendingUploads.delete(uploadId);
+      movePendingUploadToRetry(uploadId);
       return;
     }
     const currentMessage = get().messages.find((m) => m.uploadId === uploadId);
@@ -593,7 +611,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (result === 'sent') {
         sendUploadEnd(currentWs, uploadId, sessionId);
       } else if (result === 'aborted') {
-        pendingUploads.delete(uploadId);
+        movePendingUploadToRetry(uploadId);
       }
       // 'paused'：保留 pendingUploads，等待重连后 resumePendingUploads
     } catch (err: any) {
@@ -603,7 +621,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         uploadError: err.message || '文件发送失败',
       });
       showErrorToast('发送失败', err.message || '文件发送失败');
-      pendingUploads.delete(uploadId);
+      movePendingUploadToRetry(uploadId);
     }
   },
 
@@ -635,7 +653,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           if (info.error) {
             get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: info.error });
             showErrorToast('续传失败', info.error);
-            pendingUploads.delete(uploadId);
+            movePendingUploadToRetry(uploadId);
             return;
           }
           if (info.status === 'completed') {
@@ -684,7 +702,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           if (result === 'sent') {
             sendUploadEnd(ws, uploadId, get().sessionId);
           } else if (result === 'aborted') {
-            pendingUploads.delete(uploadId);
+            movePendingUploadToRetry(uploadId);
           }
         } catch (err: any) {
           // 请求期间连接再次断开：保持暂停，等下一次重连再试
@@ -699,13 +717,26 @@ export const useAppStore = create<AppState>((set, get) => ({
             const description = err?.message || '续传失败';
             get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: description });
             showErrorToast('续传失败', description);
-            pendingUploads.delete(uploadId);
+            movePendingUploadToRetry(uploadId);
           }
         } finally {
           pending.resuming = false;
         }
       })();
     }
+  },
+
+  retryUpload: (uploadId) => {
+    const { wsInstance } = get();
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
+      showErrorToast('重试失败', '未连接到远程主机');
+      return false;
+    }
+    const entry = takeRetryableUpload(uploadId);
+    if (!entry) return false;
+    // 新一次上传会生成新的 uploadId；旧消息保留失败结果
+    void get().sendFile(entry.file, entry.options);
+    return true;
   },
 
   connect: async (pin, clientLabel) => {
@@ -762,8 +793,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (wsInstance) {
       wsInstance.close();
     }
-    // 释放待续传文件的引用；临时文件由 Host 的续传 TTL 清理
+    // 释放待续传/待重试文件的引用；临时文件由 Host 的续传 TTL 清理
     clearPendingUploads();
+    clearRetryableUploads();
     // 清除 httpOnly cookie（fire-and-forget，失败不影响本地清理）
     api.post('/auth/logout').catch(() => {});
     // 中止仍在进行的下载；动态导入避免 app-store ↔ download-manager 静态循环依赖

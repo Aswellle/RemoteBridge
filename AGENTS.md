@@ -234,7 +234,7 @@ pnpm --filter @remotebridge/<pkg> test:watch
 Only the **shared** package enforces coverage thresholds (v8: statements 65, branches 70, functions 80, lines 65). CI runs coverage for shared; server/web/desktop have no coverage gates.
 
 |server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime, file-tunnel-lifecycle, relay-upload-backpressure, refresh-rotation, refresh-rotation-flow|153|
-|web|useWebSocket (reconnect, revoke, backoff), stores, preview-threshold, transfer-manager, download-manager, transfer-view, preview-stream, file-browser-view, file-selection, upload-negotiation, upload-plan, file-hash, share-file, app-store-disconnect, send-backpressure|121|
+|web|useWebSocket (reconnect, revoke, backoff), stores, preview-threshold, transfer-manager, download-manager, transfer-view, preview-stream, file-browser-view, file-selection, upload-negotiation, upload-plan, file-hash, upload-retry, share-file, app-store-disconnect, send-backpressure|128|
 |desktop|file-server, handlers, path-guard, path-guard-v2, path-guard-symlink, upload-atomic, upload-streaming, upload-quota, upload-conflicts, upload-integrity, upload-resume, range-validation, token-manager, file-tunnel, audit-log|158|
 |shared|security, file-tunnel-codec, file-utils, protocol-schemas (V2), range-validation (V2), transfer-manager, transfer-manager-property, sha256|232|
 
