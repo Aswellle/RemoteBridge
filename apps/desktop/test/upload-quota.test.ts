@@ -160,7 +160,7 @@ describe('V2 Upload Quota (PH1 / SEC-H1)', () => {
     );
     expect(acks).toHaveLength(1);
     expect(acks[0].payload.fileSize).toBe(exactSize);
-  });
+  }, 30_000); // writes 100 MB to disk: allow for slow CI disks under parallel load
 
   it('rejects UPLOAD_START when totalSize is exactly 100 MB + 1 byte', async () => {
     const startHandler = jsonHandlers.get(WSMessageType.UPLOAD_START);
