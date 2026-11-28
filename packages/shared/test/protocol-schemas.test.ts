@@ -307,3 +307,107 @@ describe('validatePayload — field bounds', () => {
     })).toThrow(InvalidPayloadError);
   });
 });
+
+describe('validator registry — every message type validates a sample', () => {
+  const samples: Array<[WSMessageType, unknown]> = [
+    [WSMessageType.PING, {}],
+    [WSMessageType.PONG, {}],
+    [WSMessageType.CLIENT_JOINED, { clientId: 'c1', clientLabel: 'Web', timestamp: 1 }],
+    [WSMessageType.CLIENT_LEFT, { clientId: 'c1', timestamp: 1 }],
+    [WSMessageType.HOST_ONLINE, { hostId: 'h1', hostName: 'Host', timestamp: 1 }],
+    [WSMessageType.HOST_OFFLINE, { hostId: 'h1', timestamp: 1 }],
+    [WSMessageType.SESSION_REVOKED, { sessionId: 's1', reason: 'revoked_by_host', timestamp: 1 }],
+    [WSMessageType.CMD_LIST_DIR, { path: '/docs', requestId: 'r1' }],
+    [WSMessageType.RESP_DIR_LIST, {
+      requestId: 'r1',
+      path: '/docs',
+      parentPath: null,
+      entries: [{
+        name: 'a.txt',
+        path: '/docs/a.txt',
+        type: 'file',
+        size: 1,
+        modifiedAt: 1,
+        extension: 'txt',
+        isPreviewable: true,
+        permission: 'download',
+      }],
+    }],
+    [WSMessageType.RESP_DIR_ERROR, { requestId: 'r1', code: 'FS_ERROR', message: 'failed' }],
+    [WSMessageType.CMD_LIST_ALLOWED, { requestId: 'r1' }],
+    [WSMessageType.CMD_REQUEST_PREVIEW, { filePath: '/docs/a.txt', requestId: 'r1' }],
+    [WSMessageType.RESP_PREVIEW_READY, {
+      requestId: 'r1',
+      previewUrl: 'http://127.0.0.1/preview?token=t',
+      fileName: 'a.txt',
+      fileSize: 1,
+      extension: 'txt',
+      category: 'text',
+      expiresAt: 1,
+    }],
+    [WSMessageType.RESP_PREVIEW_ERROR, { requestId: 'r1', code: 'FS_ERROR', message: 'failed' }],
+    [WSMessageType.CMD_REQUEST_DOWNLOAD, { filePath: '/docs/a.txt', requestId: 'r1' }],
+    [WSMessageType.RESP_DOWNLOAD_READY, {
+      requestId: 'r1',
+      downloadUrl: 'http://127.0.0.1/download?token=t',
+      fileName: 'a.txt',
+      fileSize: 1,
+      expiresAt: 1,
+      resourceId: 'res-1',
+    }],
+    [WSMessageType.RESP_DOWNLOAD_ERROR, { requestId: 'r1', code: 'FS_ERROR', message: 'failed' }],
+    [WSMessageType.CMD_FETCH_FILE, { transferId: 't1', token: 'tok' }],
+    [WSMessageType.RESP_FILE_CHUNK, { transferId: 't1', seq: 0, data: '', eof: true }],
+    [WSMessageType.RESP_FILE_ERROR, { transferId: 't1', code: 'FS_ERROR', message: 'failed' }],
+    [WSMessageType.MSG_TEXT, { content: 'hello' }],
+    [WSMessageType.MSG_SYSTEM, { content: 'hello', level: 'info' }],
+    [WSMessageType.MSG_NOTIFICATION, { message: 'hello', level: 'warning' }],
+    [WSMessageType.CMD_CANCEL_TRANSFER, { transferId: 't1' }],
+    [WSMessageType.RESP_TRANSFER_STATE, {
+      transferId: 't1',
+      state: TransferState.STREAMING,
+      transferredBytes: 1,
+      expectedBytes: 2,
+    }],
+    [WSMessageType.CMD_UPLOAD_FILE_CHUNK, {
+      uploadId: 'u1',
+      fileName: 'a.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      chunkIndex: 0,
+      totalChunks: 1,
+      totalSize: 1,
+      data: '',
+    }],
+    [WSMessageType.RESP_UPLOAD_ACK, {
+      uploadId: 'u1',
+      fileName: 'a.txt',
+      savedPath: '/docs/a.txt',
+      fileSize: 1,
+    }],
+    [WSMessageType.RESP_UPLOAD_ERROR, { uploadId: 'u1', message: 'failed' }],
+    [WSMessageType.UPLOAD_START, {
+      uploadId: 'u1',
+      fileName: 'a.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      totalSize: 1,
+    }],
+    [WSMessageType.UPLOAD_END, { uploadId: 'u1' }],
+    [WSMessageType.UPLOAD_CANCEL, { uploadId: 'u1', reason: 'user_cancel' }],
+    [WSMessageType.HOST_DIRS_UPDATED, { timestamp: 1 }],
+    [WSMessageType.ERROR, { code: 'E', message: 'failed' }],
+    [WSMessageType.ACK, { message: 'ok', type: 'client' }],
+  ];
+
+  it('covers every WSMessageType', () => {
+    const covered = new Set(samples.map(([type]) => type));
+    expect(covered.size).toBe(Object.values(WSMessageType).length);
+  });
+
+  for (const [type, payload] of samples) {
+    it(`accepts a valid ${type} payload`, () => {
+      expect(() => validatePayload(type, payload)).not.toThrow();
+    });
+  }
+});
