@@ -395,6 +395,27 @@ describe('validator registry — every message type validates a sample', () => {
     }],
     [WSMessageType.UPLOAD_END, { uploadId: 'u1' }],
     [WSMessageType.UPLOAD_CANCEL, { uploadId: 'u1', reason: 'user_cancel' }],
+    [WSMessageType.CMD_LIST_UPLOAD_TARGETS, { requestId: 'r1' }],
+    [WSMessageType.RESP_UPLOAD_TARGETS, {
+      requestId: 'r1',
+      targets: [{ category: 'documents', path: '/home/user/RemoteBridge-Files/documents' }],
+    }],
+    [WSMessageType.CMD_UPLOAD_PRECHECK, {
+      requestId: 'r1',
+      fileName: 'a.txt',
+      category: 'documents',
+    }],
+    [WSMessageType.RESP_UPLOAD_PRECHECK, {
+      requestId: 'r1',
+      fileName: 'a.txt',
+      exists: true,
+      suggestedName: 'a (1).txt',
+    }],
+    [WSMessageType.RESP_UPLOAD_PROGRESS, {
+      uploadId: 'u1',
+      receivedBytes: 1,
+      totalSize: 2,
+    }],
     [WSMessageType.HOST_DIRS_UPDATED, { timestamp: 1 }],
     [WSMessageType.ERROR, { code: 'E', message: 'failed' }],
     [WSMessageType.ACK, { message: 'ok', type: 'client' }],
@@ -442,5 +463,84 @@ describe('validatePayload — RESP_DOWNLOAD_READY resume validators', () => {
       ...base,
       etag: '"' + 'x'.repeat(300) + '"',
     })).toThrow(InvalidPayloadError);
+  });
+});
+
+describe('validatePayload — upload preflight and conflict policy', () => {
+  const startPayload = {
+    uploadId: 'u1',
+    fileName: 'a.txt',
+    mimeType: 'text/plain',
+    category: 'documents',
+    totalSize: 1,
+  };
+
+  it('keeps targetCategory and conflictPolicy on UPLOAD_START', () => {
+    const payload = validatePayload(WSMessageType.UPLOAD_START, {
+      ...startPayload,
+      targetCategory: 'archives',
+      conflictPolicy: 'overwrite',
+    });
+    expect(payload).toMatchObject({
+      targetCategory: 'archives',
+      conflictPolicy: 'overwrite',
+    });
+  });
+
+  it('rejects an unknown conflict policy', () => {
+    expect(() => validatePayload(WSMessageType.UPLOAD_START, {
+      ...startPayload,
+      conflictPolicy: 'replace-everything',
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects an unknown targetCategory', () => {
+    expect(() => validatePayload(WSMessageType.UPLOAD_START, {
+      ...startPayload,
+      targetCategory: 'secrets',
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects a precheck file name containing path separators', () => {
+    expect(() => validatePayload(WSMessageType.CMD_UPLOAD_PRECHECK, {
+      requestId: 'r1',
+      fileName: '../escape.txt',
+      category: 'documents',
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects a target list that exceeds the entry cap', () => {
+    const targets = Array.from({ length: 17 }, () => ({
+      category: 'documents',
+      path: '/home/user/RemoteBridge-Files/documents',
+    }));
+    expect(() => validatePayload(WSMessageType.RESP_UPLOAD_TARGETS, {
+      requestId: 'r1',
+      targets,
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects a target entry without an absolute-looking path string', () => {
+    expect(() => validatePayload(WSMessageType.RESP_UPLOAD_TARGETS, {
+      requestId: 'r1',
+      targets: [{ category: 'documents' }],
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects progress beyond the declared upload size cap', () => {
+    expect(() => validatePayload(WSMessageType.RESP_UPLOAD_PROGRESS, {
+      uploadId: 'u1',
+      receivedBytes: 100 * 1024 * 1024 * 1024 + 1,
+      totalSize: 1,
+    })).toThrow(InvalidPayloadError);
+  });
+
+  it('keeps the upload error code so the client can distinguish skip from failure', () => {
+    const payload = validatePayload(WSMessageType.RESP_UPLOAD_ERROR, {
+      uploadId: 'u1',
+      code: 'UPLOAD_SKIPPED',
+      message: '同名文件已存在，已跳过',
+    });
+    expect(payload).toMatchObject({ code: 'UPLOAD_SKIPPED' });
   });
 });
