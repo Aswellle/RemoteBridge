@@ -1,16 +1,22 @@
 import { create } from 'zustand';
-import { WSMessage, WSMessageType, FileEntry, HostInfo, AllowedDirectory, UploadCategory } from '@remotebridge/shared';
+import {
+  WSMessage,
+  WSMessageType,
+  FileEntry,
+  HostInfo,
+  AllowedDirectory,
+  UploadCategory,
+  UploadConflictPolicy,
+} from '@remotebridge/shared';
 import api from '@/lib/api';
 import { logger } from '@/lib/logger';
+import { getUploadCategoryForFile } from '@/lib/upload-options';
 
-// ===== 文件类别检测（MIME + 扩展名） =====
-function getFileCategoryFromFile(mimeType: string, fileName: string): UploadCategory {
-  if (mimeType.startsWith('image/')) return 'images';
-  if (mimeType.startsWith('video/')) return 'videos';
-  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
-  if (ext === 'md' || ext === 'markdown') return 'markdown';
-  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz'].includes(ext)) return 'archives';
-  return 'documents';
+export interface SendFileOptions {
+  /** 保存到 Host 的哪个配置目录；缺省按文件类型 */
+  targetCategory?: UploadCategory;
+  /** 同名文件处理策略；缺省自动重命名 */
+  conflictPolicy?: UploadConflictPolicy;
 }
 
 function uint8ToBase64(bytes: Uint8Array): string {
@@ -131,8 +137,10 @@ export interface AppState {
     fileName?: string;
     fileSize?: number;
     mimeType?: string;
-    uploadStatus?: 'uploading' | 'completed' | 'error';
+    uploadStatus?: 'uploading' | 'completed' | 'error' | 'skipped';
     uploadProgress?: number;
+    /** Host 返回的失败/跳过原因，直接展示给用户 */
+    uploadError?: string;
     savedPath?: string;
   }>;
   unreadCount: number;
@@ -169,7 +177,7 @@ export interface AppState {
   updateDownload: (id: string, updates: Partial<AppState['activeDownloads'][0]>) => void;
   clearCompletedDownloads: () => void;
   sendMessage: (content: string) => void;
-  sendFile: (file: File) => Promise<void>;
+  sendFile: (file: File, options?: SendFileOptions) => Promise<void>;
   connect: (pin: string, clientLabel: string) => Promise<void>;
   disconnect: () => void;
   listAllowed: () => void;
@@ -303,7 +311,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   // 发送文件至桌面端（V2 Binary Streaming, P1-01）
-  sendFile: async (file: File) => {
+  sendFile: async (file: File, options?: SendFileOptions) => {
     const { wsInstance, sessionId } = get();
     if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
       showErrorToast('发送失败', '未连接到远程主机');
@@ -311,7 +319,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const uploadId = crypto.randomUUID();
-    const category = getFileCategoryFromFile(file.type, file.name);
+    const category = getUploadCategoryForFile(file.type, file.name);
     const msgId = crypto.randomUUID();
 
     // 先在消息列表中插入占位消息（显示上传进度）
@@ -339,6 +347,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         mimeType: file.type || 'application/octet-stream',
         category,
         totalSize: file.size,
+        ...(options?.targetCategory ? { targetCategory: options.targetCategory } : {}),
+        conflictPolicy: options?.conflictPolicy ?? 'rename',
         clientId: getOrCreateClientId(),
       },
       timestamp: Date.now(),
@@ -352,7 +362,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       const stream = file.stream();
       const reader = stream.getReader();
       let seq = 0;
-      let sentBytes = 0;
       let done = false;
 
       while (!done) {
@@ -366,7 +375,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           // V2: Check connection state before each frame
           const cur = get().wsInstance;
           if (!cur || cur.readyState !== WebSocket.OPEN) {
-            get().updateFileMessage(uploadId, { uploadStatus: 'error' });
+            get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: '连接已断开' });
             showErrorToast('发送中断', '连接已断开');
             // Send cancel to host
             wsInstance.send(JSON.stringify({
@@ -379,7 +388,6 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
           const slice = data.subarray(offset, offset + CHUNK_SIZE);
           offset += slice.length;
-          sentBytes += slice.length;
           const isEof = readerDone && offset >= data.length;
 
           // V2: Build binary frame (browser-compatible, no Buffer dependency)
@@ -397,11 +405,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           view.setUint32(pos, slice.length); pos += 4; // dataLen
           frame.set(slice, pos);                      // payload
           wsInstance.send(frame.buffer);
-          // Update progress
-          get().updateFileMessage(uploadId, {
-            uploadProgress: Math.min(99, Math.round((sentBytes / file.size) * 100)),
-          });
-
+          // 进度由 Host 的 RESP_UPLOAD_PROGRESS 按已确认写入的字节回写，
+          // 这里不再用本地已发送字节冒充进度
           seq++;
           if (isEof) {
             done = true;
@@ -419,11 +424,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         sessionId: sessionId || undefined,
       };
       wsInstance.send(JSON.stringify(endMsg));
-
-      get().updateFileMessage(uploadId, { uploadProgress: 100 });
     } catch (err: any) {
       logger.error('文件发送失败:', err);
-      get().updateFileMessage(uploadId, { uploadStatus: 'error' });
+      get().updateFileMessage(uploadId, {
+        uploadStatus: 'error',
+        uploadError: err.message || '文件发送失败',
+      });
       showErrorToast('发送失败', err.message || '文件发送失败');
     }
   },

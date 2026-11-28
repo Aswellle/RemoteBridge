@@ -95,6 +95,22 @@ describe('buildTransferRows — uploads', () => {
     expect(row.status).toBe('error');
     expect(row.error).toBe('上传失败');
   });
+
+  it('uses the host-provided failure reason when present', () => {
+    const [row] = buildTransferRows([], [
+      fileMessage({ uploadStatus: 'error', uploadError: '磁盘空间不足，上传已中止' }),
+    ]);
+    expect(row.error).toBe('磁盘空间不足，上传已中止');
+  });
+
+  it('marks skipped uploads as terminal with the conflict reason', () => {
+    const [row] = buildTransferRows([], [
+      fileMessage({ uploadStatus: 'skipped', uploadError: '同名文件已存在，已跳过' }),
+    ]);
+    expect(row.status).toBe('skipped');
+    expect(row.error).toBe('同名文件已存在，已跳过');
+    expect(isActiveTransfer(row)).toBe(false);
+  });
 });
 
 describe('buildTransferRows — ordering and activity', () => {

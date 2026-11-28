@@ -1,8 +1,11 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { MessageSquare, ArrowUp, Paperclip, File, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
+import { MessageSquare, ArrowUp, Paperclip, File, CheckCircle2, XCircle, Loader2, MinusCircle } from 'lucide-react';
+import { toast } from 'sonner';
 import NotConnected from '@/components/ui/NotConnected';
+import UploadDialog from '@/components/UploadDialog';
+import type { UploadPlan } from '@/lib/upload-plan';
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { formatRelativeTime, formatFileSize } from '@remotebridge/shared';
@@ -26,22 +29,37 @@ export default function MessagesPage() {
   const { connect } = useWebSocket();
   const [inputValue, setInputValue] = useState('');
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [pendingFiles, setPendingFiles] = useState<File[] | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
+    // 清空 input，允许重复选同一文件
+    e.target.value = '';
     if (!files || files.length === 0) return;
-    for (const file of Array.from(files)) {
+    // 先在弹窗里确认保存位置与同名文件策略，再开始发送
+    setPendingFiles(Array.from(files));
+  };
+
+  const handleUploadConfirm = async (plan: UploadPlan) => {
+    setPendingFiles(null);
+    if (plan.skipped.length > 0) {
+      toast.info('已跳过同名文件', {
+        description: `${plan.skipped.length} 个文件在目标目录中已存在`,
+      });
+    }
+    for (const file of plan.files) {
       try {
-        await sendFile(file);
+        await sendFile(file, {
+          targetCategory: plan.targetCategory,
+          conflictPolicy: plan.conflictPolicy,
+        });
       } catch (err) {
         logger.error('发送文件失败:', err);
       }
     }
-    // 清空 input，允许重复选同一文件
-    e.target.value = '';
   };
 
   // 自动滚动到底部：仅在用户已接近底部（< 100px）时才滚动，
@@ -135,6 +153,13 @@ export default function MessagesPage() {
 
       {/* 输入框 */}
       <div className="px-6 py-4">
+        {pendingFiles && (
+          <UploadDialog
+            files={pendingFiles}
+            onCancel={() => setPendingFiles(null)}
+            onConfirm={handleUploadConfirm}
+          />
+        )}
         {/* 隐藏文件 input */}
         <input
           ref={fileInputRef}
@@ -187,8 +212,9 @@ interface MessageBubbleProps {
     uploadId?: string;
     fileName?: string;
     fileSize?: number;
-    uploadStatus?: 'uploading' | 'completed' | 'error';
+    uploadStatus?: 'uploading' | 'completed' | 'error' | 'skipped';
     uploadProgress?: number;
+    uploadError?: string;
     savedPath?: string;
   };
 }
@@ -208,7 +234,7 @@ function MessageBubble({ message }: MessageBubbleProps) {
   }
 
   if (message.type === 'file') {
-    const { fileName, fileSize, uploadStatus, uploadProgress, savedPath } = message;
+    const { fileName, fileSize, uploadStatus, uploadProgress, uploadError, savedPath } = message;
     return (
       <div className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
         <div
@@ -252,8 +278,18 @@ function MessageBubble({ message }: MessageBubbleProps) {
               )}
               {uploadStatus === 'error' && (
                 <div className="flex items-center gap-1 mt-1 text-xs text-destructive">
-                  <XCircle className="w-3.5 h-3.5" />
-                  发送失败
+                  <XCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span className="truncate" title={uploadError}>
+                    发送失败{uploadError ? `：${uploadError}` : ''}
+                  </span>
+                </div>
+              )}
+              {uploadStatus === 'skipped' && (
+                <div className="flex items-center gap-1 mt-1 text-xs text-muted-foreground">
+                  <MinusCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span className="truncate" title={uploadError}>
+                    已跳过{uploadError ? `：${uploadError}` : ''}
+                  </span>
                 </div>
               )}
             </div>
