@@ -37,6 +37,7 @@
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.8",
+    "@types/node": "^20.11.0",
     "@types/react": "18.2.0",
     "@types/react-dom": "18.2.0",
     "@types/ws": "^8.5.10",
@@ -54,7 +55,7 @@
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
     "tailwindcss": "^3.4.1",
-    "typescript": "^5.3.0",
+    "typescript": "^6.0.3",
     "vitest": "^2.0.0"
   }
 }
