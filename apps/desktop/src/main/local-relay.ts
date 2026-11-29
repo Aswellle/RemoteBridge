@@ -357,15 +357,26 @@ export function registerLocalRelayHandlers(_getMainWindow: () => BrowserWindow |
     autoStart: config.getLocalRelayAutoStart(),
   }));
 
-  ipcMain.handle('relay-local:set-config', (_, cfg: { port?: number; autoStart?: boolean }) => {
+  ipcMain.handle('relay-local:set-config', async (_, cfg: { port?: number; autoStart?: boolean }) => {
     const portChanged = typeof cfg.port === 'number' && cfg.port !== config.getLocalRelayPort();
     if (typeof cfg.port === 'number') config.setLocalRelayPort(cfg.port);
     if (typeof cfg.autoStart === 'boolean') config.setLocalRelayAutoStart(cfg.autoStart);
 
-    // 端口变更且 relay 正在运行 → 重启以绑定新端口，避免 UI 显示新端口但实际仍监听旧端口
+    // 端口变更且 relay 正在运行 → 重启以绑定新端口，避免 UI 显示新端口但实际仍监听旧端口。
+    // SIGTERM 是异步生效的：不等旧进程退出就 probe/start，大概率判 occupied
     if (portChanged && currentStatus === 'running') {
       log.info(`本地 Relay 端口变更，重启中 (${currentPort} → ${cfg.port})`);
+      const oldProc = relayProc as ChildProcess | null;
       stopLocalRelay();
+      if (oldProc && typeof oldProc.once === 'function') {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 3000);
+          oldProc.once('exit', () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      }
       startLocalRelay(cfg.port as number);
     }
   });

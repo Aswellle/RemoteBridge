@@ -165,6 +165,9 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **本地 Relay 换端口等待旧进程退出**：`relay-local:set-config` 此前 SIGTERM
+  后立即重启，旧进程尚未退出时端口探测大概率判 occupied，设置页换端口
+  稳定失败需手动重试；现在等待旧进程 exit（最长 3 秒）后再启动新实例
 - **上传与隧道收尾健壮性**：uploadFinalize 提交失败的 catch 路径此前只
   delete+unlink——closeUploadWriteStream 超时抛错后流仍开着，Windows 上
   句柄未释放导致 unlink 失败、临时文件滞留，现在先销毁写入流再清理；
