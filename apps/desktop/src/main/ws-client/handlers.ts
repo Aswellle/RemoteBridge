@@ -293,6 +293,11 @@ export async function restorePausedUploadsFromDisk(): Promise<number> {
         const oldestId = pausedUploads.keys().next().value;
         if (oldestId) await discardPausedUpload(oldestId);
       }
+      if (countPausedForClient(meta.clientId) >= MAX_PAUSED_UPLOADS_PER_CLIENT) {
+        await unlink(tempPath).catch(() => {});
+        await removeUploadSidecar(sidecarPath);
+        continue;
+      }
 
       const timer = setTimeout(() => {
         void discardPausedUpload(meta.uploadId);
@@ -561,6 +566,18 @@ const recentUploadResults = new Map<string, RecentUploadResult>();
 const UPLOAD_RESUME_TTL_MS = 10 * 60 * 1000;
 // 保留暂停文件需要磁盘空间（单文件最大 100MB），上限控制最坏占用
 const MAX_PAUSED_UPLOADS = 10;
+// 单个 Client 可占用的暂停名额：暂停任务不计入上传并发配额，不限制则
+// 一个客户端可用 0 字节暂停任务占满全局池，挤掉其他客户端的重启恢复
+const MAX_PAUSED_UPLOADS_PER_CLIENT = 5;
+
+function countPausedForClient(clientId: string | undefined): number {
+  if (!clientId) return 0;
+  let n = 0;
+  for (const paused of pausedUploads.values()) {
+    if (paused.clientId === clientId) n++;
+  }
+  return n;
+}
 const MAX_RECENT_UPLOAD_RESULTS = 100;
 
 async function discardPausedUpload(uploadId: string): Promise<void> {
@@ -604,6 +621,14 @@ async function pauseUpload(uploadId: string): Promise<void> {
   if (pausedUploads.size >= MAX_PAUSED_UPLOADS) {
     const oldestId = pausedUploads.keys().next().value;
     if (oldestId) await discardPausedUpload(oldestId);
+  }
+  if (countPausedForClient(transfer.clientId) >= MAX_PAUSED_UPLOADS_PER_CLIENT) {
+    // 单客户端暂停名额已满：放弃本次恢复点（删临时文件与 sidecar），
+    // 防止一个客户端用大量暂停任务占满全局池挤掉其他客户端的重启恢复
+    log.warn(`客户端暂停上传已达上限，放弃恢复点 uploadId=${uploadId}`);
+    await unlink(transfer.tempPath).catch(() => {});
+    await removeUploadSidecar(transfer.sidecarPath);
+    return;
   }
 
   const timer = setTimeout(() => {
