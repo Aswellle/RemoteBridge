@@ -165,6 +165,9 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **桌面端入站 WS 消息校验**：`ws-client` 此前 `JSON.parse` 后未校验 envelope 即分发，
+  未知类型与非法载荷直接进入处理器。现在入站消息统一过 shared `validateMessage`
+  （类型白名单、时间戳、载荷校验器），不合规消息拒绝并记录日志
 - **下载地址 scheme 白名单**：`anchorDownload` 将 WS 响应携带的 `downloadUrl` 直接赋给
   `a.href`，`javascript:` 等任意 scheme 可被执行。现在解析 URL 后仅放行 `http(s)` 与
   本地 `blob:`，非法或不可解析地址拒绝并标记下载失败（含负向测试）
