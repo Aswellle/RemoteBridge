@@ -35,12 +35,14 @@ export default function MessagesPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
+    // 必须先复制 FileList：把 input.value 置空会同步清空 e.target.files，
+    // 之后再读 length 会得到 0，导致选择文件后确认框不出现。
+    const selected = Array.from(e.target.files ?? []);
     // 清空 input，允许重复选同一文件
     e.target.value = '';
-    if (!files || files.length === 0) return;
+    if (selected.length === 0) return;
     // 先在弹窗里确认保存位置与同名文件策略，再开始发送
-    setPendingFiles(Array.from(files));
+    setPendingFiles(selected);
   };
 
   const handleUploadConfirm = async (plan: UploadPlan) => {
