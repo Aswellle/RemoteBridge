@@ -191,13 +191,13 @@ async function main() {
       console.log(`  captured ${name}`);
     };
     const nav = async (label) => {
-      await page.getByRole('tab', { name: new RegExp(label) }).click();
+      await page.getByRole('button', { name: new RegExp(label) }).click();
       await page.waitForTimeout(500);
       await settle();
     };
 
     await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('tab', { name: '连接状态', exact: true }).waitFor({ timeout: 15000 });
+    await page.getByRole('button', { name: '连接状态', exact: true }).waitFor({ timeout: 15000 });
     await settle();
     await shot('home-dark-1440');
 
@@ -220,7 +220,7 @@ async function main() {
       ['文件处理', 'settings-file-handling-dark-1440'],
       ['关于', 'settings-about-dark-1440'],
     ]) {
-      await page.getByRole('tab', { name: label, exact: true }).click();
+      await page.getByRole('button', { name: label, exact: true }).click();
       await page.waitForTimeout(400);
       await settle();
       await shot(name);
@@ -229,7 +229,7 @@ async function main() {
     await page.evaluate(() => document.documentElement.classList.add('light'));
     await page.waitForTimeout(200);
     await nav('设置');
-    await page.getByRole('tab', { name: '外观', exact: true }).click();
+    await page.getByRole('button', { name: '外观', exact: true }).click();
     await page.waitForTimeout(400);
     await settle();
     await shot('settings-appearance-light-1440');
