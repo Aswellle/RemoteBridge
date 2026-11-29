@@ -108,7 +108,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   预编译产物；13.x 缺少 install 脚本会触发隐式 node-gyp，暂不采用
 - **Turborepo 2**：`turbo` 1.13 → 2.11.13，`turbo.json` 的 `pipeline` 改为 `tasks`；
   四包 `build`/`lint` 通过
-- **主版本升级的后续项**：TypeScript 7 原生编译器、Vitest 5、Tailwind CSS 4 / tailwind-merge 3 尚未升级
+- **Vitest 5 升级**：`vitest` 与 `@vitest/coverage-v8` 从 2.x 升到 5.1.2，
+  四个包统一；shared/web 的 `@types/node` 对齐 Node 22。测试数量保持
+  shared 232、server 158（+1 skipped）、desktop 162、web 135，全部通过
+- **主版本升级的后续项**：TypeScript 7 原生编译器、Tailwind CSS 4 / tailwind-merge 3 尚未升级
 - **依赖补丁更新**：`ws` 8.23.1、`fastify` 5.12.8、`axios` 1.21.1、`drizzle-orm` 0.45.4、
   `drizzle-kit` 0.31.11、`tsx` 4.23.15、`sonner` 2.0.8、`happy-dom` 20.14.6、
   `esbuild` 0.28.2、`postcss` 8.5.34、`autoprefixer` 10.7.1、`browserslist` 4.29.6、

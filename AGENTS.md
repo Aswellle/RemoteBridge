@@ -197,7 +197,7 @@ cd apps/desktop && npx @electron/rebuild -f -w better-sqlite3 && cd ../..
 
 ## Testing & QA
 
-Vitest v2 across all four packages. No turbo test pipeline — run per-package:
+Vitest 5 across all four packages. No turbo test pipeline — run per-package:
 
 ```bash
 # Per-package
