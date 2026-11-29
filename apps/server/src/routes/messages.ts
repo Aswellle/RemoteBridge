@@ -9,6 +9,14 @@ import { WSMessageType } from '@remotebridge/shared';
 import type { ApiResponse, Message } from '@remotebridge/shared';
 
 // ===== 消息路由 =====
+
+/**
+ * 消息类型白名单 —— 以 shared `Message['type']` 为唯一来源（含 'file'）。
+ * POST /messages/:sessionId 用它做 fail-closed 枚举校验；
+ * `test/message-type-contract.test.ts` 会把本表与 Drizzle schema 锁在一起防漂移。
+ */
+export const MESSAGE_TYPES: readonly Message['type'][] = ['text', 'system', 'notification', 'file'];
+
 export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
   // --- GET /messages/:sessionId ---
   // 拉取消息历史（分页）
@@ -113,7 +121,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
         sessionId: m.sessionId,
         direction: m.direction as 'host_to_client' | 'client_to_host',
         content: m.content,
-        type: m.type as 'text' | 'system' | 'notification',
+        type: m.type as Message['type'],
         createdAt: m.createdAt,
         readAt: m.readAt || undefined,
       })),
@@ -193,7 +201,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
         sessionId: m.sessionId,
         direction: m.direction as 'host_to_client' | 'client_to_host',
         content: m.content,
-        type: m.type as 'text' | 'system' | 'notification',
+        type: m.type as Message['type'],
         createdAt: m.createdAt,
         readAt: m.readAt || undefined,
       })),
@@ -241,6 +249,16 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
         success: false,
         data: null,
         error: { code: 'EMPTY_CONTENT', message: '消息内容不能为空' },
+        timestamp: Date.now(),
+      });
+    }
+
+    // 消息类型必须在 shared Message['type'] 枚举内（含 'file'），fail-closed
+    if (!MESSAGE_TYPES.includes(type as Message['type'])) {
+      return reply.code(400).send({
+        success: false,
+        data: null,
+        error: { code: 'INVALID_TYPE', message: '消息类型不合法' },
         timestamp: Date.now(),
       });
     }
@@ -293,7 +311,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
       sessionId,
       direction,
       content: content.trim(),
-      type: type as 'text' | 'system' | 'notification',
+      type: type as Message['type'],
       createdAt: now,
     });
 
@@ -341,7 +359,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
         sessionId,
         direction,
         content: content.trim(),
-        type: type as 'text' | 'system' | 'notification',
+        type: type as Message['type'],
         createdAt: now,
       },
       error: null,

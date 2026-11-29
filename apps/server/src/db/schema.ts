@@ -42,6 +42,10 @@ export const sessions = sqliteTable('sessions', {
 });
 
 // ===== messages 表 =====
+// 注意：本表与桌面端 `apps/desktop/src/main/db/schema.ts` 的 `local_messages` 是
+// 两个独立进程的独立存储，列集合有意不同（桌面端多 sender_id/sender_label，
+// 本表多 read_at；type 枚举都含 'file'）。修改列时需同步对照 shared 的
+// `Message`（api-types.ts）与 `local_messages` DDL，避免跨端漂移（已知问题 01a-M5）。
 export const messages = sqliteTable('messages', {
   id: text('id').primaryKey(),
   sessionId: text('session_id')

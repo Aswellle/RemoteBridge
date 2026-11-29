@@ -165,6 +165,14 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **消息 REST 回退的类型收窄与枚举校验（01a-M5 收口）**：`routes/messages.ts` 四处
+  `type` cast 原先窄化为 `'text' | 'system' | 'notification'`，而 schema 与 shared
+  `Message` 契约都含 `'file'`（`RESP_UPLOAD_ACK` 持久化路径真实写入），cast 对类型
+  系统失真；REST 回退路由此前也不校验 `type`，任意字符串可入库。现在四处 cast 统一
+  使用 shared `Message['type']`，POST 按 `MESSAGE_TYPES` 白名单 fail-closed 校验
+  （非法值返回 400 `INVALID_TYPE`）；`message-type-contract.test.ts` 把 Drizzle
+  枚举与 shared 契约编译期锁在一起；两端 schema DDL 增加跨引用注释
+
 - **Host 断线时下载隧道立即失败**：Relay 此前只清理待处理请求，正在经隧道回传的
   下载会一直等到 30 秒空闲超时；现在 Host 断开时按 hostId 统一结束本地隧道与
   统一注册表（`HOST_DISCONNECTED`），HTTP 代理立即销毁响应
@@ -1327,11 +1335,18 @@ implicit "v0" protocol:
 Tracked from `.full-review/05-final-report.md`, in rough priority order. None of these are
 regressions introduced by the fixes above.
 
-- **01a-M5** — Three divergent message-type shapes: server DB (`id, session_id, direction,
-  content, type, sender_id, ...`), desktop DB (`local_messages`, slightly different columns),
-  and web store (inline `{ id, content, direction, type, timestamp }` object). A shared
-  type would require aligning all three schemas. Maintenance/drift risk, not a current
-  functional bug; deferred.
+- **01a-M5** — ~~Three divergent message-type shapes~~ **Closed.** Verified state (2026-11-29):
+  the three stores are intentionally separate — Relay `messages` table mirrors the shared
+  `Message` contract (plus `read_at`), desktop `local_messages` adds `sender_id`/`sender_label`
+  from MSG_TEXT payloads, and the web keeps UI-only transfer fields in `AppState['messages']`.
+  The real defect was server-side: `routes/messages.ts` narrowed `type` casts to
+  `'text' | 'system' | 'notification'` while the schema and shared contract include `'file'`
+  (persisted by the `RESP_UPLOAD_ACK` path), and the REST fallback accepted arbitrary type
+  strings. Fixed: casts now use shared `Message['type']`, POST validates against an exported
+  `MESSAGE_TYPES` whitelist (400 `INVALID_TYPE` otherwise), both schema DDLs carry
+  cross-reference comments, and `message-type-contract.test.ts` locks the Drizzle enum to the
+  shared contract. The web-side parallel slice stores (`store/slices/`, `store/message-store.ts`,
+  `store/stores.ts`) remain unused transitional P1-09 splits — see `AGENTS.md` web section.
 - **01b-M2 / 01a-M10** — Drizzle schema in `db/schema.ts` and raw DDL in
   `db/client.ts::initDatabase()` are a dual source of truth. Accepted trade-off per CLAUDE.md
   (P3-16 removed drizzle-kit migrations; Drizzle is type-safe queries only, not migration

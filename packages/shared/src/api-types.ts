@@ -96,6 +96,11 @@ export interface SessionInfo {
 }
 
 // ===== 消息 =====
+/**
+ * 消息持久化契约。`type` 枚举是三端（Relay `messages` 表、桌面端 `local_messages`
+ * 表、Web 端 AppState['messages']）的对齐基准：任何一端新增/删除取值都必须同步
+ * 这里，否则历史拉取的类型窄化 cast 会静默放行未知值（已知问题 01a-M5）。
+ */
 export interface Message {
   id: string;
   sessionId: string;
