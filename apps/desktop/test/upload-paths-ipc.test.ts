@@ -11,6 +11,7 @@
  * shell:open-path 必须能打开目录并在目录不存在时先创建。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import path from 'path';
 
 var ipcHandlers = new Map<string, (...args: any[]) => any>();
 var storedPaths: any = null;
@@ -224,12 +225,14 @@ describe('upload path display + open folder IPC', () => {
 
   // ── upload:set-paths：五类键必须是存在的非系统目录 ──
   it('accepts a valid set of upload paths', async () => {
+    // 绝对路径按当前测试平台构造（CI 在 Linux 上跑，D:/ 前缀不是绝对路径）
+    const abs = (n: string) => path.resolve('/rb-files', n);
     const valid = {
-      images: 'D:/RemoteBridge-Files/images',
-      videos: 'D:/RemoteBridge-Files/videos',
-      documents: 'D:/RemoteBridge-Files/documents',
-      archives: 'D:/RemoteBridge-Files/archives',
-      markdown: 'D:/RemoteBridge-Files/markdown',
+      images: abs('images'),
+      videos: abs('videos'),
+      documents: abs('documents'),
+      archives: abs('archives'),
+      markdown: abs('markdown'),
     };
 
     const res = await ipcHandlers.get('upload:set-paths')!(null, valid);
