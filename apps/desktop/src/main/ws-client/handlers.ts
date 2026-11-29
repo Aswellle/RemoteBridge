@@ -249,7 +249,7 @@ export async function restorePausedUploadsFromDisk(): Promise<number> {
       if (!name.startsWith(UPLOAD_PART_PREFIX) || !name.endsWith(UPLOAD_SIDECAR_SUFFIX)) continue;
       const sidecarPath = path.join(dir, name);
 
-      let parsed: { meta: UploadSidecarMeta; tempPath: string } | null = null;
+      let parsed: { meta: UploadSidecarMeta; tempPath: string } | null;
       try {
         parsed = parseUploadSidecar(JSON.parse(await readFile(sidecarPath, 'utf8')), dir);
       } catch {
@@ -768,7 +768,7 @@ async function renameReplacing(tempPath: string, savePath: string): Promise<void
 
     const existing = await stat(savePath).catch(() => null);
     if (existing?.isDirectory()) {
-      throw new Error('同名路径是文件夹，无法覆盖');
+      throw new Error('同名路径是文件夹，无法覆盖', { cause: err });
     }
 
     try {

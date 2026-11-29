@@ -7,7 +7,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "clean": "rm -rf dist",
-    "lint": "eslint src --ext .ts --max-warnings=0",
+    "lint": "eslint src --max-warnings=0",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
@@ -27,6 +27,7 @@
     "ws": "^8.23.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/better-sqlite3": "^7.6.8",
     "@types/jsonwebtoken": "^9.0.5",
     "@types/node": "^20.11.0",
@@ -35,7 +36,7 @@
     "@typescript-eslint/parser": "^8.74.0",
     "@vitest/coverage-v8": "^2.0.0",
     "drizzle-kit": "^0.31.11",
-    "eslint": "^8.57.1",
+    "eslint": "^10.16.0",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "vitest": "^2.0.0"

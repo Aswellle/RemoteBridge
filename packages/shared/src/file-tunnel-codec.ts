@@ -84,12 +84,10 @@ export function encodeFileChunkFrame(meta: FileChunkFrameMeta, chunk: Buffer): B
   const hasMeta = meta.seq === 0;
 
   let metaBytes: Buffer | null = null;
-  let contentTypeBytes: Buffer | null = null;
-  let fileNameBytes: Buffer | null = null;
 
   if (hasMeta) {
-    contentTypeBytes = Buffer.from(meta.contentType ?? '', 'utf-8');
-    fileNameBytes = Buffer.from(meta.fileName ?? '', 'utf-8');
+    const contentTypeBytes = Buffer.from(meta.contentType ?? '', 'utf-8');
+    const fileNameBytes = Buffer.from(meta.fileName ?? '', 'utf-8');
     metaBytes = Buffer.alloc(24 + 2 + contentTypeBytes.length + 2 + fileNameBytes.length);
     writeUInt64BE(metaBytes, meta.totalSize ?? 0, 0);
     writeUInt64BE(metaBytes, meta.rangeStart ?? 0, 8);
@@ -258,7 +256,6 @@ export function encodeUploadChunkFrame(meta: UploadChunkMeta, chunk: Buffer): Bu
 
   if (dataLen > 0) {
     chunk.copy(buf, offset);
-    offset += dataLen;
   }
 
   return buf;
