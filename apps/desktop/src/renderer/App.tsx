@@ -96,7 +96,7 @@ function UpdateBanner({
           aria-valuemax={100}
         >
           <div
-            className="h-full rounded-full bg-accent-solid transition-all duration-300"
+            className="h-full rounded-full bg-accent-solid transition-[width] duration-300"
             style={{ width: `${Math.min(status.percent, 100)}%` }}
           />
         </div>
@@ -843,7 +843,7 @@ export default function App() {
                     {connectionStatus === 'idle' && (
                       <button
                         onClick={handleRegister}
-                        className="h-10 px-5 bg-accent-solid hover:brightness-110 active:scale-[0.96] rounded-sm text-sm font-medium text-primary-foreground transition-all"
+                        className="h-10 px-5 bg-accent-solid hover:brightness-110 active:scale-[0.96] rounded-sm text-sm font-medium text-primary-foreground transition-[filter,transform]"
                       >
                         连接到 Relay 服务器
                       </button>
@@ -886,7 +886,7 @@ export default function App() {
 
                     <button
                       onClick={handleGeneratePin}
-                      className="h-10 px-5 bg-accent-solid hover:brightness-110 active:scale-[0.96] rounded-sm text-sm font-medium text-primary-foreground transition-all"
+                      className="h-10 px-5 bg-accent-solid hover:brightness-110 active:scale-[0.96] rounded-sm text-sm font-medium text-primary-foreground transition-[filter,transform]"
                     >
                       生成连接码
                     </button>
@@ -928,7 +928,7 @@ export default function App() {
                           </div>
                           <button
                             onClick={handleCopyPin}
-                            className={`inline-flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium transition-all ${
+                            className={`inline-flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium transition-colors ${
                               copiedPin
                                 ? 'bg-success text-white'
                                 : 'bg-success/15 hover:bg-success/25 text-success border border-success/30'

@@ -235,7 +235,7 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
             <div className="mt-2">
               <div className="h-1.5 bg-secondary rounded-full overflow-hidden">
                 <div
-                  className={`h-full rounded-full transition-all duration-300 ${isPaused ? 'bg-amber-500' : 'bg-primary'}`}
+                  className={`h-full rounded-full transition-[width,background-color] duration-300 ${isPaused ? 'bg-amber-500' : 'bg-primary'}`}
                   style={{ width: `${transfer.progress}%` }}
                 />
               </div>

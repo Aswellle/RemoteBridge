@@ -119,7 +119,7 @@ export default function DownloadPanel() {
                       aria-label={`${download.fileName} 下载进度`}
                     >
                       <div
-                        className="bg-primary h-1.5 rounded-full transition-all duration-300"
+                        className="bg-primary h-1.5 rounded-full transition-[width] duration-300"
                         style={{ width: `${download.progress}%` }}
                       ></div>
                     </div>

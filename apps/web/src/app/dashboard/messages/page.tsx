@@ -272,7 +272,7 @@ function MessageBubble({ message }: MessageBubbleProps) {
                   </div>
                   <div className="h-1 bg-secondary rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-primary rounded-full transition-all"
+                      className="h-full bg-primary rounded-full transition-[width]"
                       style={{ width: `${uploadProgress ?? 0}%` }}
                     />
                   </div>
@@ -286,7 +286,7 @@ function MessageBubble({ message }: MessageBubbleProps) {
                   </div>
                   <div className="h-1 bg-secondary rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-amber-500 rounded-full transition-all"
+                      className="h-full bg-amber-500 rounded-full transition-[width]"
                       style={{ width: `${uploadProgress ?? 0}%` }}
                     />
                   </div>

@@ -193,7 +193,7 @@ export default function DashboardPage() {
             <Link
               href="/dashboard/files"
               aria-label="浏览文件"
-              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-primary/50 transition-all"
+              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-primary/50 transition-colors"
             >
               <div className="w-10 h-10 rounded-lg bg-primary/20 flex items-center justify-center mb-3 group-hover:bg-primary/30 transition-colors">
                 <FolderOpen className="w-5 h-5 text-primary" />
@@ -207,7 +207,7 @@ export default function DashboardPage() {
             <Link
               href="/dashboard/messages"
               aria-label="发送消息"
-              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-purple-500/50 transition-all"
+              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-purple-500/50 transition-colors"
             >
               <div className="w-10 h-10 rounded-lg bg-purple-600/20 flex items-center justify-center mb-3 group-hover:bg-purple-600/30 transition-colors">
                 <MessageSquare className="w-5 h-5 text-purple-400" />
@@ -221,7 +221,7 @@ export default function DashboardPage() {
             <Link
               href="/dashboard/security"
               aria-label="安全审计"
-              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-indigo-500/50 transition-all"
+              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-indigo-500/50 transition-colors"
             >
               <div className="w-10 h-10 rounded-lg bg-indigo-600/20 flex items-center justify-center mb-3 group-hover:bg-indigo-600/30 transition-colors">
                 <ShieldCheck className="w-5 h-5 text-indigo-400" />

@@ -43,7 +43,7 @@ function PreviewContent() {
           {progress > 0 && (
             <div className="mt-3 w-48 mx-auto">
               <div className="h-1.5 bg-secondary rounded-full overflow-hidden">
-                <div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} />
+                <div className="h-full bg-primary transition-[width]" style={{ width: `${progress}%` }} />
               </div>
               <p className="text-xs text-muted-foreground mt-1">{progress}%</p>
             </div>

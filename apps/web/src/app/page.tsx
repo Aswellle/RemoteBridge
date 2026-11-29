@@ -108,7 +108,7 @@ export default function HomePage() {
               <motion.button
                 key={entry.hostId}
                 onClick={() => handleQuickConnect(entry)}
-                className="w-full flex items-center gap-3 p-3 bg-background/60 hover:bg-secondary/80 border border-border/50 hover:border-primary/40 rounded-xl transition-all group text-left"
+                className="w-full flex items-center gap-3 p-3 bg-background/60 hover:bg-secondary/80 border border-border/50 hover:border-primary/40 rounded-xl transition-colors group text-left"
                 whileHover={{ x: 2 }}
                 transition={{ type: 'spring', stiffness: 400, damping: 30 }}
               >
