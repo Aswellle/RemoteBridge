@@ -165,6 +165,19 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **清理未使用变量并加回归门禁**：修复 CodeQL 报告的 17 处
+  `js/unused-local-variable`（web 未使用的图标导入与 connect、
+  `uint8ToBase64` 死函数、`requestPreview` 死 action 与
+  `loadMessageHistory` 的死参数；desktop 的未用图标/状态/局部变量；
+  测试与脚本中的未用绑定）；`_trayRef` 属托盘实例的生命周期持有，补注释
+  说明不删除。四包 eslint 的 `no-unused-vars` 由 warn 提升为 error
+  （下划线前缀豁免），防止死代码重新累积
+- **移除未接线的重复状态层（P1-09 中途态收口）**：`store/slices/*`（5 个切片）、
+  旧 `store/{file,message,preview,transfer}-store.ts`、`store/stores.ts`
+  桶文件与 `lib/transfer/*` 全部零引用（仅被各自的死测试导入），且切片字段
+  已与 app-store 漂移（缺 uploadId/uploadError/paused）；连同只测试这些
+  死代码的 2 个测试文件一并删除（约 800 行），消除同名字段的双源漂移风险。
+  未被任何页面挂载的 `DownloadPanel` 组件同样删除
 - **文件列表行与模态框的可访问性收尾**：文件列表行此前是
   `role="button"` 且内部嵌 checkbox（ARIA 规范禁止 role=button 后代含
   可聚焦控件），改为行容器只承担鼠标点击、名称本体是真实 button（原生

@@ -18,7 +18,7 @@ const ok = (msg) => console.log('✅ ' + msg);
 
 // 1. 注册 Host + 生成 PIN + Client 连接
 const reg = await post('/auth/register-host', { name: 'rt-test', os: 'win32', version: '1.0.0' });
-const { hostId, token: hostToken } = reg.data;
+const { token: hostToken } = reg.data;
 
 const pinResp = await post('/auth/generate-pin', { expiresIn: 300 }, { Authorization: `Bearer ${hostToken}` });
 const pin = pinResp.data.pin;

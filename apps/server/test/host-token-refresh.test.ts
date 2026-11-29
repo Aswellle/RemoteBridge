@@ -9,7 +9,7 @@
 
 import { describe, it, expect } from 'vitest';
 import jwt from 'jsonwebtoken';
-import { API_BASE, post } from './helpers.js';
+import { API_BASE } from './helpers.js';
 
 // 测试环境 relay 使用的默认签名密钥（globalSetup 不覆盖 JWT_SECRET）
 const TEST_JWT_SECRET = process.env.JWT_SECRET || 'remotebridge-dev-secret-change-in-production';

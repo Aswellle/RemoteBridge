@@ -11,7 +11,6 @@ import {
   StatusDot,
   Badge,
   EmptyState,
-  Divider,
 } from '../components/ui';
 import { ElectronAPI } from '../../preload/index';
 

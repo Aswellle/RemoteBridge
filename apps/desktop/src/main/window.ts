@@ -5,6 +5,8 @@ import { config } from './config/store';
 
 // ===== 导出的窗口实例 =====
 let mainWindow: BrowserWindow | null = null;
+// 托盘实例持有者：不保留引用时 Tray 会被 GC 回收、托盘图标消失。
+// 只在 createTray 内赋值，不读取属预期（不要按「未使用变量」删除）
 let _trayRef: Tray | null = null;
 
 // 用于最小化到托盘的状态标记

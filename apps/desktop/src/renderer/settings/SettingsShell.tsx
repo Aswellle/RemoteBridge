@@ -10,17 +10,6 @@
  * - Explicit 变更后显示 sticky footer: [Discard] [Save]
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
-import {
-  Moon,
-  Sun,
-  Check,
-  X as XIcon,
-  Play,
-  Square,
-  AlertCircle,
-  Loader2,
-  Info,
-} from 'lucide-react';
 import { applyTheme } from '../theme';
 import { Button } from '../components/ui';
 import { SettingsSidebar } from './SettingsSidebar';
@@ -327,7 +316,6 @@ export default function SettingsShell() {
   }
 
   const connectionFooterVisible = activeSection === 'connection' && hasConnectionDraft;
-  const pathFooterVisible = activeSection === 'fileHandling';
 
   return (
     <div className="flex h-full min-h-0">

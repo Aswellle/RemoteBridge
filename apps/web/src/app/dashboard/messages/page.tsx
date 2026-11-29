@@ -8,7 +8,6 @@ import NotConnected from '@/components/ui/NotConnected';
 import UploadDialog from '@/components/UploadDialog';
 import type { UploadPlan } from '@/lib/upload-plan';
 import { useAppStore } from '@/store/app-store';
-import { useWebSocket } from '@/hooks/useWebSocket';
 import { formatRelativeTime, formatFileSize, type MessageType } from '@remotebridge/shared';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { logger } from '@/lib/logger';
@@ -37,7 +36,6 @@ export default function MessagesPage() {
       loadMessageHistory: s.loadMessageHistory,
     })),
   );
-  const { connect } = useWebSocket();
   const [inputValue, setInputValue] = useState('');
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<File[] | null>(null);

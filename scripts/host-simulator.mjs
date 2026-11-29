@@ -276,7 +276,7 @@ async function main() {
   // control server: GET /pin → regenerate + return new PIN
   const ctl = http.createServer(async (req, res) => {
     if (req.url === '/pin' && req.method === 'GET') {
-      const g = await generatePin();
+      await generatePin();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ pin, hostId, root: ROOT }));
     } else if (req.url === '/health') {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useCallback, useRef } from 'react';
-import { X, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2, RotateCw, Info, Download } from 'lucide-react';
+
 
 // ===== Keyboard Shortcuts =====
 
