@@ -114,7 +114,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   Vitest 4+ 的 V8 provider 改为 AST 精确重映射，覆盖率口径随之变化：移除
   `coverage.include`（默认只统计测试实际导入的源码），并按新口径校准
   shared/desktop/web 门槛（web/desktop 的语句与行门槛上调）
-- **主版本升级的后续项**：TypeScript 7 原生编译器、Tailwind CSS 4 / tailwind-merge 3 尚未升级
+- **仍待迁移的主版本**：Tailwind CSS 4 / tailwind-merge 3（当前约 150 处
+  `flex-shrink`/`rounded-sm`/`ring-*`/`space-x-*` 等类名与视觉回归需要专门验证，
+  且 Tailwind 4 提高了浏览器最低版本）、TypeScript 7 原生编译器
+  （`@typescript-eslint` 8.74 的 peer 为 `<6.1.0`，需等待解析器支持）、
+  electron-store 12（ESM-only，需主进程 CJS→ESM 改造）
 - **依赖补丁更新**：`ws` 8.23.1、`fastify` 5.12.8、`axios` 1.21.1、`drizzle-orm` 0.45.4、
   `drizzle-kit` 0.31.11、`tsx` 4.23.15、`sonner` 2.0.8、`happy-dom` 20.14.6、
   `esbuild` 0.28.2、`postcss` 8.5.34、`autoprefixer` 10.7.1、`browserslist` 4.29.6、

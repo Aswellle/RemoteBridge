@@ -346,6 +346,7 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 
 - **Node:** `engines` >= 22.12.0; CI and Docker run **Node 22 LTS** (`.nvmrc` 22.23.5), including the Windows desktop job. Electron 45 embeds Node 24; `better-sqlite3` 12.11.1 ships Node 22 Windows prebuilds, and the release workflow compiles the Electron ABI binary with `@electron/rebuild` 4.
 - **TypeScript:** 6.0.x across the workspace. `tsconfig.base.json` sets `types: ["node"]` (TS 6 no longer auto-includes `@types`); shared/server use `moduleResolution: bundler`; the server app disables declaration emit.
+- **Pending major upgrades:** Tailwind CSS 4 / tailwind-merge 3 (utility renames, visual QA, higher browser floor), TypeScript 7 (blocked by `@typescript-eslint` 8.x peer `<6.1.0`), electron-store 12 (ESM-only; the main process is CJS).
 - **Lint:** all four packages use ESLint 10 flat config (`eslint.config.mjs`); web lints with `eslint-config-next`, the other three with `@typescript-eslint` recommended. No legacy `.eslintrc`.
 - **Package manager:** pnpm 9.1.0 (`packageManager` field) — do not use npm/yarn
 - **Monorepo orchestration:** Turborepo 2.x (`turbo.json` uses `tasks`)
