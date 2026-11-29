@@ -2,7 +2,7 @@
   "name": "remotebridge",
   "private": true,
   "engines": {
-    "node": ">=20.9.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "dev": "turbo dev",
