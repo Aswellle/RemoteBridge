@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "module": "ESNext",
+    "lib": ["ES2020", "ES2022.Error", "DOM", "DOM.Iterable"]
+  },
+  "include": ["src/**/*", "test/**/*"]
+}

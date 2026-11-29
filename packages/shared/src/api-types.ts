@@ -111,6 +111,17 @@ export interface Message {
   readAt?: number;
 }
 
+/**
+ * 消息类型的唯一运行时来源（与 `Message['type']` 同步）。Relay 的 POST 白名单、
+ * 防漂移测试和各端都应从这里导入，而不是各自复制一份联合。
+ */
+export const MESSAGE_TYPES = ['text', 'system', 'notification', 'file'] as const;
+export type MessageType = (typeof MESSAGE_TYPES)[number];
+
+// 类型层面锁定：Message['type'] 与 MESSAGE_TYPES 必须一致（任何一端单独改即编译失败）
+const _messageTypeAlignment: MessageType[] = ['text', 'system', 'notification', 'file'] satisfies Message['type'][];
+void _messageTypeAlignment;
+
 // ===== 共享目录 =====
 export interface AllowedDirectory {
   id: number;

@@ -184,6 +184,30 @@ describe('POST /messages/:sessionId — 消息类型枚举校验 (01a-M5)', () =
     expect(res.data.error?.code).toBe('INVALID_TYPE');
   });
 
+  it('拒绝 file 类型（REST 回退始终以 MSG_TEXT 语义推送，file 行只能由文件传输路径写入）', async () => {
+    const res = await request('POST', `/messages/${sessionId}`, { content: 'x', type: 'file' }, {
+      Authorization: `Bearer ${accessToken}`,
+    });
+    expect(res.status).toBe(400);
+    expect(res.data.error?.code).toBe('INVALID_TYPE');
+  });
+
+  it('拒绝 notification 类型（REST 无推送载荷语义）', async () => {
+    const res = await request('POST', `/messages/${sessionId}`, { content: 'x', type: 'notification' }, {
+      Authorization: `Bearer ${accessToken}`,
+    });
+    expect(res.status).toBe(400);
+    expect(res.data.error?.code).toBe('INVALID_TYPE');
+  });
+
+  it('接受 system 类型', async () => {
+    const res = await request('POST', `/messages/${sessionId}`, { content: '维护通知', type: 'system' }, {
+      Authorization: `Bearer ${accessToken}`,
+    });
+    expect(res.status).toBe(201);
+    expect(res.data.data.type).toBe('system');
+  });
+
   it('拒绝大小写变体（TEXT）', async () => {
     const res = await request('POST', `/messages/${sessionId}`, { content: 'x', type: 'TEXT' }, {
       Authorization: `Bearer ${accessToken}`,

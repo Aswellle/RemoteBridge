@@ -15,7 +15,9 @@ import { API_BASE, post } from './helpers.js';
 const TEST_JWT_SECRET = process.env.JWT_SECRET || 'remotebridge-dev-secret-change-in-production';
 
 function makeHostToken(hostId: string, expiresIn = '90d'): string {
-  return jwt.sign({ sub: hostId, type: 'host' }, TEST_JWT_SECRET, { expiresIn });
+  return jwt.sign({ sub: hostId, type: 'host' }, TEST_JWT_SECRET, {
+    expiresIn: expiresIn as jwt.SignOptions['expiresIn'],
+  });
 }
 
 async function refresh(token?: string): Promise<{ status: number; data: any }> {

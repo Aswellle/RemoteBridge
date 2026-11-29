@@ -199,14 +199,15 @@ describe('会话绝对生命周期 30 天 (TST-LIFE)', () => {
       os: 'win32',
       version: '1.0.0',
     });
-    const hostToken = reg.data.token;
+    const hostToken = reg.data!.token;
 
     const pinResp = await post(
       '/auth/generate-pin',
       { expiresIn: 300 },
       { Authorization: `Bearer ${hostToken}` },
     );
-    const { pin } = pinResp.data;
+    const { pin } = pinResp.data!;
+    if (!pin) throw new Error('generate-pin 未返回 pin');
 
     const conn = await postWithCookies('/auth/connect', {
       pin,
@@ -214,7 +215,8 @@ describe('会话绝对生命周期 30 天 (TST-LIFE)', () => {
       clientLabel: 'lifetime',
     });
     expect(conn.data.success).toBe(true);
-    const { sessionId } = conn.data.data;
+    const sessionId = conn.data.data!.sessionId!;
+    if (!sessionId) throw new Error('connect 未返回 sessionId');
     const { refreshToken } = conn;
 
     // 2) 回拨 createdAt 到 31 天前（超过 30 天阈值）
@@ -236,10 +238,10 @@ describe('会话绝对生命周期 30 天 (TST-LIFE)', () => {
     const pinResp = await post(
       '/auth/generate-pin',
       { expiresIn: 300 },
-      { Authorization: `Bearer ${reg.data.token}` },
+      { Authorization: `Bearer ${reg.data!.token}` },
     );
     const conn = await postWithCookies('/auth/connect', {
-      pin: pinResp.data.pin,
+      pin: pinResp.data!.pin,
       clientId: `lifetime-fresh-client-${Date.now()}`,
       clientLabel: 'lifetime-fresh',
     });
@@ -247,6 +249,6 @@ describe('会话绝对生命周期 30 天 (TST-LIFE)', () => {
 
     const refresh = await post('/auth/refresh', { refreshToken: conn.refreshToken });
     expect(refresh.success).toBe(true);
-    expect(refresh.data.accessToken).toBeTruthy();
+    expect(refresh.data!.accessToken).toBeTruthy();
   });
 });
