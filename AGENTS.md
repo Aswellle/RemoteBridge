@@ -348,7 +348,7 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 - **TypeScript:** 6.0.x across the workspace. `tsconfig.base.json` sets `types: ["node"]` (TS 6 no longer auto-includes `@types`); shared/server use `moduleResolution: bundler`; the server app disables declaration emit.
 - **Lint:** all four packages use ESLint 10 flat config (`eslint.config.mjs`); web lints with `eslint-config-next`, the other three with `@typescript-eslint` recommended. No legacy `.eslintrc`.
 - **Package manager:** pnpm 9.1.0 (`packageManager` field) — do not use npm/yarn
-- **Monorepo orchestration:** Turborepo 1.x (`turbo.json`)
+- **Monorepo orchestration:** Turborepo 2.x (`turbo.json` uses `tasks`)
 - **Build:** server/desktop use CommonJS output; web uses Next.js standalone output (Turbopack); shared must build before dependents
 - **Runtime constraint:** `better-sqlite3` is a native module — Node builds come from `prebuild-install`, while the desktop uses an Electron ABI binary compiled by `@electron/rebuild` and cached at `.cache/better_sqlite3.electron.node`. Stay on the 12.x line until 13.x ships an `install` script: without one, pnpm runs the implicit `node-gyp rebuild` triggered by `binding.gyp` and fails on machines without a Windows SDK.
 - **Vite interop:** `electron.vite.config.ts` sets `externalizeDeps: false` because electron-vite 6 externalizes dependencies by default while this project packages only `dist/`; `ignoreDynamicRequires: true` keeps `bindings()` dynamic `require` alive; `optimizeDeps.include: ['@remotebridge/shared']` prevents ESM/CJS interop crashes in dev
