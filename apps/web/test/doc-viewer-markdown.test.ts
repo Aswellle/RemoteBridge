@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { renderMarkdown } from '../src/components/previews/DocViewer';
+import { renderMarkdown } from '../src/lib/markdown';
 
 // renderMarkdown 的 HTML 输出经 dangerouslySetInnerHTML 进入文档，
 // 这里锁定安全相关的行为：协议白名单、属性引号转义、code fence 语言标签。
