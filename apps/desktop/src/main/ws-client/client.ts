@@ -1,6 +1,6 @@
 import WebSocket from 'ws';
 import { nanoid } from 'nanoid';
-import { WSMessage, WSMessageType } from '@remotebridge/shared';
+import { WSMessage, WSMessageType, validateMessage } from '@remotebridge/shared';
 import log from '../logger';
 
 // ===== Relay 客户端配置 =====
@@ -83,10 +83,12 @@ export class RelayClient {
           return;
         }
         try {
-          const message: WSMessage = JSON.parse(data.toString());
+          // 未知类型 / 非法 envelope / 未注册校验器的载荷一律拒绝，
+          // 不进入 messageHandlers 分发（默认拒绝原则）
+          const message = validateMessage(JSON.parse(data.toString()));
           this.handleMessage(message);
         } catch (err) {
-          log.error('解析消息失败:', err);
+          log.error('解析或校验消息失败:', err);
         }
       });
       this.ws.on('close', (code, reason) => {

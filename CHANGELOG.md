@@ -165,6 +165,22 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **drizzle 配置语法修正**：`drizzle.config.ts` 内容为纯 JSON（作为 TS 模块非法），
+  改为 `defineConfig` 标准写法，`drizzle-kit check` 验证加载正常
+- **DocViewer Markdown 渲染安全修复**：`escapeHtml` 补齐引号转义（属性注入面）；
+  `safeUrl` 修复协议放行逻辑缺陷（此前所有含 scheme 的 http/https/mailto URL 均被
+  误判为 `#`，远程图片与外链完全失效），URL 属性插值前对引号百分号编码；源码内嵌的
+  原始控制字节（正则 trim 范围与渲染哨兵）改为显式转义序列；移除未使用变量。
+  新增 `doc-viewer-markdown.test.ts` 锁定协议白名单与属性转义行为
+- **Service Worker 指令 origin 校验**：`sw.js` 的 message 事件此前不校验来源，
+  跨源页面可触发 `CLEAR_CACHES`。现在仅同源页面的指令生效
+- **桌面端入站 WS 消息校验**：`ws-client` 此前 `JSON.parse` 后未校验 envelope 即分发，
+  未知类型与非法载荷直接进入处理器。现在入站消息统一过 shared `validateMessage`
+  （类型白名单、时间戳、载荷校验器），不合规消息拒绝并记录日志
+- **下载地址 scheme 白名单**：`anchorDownload` 将 WS 响应携带的 `downloadUrl` 直接赋给
+  `a.href`，`javascript:` 等任意 scheme 可被执行。现在解析 URL 后仅放行 `http(s)` 与
+  本地 `blob:`，非法或不可解析地址拒绝并标记下载失败（含负向测试）
+
 - **消息类型联合接入 shared 唯一来源并补齐桌面端 file 消息渲染**：Web 三个 store
   （`app-store`、`slices/message-store`、旧 `message-store`）与消息页气泡的内联
   `'text' | 'system' | 'notification' | 'file'` 联合统一改为导入 shared `MessageType`，
