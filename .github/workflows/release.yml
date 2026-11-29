@@ -71,7 +71,7 @@ jobs:
         include:
           - os: windows-latest
             eb_flag: --win
-            node: 20   # better-sqlite3 9.6 没有 Node 22 的 Windows 预编译产物
+            node: 22
           - os: macos-latest   # Apple Silicon (arm64)；macos-13 Intel runner 供给严重不足
             eb_flag: --mac
             node: 22
@@ -108,7 +108,7 @@ jobs:
         working-directory: apps/desktop
         shell: bash
         run: |
-          npx @electron/rebuild@^3 -f -w better-sqlite3
+          npx @electron/rebuild@^4 -f -w better-sqlite3
           node -e "
           const f=require('fs'),p=require('path');
           const src=p.resolve('node_modules/better-sqlite3/build/Release/better_sqlite3.node');

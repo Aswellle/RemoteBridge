@@ -217,8 +217,8 @@ pnpm --filter @remotebridge/desktop package:linux  # Linux AppImage
 
 ## 技术栈
 
-**🖥️ 桌面 Host（Electron 29）**
-- **主进程**：Electron 29 · Node 20
+**🖥️ 桌面 Host（Electron 45）**
+- **主进程**：Electron 45 · Node 24
 - **本地文件服务器**：Fastify · 每传输 AbortController 取消
 - **数据存储**：better-sqlite3
 
@@ -228,7 +228,7 @@ pnpm --filter @remotebridge/desktop package:linux  # Linux AppImage
 - **传输引擎**：V2 Transfer Engine 状态机（取消/背压/完整性校验）
 
 **🌐 网页客户端**
-- **框架**：Next.js 15 App Router · Tailwind CSS
+- **框架**：Next.js 16 App Router · React 19 · Tailwind CSS
 - **状态管理**：6 个专注 Zustand Store（transfer/session/file/preview/message）
 
 **📦 共享协议层**

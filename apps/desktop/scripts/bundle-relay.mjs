@@ -5,6 +5,7 @@
  */
 import { build } from 'esbuild';
 import { cpSync, copyFileSync, mkdirSync, existsSync, writeFileSync, readFileSync, readdirSync } from 'fs';
+import { createRequire } from 'module';
 import { resolve, join, sep, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -13,6 +14,7 @@ const repoRoot = resolve(__dirname, '../../..');
 const serverRoot = join(repoRoot, 'apps/server');
 const outDir = join(__dirname, '../resources/relay');
 const pnpmDir = join(repoRoot, 'node_modules/.pnpm');
+const requireFromScript = createRequire(import.meta.url);
 
 const serverEntry = join(serverRoot, 'dist/index.js');
 if (!existsSync(serverEntry)) {
@@ -28,7 +30,7 @@ await build({
   entryPoints: [serverEntry],
   bundle: true,
   platform: 'node',
-  target: 'node20',
+  target: 'node22',
   format: 'cjs',
   outfile: join(outDir, 'bundle.js'),
   // @node-rs/bcrypt uses napi-rs (N-API stable ABI — no Electron rebuild needed).
@@ -39,8 +41,12 @@ await build({
 });
 console.log('  ✓ bundle.js');
 
-// Copy better-sqlite3 JS files only (no native binary, no nested node_modules)
-const bsq3Src = join(pnpmDir, 'better-sqlite3@9.6.0/node_modules/better-sqlite3');
+// Copy better-sqlite3 JS files only (no native binary, no nested node_modules).
+// Resolve through pnpm so version bumps do not leave a stale hard-coded store path.
+const bsq3PkgPath = requireFromScript.resolve('better-sqlite3/package.json');
+const bsq3Src = dirname(bsq3PkgPath);
+const { version: bsq3Version } = JSON.parse(readFileSync(bsq3PkgPath, 'utf-8'));
+const bsq3Require = createRequire(bsq3PkgPath);
 const bsq3Dst = join(outDir, 'node_modules/better-sqlite3');
 mkdirSync(bsq3Dst, { recursive: true });
 cpSync(bsq3Src, bsq3Dst, {
@@ -54,17 +60,17 @@ cpSync(bsq3Src, bsq3Dst, {
 });
 // Minimal package.json (the real one references build/ which we omit)
 writeFileSync(join(bsq3Dst, 'package.json'), JSON.stringify(
-  { name: 'better-sqlite3', version: '9.6.0', main: 'lib/index.js' }, null, 2
+  { name: 'better-sqlite3', version: bsq3Version, main: 'lib/index.js' }, null, 2
 ));
-console.log('  ✓ node_modules/better-sqlite3 (JS only)');
+console.log(`  ✓ node_modules/better-sqlite3 (JS only, v${bsq3Version})`);
 
 // Copy bindings (pure JS, better-sqlite3's native-loading helper)
-const bindingsSrc = join(pnpmDir, 'bindings@1.5.0/node_modules/bindings');
+const bindingsSrc = dirname(bsq3Require.resolve('bindings/package.json'));
 cpSync(bindingsSrc, join(outDir, 'node_modules/bindings'), { recursive: true });
 console.log('  ✓ node_modules/bindings');
 
 // Copy file-uri-to-path (bindings dependency)
-const futpSrc = join(pnpmDir, 'file-uri-to-path@1.0.0/node_modules/file-uri-to-path');
+const futpSrc = dirname(bsq3Require.resolve('file-uri-to-path/package.json'));
 cpSync(futpSrc, join(outDir, 'node_modules/file-uri-to-path'), { recursive: true });
 console.log('  ✓ node_modules/file-uri-to-path');
 

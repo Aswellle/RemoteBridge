@@ -9,7 +9,9 @@ module.exports = {
     buildResources: 'resources',
   },
   files: [
-    'dist/**/*',
+    'dist/main/**/*',
+    'dist/preload/**/*',
+    'dist/renderer/**/*',
   ],
 
   // dlopen hook (electron-binding.ts) 重定向加载 .cache/ 中的 Electron 预编译二进制，

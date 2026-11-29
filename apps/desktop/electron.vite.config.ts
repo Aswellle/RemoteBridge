@@ -22,6 +22,10 @@ export default defineConfig({
   main: {
     build: {
       outDir: 'dist/main',
+      // electron-vite 6 默认 externalizeDeps=true（依赖留到运行时 node_modules）。
+      // 本项目只打包 dist/，继续沿用原有“把业务依赖打进主进程 bundle”的行为，
+      // 避免 workspace 软链与生产依赖收集影响安装包。
+      externalizeDeps: false,
       commonjsOptions: {
         include: [/packages[\\/]shared[\\/]dist/, /node_modules/],
         // 保留动态 require(variable) 为运行时调用，而非替换为抛错的 commonjsRequire。
@@ -38,6 +42,7 @@ export default defineConfig({
   preload: {
     build: {
       outDir: 'dist/preload',
+      externalizeDeps: false,
       rollupOptions: {
         input: {
           index: path.resolve(__dirname, 'src/preload/index.ts'),

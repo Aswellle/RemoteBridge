@@ -86,11 +86,9 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      # 桌面端运行在 Electron 29（内置 Node 20）；better-sqlite3 9.6 没有
-      # Node 22 的 Windows 预编译产物，升级原生模块前 Windows job 保持 Node 20。
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
 
       - name: Install dependencies

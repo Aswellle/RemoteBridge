@@ -83,8 +83,8 @@ type PortProbe = 'free' | 'relay' | 'occupied';
  * 被其他程序占用则明确报错提示更换端口，避免静默产生影子实例。
  */
 function probePort(port: number, timeoutMs = 1000): Promise<PortProbe> {
-  // 不用 Promise.withResolvers：该 API 需要 Node ≥22 / V8 ≥12.4，而本仓库
-  // engines 声明 >=20，CI 在 Node 20 上运行（曾因此 4 个用例全挂）。
+  // 不用 Promise.withResolvers：tsconfig 未启用 ES2024.Promise（历史上
+  // Node 20 CI 曾因该 API 4 个用例全挂），保持与现有 lib 配置一致。
   let settle!: (r: PortProbe) => void;
   const promise = new Promise<PortProbe>((resolve) => {
     // 单次 settle：error/timeout/end 可能先后触发，只认第一个结果
