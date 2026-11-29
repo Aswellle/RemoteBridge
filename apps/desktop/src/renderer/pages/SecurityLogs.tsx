@@ -138,7 +138,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
             <select
               value={filterEventType}
               onChange={(e) => setFilterEventType(e.target.value)}
-              className="h-9 rounded-sm border border-transparent bg-surface-subtle px-3 text-sm focus:border-accent-border/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+              className="h-9 rounded-sm border border-transparent bg-surface-subtle px-3 text-sm focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
             >
               <option value="">全部</option>
               {Object.entries(EVENT_TYPE_LABELS).map(([value, label]) => (
@@ -171,7 +171,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
       {error && (
         <div className="mb-4 flex items-start justify-between gap-3 rounded-sm bg-surface-warning/10 px-3 py-2">
           <div className="flex items-start gap-2 min-w-0">
-            <AlertCircle className="mt-0.5 size-4 flex-shrink-0 text-warning" />
+            <AlertCircle className="mt-0.5 size-4 shrink-0 text-warning" />
             <div className="min-w-0">
               <p className="text-sm text-foreground">{error}</p>
               {error.includes('无法连接到 Relay') && (
@@ -181,7 +181,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
               )}
             </div>
           </div>
-          <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {error.includes('无法连接到 Relay') && onConfigureRelay && (
               <Button variant="ghost" onClick={onConfigureRelay}>
                 配置中继

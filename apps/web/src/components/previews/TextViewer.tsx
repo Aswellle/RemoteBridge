@@ -98,7 +98,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial }: TextViewer
       )}
 
       <div className="flex items-center justify-between px-4 py-2 bg-card border-b border-border">
-        <div className="flex items-center space-x-3">
+        <div className="flex items-center gap-3">
           <span className="text-sm text-muted-foreground">{lineCount} 行</span>
           <div className="w-px h-4 bg-secondary" />
           <button
@@ -119,7 +119,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial }: TextViewer
           <select
             value={encoding}
             onChange={e => setEncoding(e.target.value as TextEncoding)}
-            className="text-xs px-2 py-1 bg-secondary text-foreground rounded cursor-pointer border-0 outline-none"
+            className="text-xs px-2 py-1 bg-secondary text-foreground rounded cursor-pointer border-0 outline-hidden"
             title="切换文件编码"
           >
             {ENCODING_OPTIONS.map(o => (
@@ -127,7 +127,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial }: TextViewer
             ))}
           </select>
         </div>
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center gap-2">
           <button onClick={handleZoomOut} className="p-1 hover:bg-secondary rounded" title="缩小字体">
             <ZoomOut className="w-4 h-4" />
           </button>
@@ -142,7 +142,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial }: TextViewer
       <div className="flex-1 overflow-auto bg-background">
         <div className="flex">
           {showLineNumbers && (
-            <div className="flex-shrink-0 text-right pr-4 py-4 select-none border-r border-border bg-background/50">
+            <div className="shrink-0 text-right pr-4 py-4 select-none border-r border-border bg-background/50">
               {Array.from({ length: lineCount }, (_, i) => (
                 <div
                   key={i + 1}

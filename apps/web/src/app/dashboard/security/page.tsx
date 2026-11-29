@@ -163,7 +163,7 @@ export default function SecurityPage() {
       {/* 错误提示 */}
       {error && (
         <div className="bg-destructive/20 border border-destructive/50 rounded-lg p-4 mb-6 text-destructive flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <AlertTriangle className="w-4 h-4 shrink-0" />
           {error}
         </div>
       )}
@@ -231,7 +231,7 @@ export default function SecurityPage() {
           <span className="text-sm text-muted-foreground">
             第 {page} / {totalPages} 页
           </span>
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center gap-2">
             <button
               onClick={() => fetchLogs(1)}
               disabled={page <= 1}

@@ -205,7 +205,7 @@ export default function ClientsPage() {
                     className={
                       'inline-flex h-7 items-center gap-1.5 rounded-xs px-3 text-sm font-medium transition-colors duration-120 ' +
                       (selected
-                        ? 'bg-surface-raised text-accent-text shadow-sm'
+                        ? 'bg-surface-raised text-accent-text shadow-xs'
                         : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground')
                     }
                   >
@@ -229,7 +229,7 @@ export default function ClientsPage() {
       {actionError && (
         <div className="mb-4 flex items-center justify-between rounded-sm bg-surface-danger/10 px-4 py-2.5 text-sm text-danger-text">
           <span>{actionError}</span>
-          <button onClick={() => setActionError('')} className="ml-3 flex-shrink-0 hover:opacity-70">
+          <button onClick={() => setActionError('')} className="ml-3 shrink-0 hover:opacity-70">
             <X className="size-4" />
           </button>
         </div>
@@ -266,7 +266,7 @@ export default function ClientsPage() {
                       <p className="truncate font-medium">
                         {client.label || `设备 ${client.clientId.slice(0, 8)}`}
                       </p>
-                      <div className="mt-0.5 flex items-center space-x-3 text-xs text-muted-foreground">
+                      <div className="mt-0.5 flex items-center gap-3 text-xs text-muted-foreground">
                         <span>ID: {client.clientId.slice(0, 12)}…</span>
                         <span>最后活跃: {formatTime(client.lastSeenAt)}</span>
                         {client.isTrusted && <Badge tone="success">已信任</Badge>}
@@ -275,7 +275,7 @@ export default function ClientsPage() {
                   </div>
 
                   {/* 操作按钮 */}
-                  <div className="ml-4 flex flex-shrink-0 items-center gap-2">
+                  <div className="ml-4 flex shrink-0 items-center gap-2">
                     <Button
                       variant="secondary"
                       onClick={() => handleTrust(client.clientId, !client.isTrusted)}

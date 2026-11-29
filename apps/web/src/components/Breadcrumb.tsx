@@ -15,7 +15,7 @@ interface BreadcrumbProps {
 export default function Breadcrumb({ items, onNavigate }: BreadcrumbProps) {
   if (items.length === 0) {
     return (
-      <div className="flex items-center space-x-2 text-sm text-muted-foreground">
+      <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <Folder className="w-4 h-4" />
         <span>/</span>
       </div>
@@ -23,7 +23,7 @@ export default function Breadcrumb({ items, onNavigate }: BreadcrumbProps) {
   }
 
   return (
-    <nav className="flex items-center space-x-1 text-sm overflow-x-auto">
+    <nav className="flex items-center gap-1 text-sm overflow-x-auto">
       <Folder className="w-4 h-4 text-muted-foreground mr-1" />
 
       {items.map((item, index) => (

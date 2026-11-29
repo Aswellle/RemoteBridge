@@ -77,6 +77,29 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Changed
 
+- **Tailwind CSS 4 迁移（Web + Desktop）**：两端从 3.4 升到 4.3.5，改用
+  `@tailwindcss/postcss`，删除 `tailwind.config.ts` 与 `autoprefixer`。主题令牌迁入各自
+  `globals.css` 的 `@theme inline`，并用 `@source` 显式扫描 `packages/shared/src`；
+  Web 保留 v3 圆角映射与 sRGB 渐变，Desktop 用 `--app-radius-*` 桥接运行时限圆角令牌
+  （`rounded-sm` 仍为 8px、`rounded-xs` 仍为 6px）。按语义迁移约 150 处
+  `flex-shrink`/`outline-none`/`shadow-sm`/`backdrop-blur-sm`/`space-x` 等类名；
+  `divide-y` 改回 v3 的“从第二项起画上边框”，避免列表行高 +1px；对 `text-[13px]`、
+  `text-[11px]` 显式设置行高，避免 v4 无单位 line-height 随字号缩放。Web 与 Desktop
+  各采集迁移前后截图并逐张审阅，未发现未解释的布局、字号、圆角或间距回归。
+  浏览器下限随 Tailwind 4 提升为 Safari 16.4+ / Chrome 111+ / Firefox 128+；
+  Electron 45 内置 Chromium 156，桌面端不受影响
+- **tailwind-merge 3**：Web 从 2.2 升到 3.7.1，并新增 Tailwind CSS 4 冲突组合测试
+  （padding/margin/flex/radius/ring/主题色/断点/状态变体/arbitrary/important）
+- **electron-store 12**：Desktop 从 8.1 升到 12.0.0。保持主进程 CJS，利用
+  electron-vite 的 `externalizeDeps: false` 将 ESM 依赖与其传递依赖打包进主进程
+  bundle，未改造 main 为 ESM；构建产物无外部 `electron-store`/`conf` require 或
+  `import.meta` 残留。使用真实旧配置副本与原始 `Local State` 在 Electron 45 运行时
+  验证配置路径、全部字段读取、`safeStorage` 加解密、写入后重启、`getAll()` 与临时目录
+  `clear()`，共 19 项通过；app.asar 保持约 14MB
+- **依赖 overrides 增加主版本上限**：`axios`、`fast-uri`、`fastify`、
+  `follow-redirects`、`form-data`、`js-yaml`、`postcss`、`shell-quote`、
+  `source-map-js` 改为带 `<下一主版本` 的范围，`sharp` 使用 `^0.35.5`；当前解析版本
+  不变，避免未来传递依赖越过调用方兼容范围
 - **运行时与工具链主版本升级**：Node 运行时对齐到 22 LTS（Docker、CI 与 `.nvmrc`
   22.23.5），桌面端随 Electron 45 内置 Node 24。TypeScript 升级到 6.0.3，
   shared/server 改用 `moduleResolution: bundler`，显式声明 `types: ["node"]`。
@@ -114,11 +137,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   Vitest 4+ 的 V8 provider 改为 AST 精确重映射，覆盖率口径随之变化：移除
   `coverage.include`（默认只统计测试实际导入的源码），并按新口径校准
   shared/desktop/web 门槛（web/desktop 的语句与行门槛上调）
-- **仍待迁移的主版本**：Tailwind CSS 4 / tailwind-merge 3（当前约 150 处
-  `flex-shrink`/`rounded-sm`/`ring-*`/`space-x-*` 等类名与视觉回归需要专门验证，
-  且 Tailwind 4 提高了浏览器最低版本）、TypeScript 7 原生编译器
-  （`@typescript-eslint` 8.74 的 peer 为 `<6.1.0`，需等待解析器支持）、
-  electron-store 12（ESM-only，需主进程 CJS→ESM 改造）
+- **仍待迁移的主版本**：TypeScript 7 原生编译器（`@typescript-eslint` 8.74 的 peer 为
+  `<6.1.0`，且运行时主动拒绝 TS 7；探针确认 tsc/build/Vitest 可用，仅 lint 阻塞）、
+  pnpm 9 → 12（默认供应链发布时间策略、锁文件结构与原生脚本授权需要独立迁移和
+  Docker/平台验证）、其余主版本（framer-motion、zustand、lucide-react、vite、
+  fastify 插件等）见 `tests/` 下的评估记录；均不在本轮混合修改
 - **依赖补丁更新**：`ws` 8.23.1、`fastify` 5.12.8、`axios` 1.21.1、`drizzle-orm` 0.45.4、
   `drizzle-kit` 0.31.11、`tsx` 4.23.15、`sonner` 2.0.8、`happy-dom` 20.14.6、
   `esbuild` 0.28.2、`postcss` 8.5.34、`autoprefixer` 10.7.1、`browserslist` 4.29.6、
@@ -232,6 +255,13 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Tests
 
+- 新增 Web/Desktop 视觉基线采集与截图对比脚本：Web 通过真实 Relay + Host 模拟器配对，
+  Desktop 通过 renderer + `electronAPI` mock 加载；基线存放在
+  `tests/visual-baseline/tailwind-v3/`，迁移后逐张审阅差异
+- 新增 TypeScript 7 与 pnpm 12 隔离探针记录（`tests/typescript-7-probe.md`、
+  `tests/pnpm-12-probe.md`）及其余依赖主版本评估（`tests/dependency-majors-review.md`）
+- 修复 Host 模拟器响应缺少 `id`/`timestamp` envelope 导致 Relay 丢弃 `RESP_*` 的问题
+- 修复消息页选择文件后清空 input 使 `FileList` 丢失、发送确认框不出现的问题
 - 新增 `test/file-tunnel-chaos.test.ts`：真实 Relay + HTTP 代理下验证 Host 中途断开、
   Host 读错误、客户端中断通知 Host、连续故障后仍可正常下载
 - 新增可选 `test/soak-backpressure.test.ts`（`RB_SOAK=1`）：50 轮暂停读取的 Host

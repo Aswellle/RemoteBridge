@@ -145,7 +145,7 @@ export default function TransferCenter() {
             <p className="text-sm">暂无传输任务</p>
           </div>
         ) : (
-          <div className="divide-y divide-border">
+          <div className="[&>*+*]:border-t [&>*+*]:border-border">
             {filtered.map((row) => (
               <TransferItem
                 key={`${row.kind}-${row.id}`}

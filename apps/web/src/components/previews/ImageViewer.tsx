@@ -260,7 +260,7 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
     <div className={outerClass}>
       {/* 工具栏 */}
       <div className="flex items-center justify-between px-4 py-2 bg-card border-b border-border shrink-0">
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center gap-2">
           <button onClick={handleZoomOut} className="p-1.5 hover:bg-secondary rounded" title="缩小 (-)">
             <ZoomOut className="w-4 h-4" />
           </button>
@@ -301,7 +301,7 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
             <SkipForward className="w-4 h-4" />
           </button>
         </div>
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center gap-2">
           <button
             onClick={() => setShowInfo(s => !s)}
             className={`p-1.5 rounded ${showInfo ? 'bg-primary text-primary-foreground' : 'hover:bg-secondary'}`}

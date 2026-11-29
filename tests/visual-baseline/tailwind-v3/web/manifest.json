@@ -1,0 +1,83 @@
+{
+  "base": "http://localhost:3000",
+  "collectedAt": "2026-11-29T09:27:18.561Z",
+  "viewport": {
+    "desktop": "1440x900",
+    "mobile": "390x844"
+  },
+  "deviceScaleFactor": 1,
+  "locale": "zh-CN",
+  "screenshots": [
+    {
+      "name": "landing-dark-1440",
+      "file": "landing-dark-1440.png",
+      "fullPage": true
+    },
+    {
+      "name": "landing-pin-filled-dark-1440",
+      "file": "landing-pin-filled-dark-1440.png",
+      "fullPage": true
+    },
+    {
+      "name": "landing-light-1440",
+      "file": "landing-light-1440.png",
+      "fullPage": true
+    },
+    {
+      "name": "dashboard-guard-dark-1440",
+      "file": "dashboard-guard-dark-1440.png",
+      "fullPage": false
+    },
+    {
+      "name": "landing-dark-390",
+      "file": "landing-dark-390.png",
+      "fullPage": true
+    },
+    {
+      "name": "dashboard-dark-1440",
+      "file": "dashboard-dark-1440.png",
+      "fullPage": false
+    },
+    {
+      "name": "dashboard-light-1440",
+      "file": "dashboard-light-1440.png",
+      "fullPage": false
+    },
+    {
+      "name": "files-dark-1440",
+      "file": "files-dark-1440.png",
+      "fullPage": false
+    },
+    {
+      "name": "preview-text-dark-1440",
+      "file": "preview-text-dark-1440.png",
+      "fullPage": false
+    },
+    {
+      "name": "messages-dark-1440",
+      "file": "messages-dark-1440.png",
+      "fullPage": false
+    },
+    {
+      "name": "upload-dialog-dark-1440",
+      "file": "upload-dialog-dark-1440.png",
+      "fullPage": false
+    },
+    {
+      "name": "security-dark-1440",
+      "file": "security-dark-1440.png",
+      "fullPage": false
+    },
+    {
+      "name": "settings-dark-1440",
+      "file": "settings-dark-1440.png",
+      "fullPage": false
+    },
+    {
+      "name": "dashboard-dark-390",
+      "file": "dashboard-dark-390.png",
+      "fullPage": false
+    }
+  ],
+  "consoleErrors": []
+}

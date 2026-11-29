@@ -75,7 +75,15 @@ function isPreviewable(ext) {
 // WS message handlers
 // ---------------------------------------------------------------------------
 function send(msg) {
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    // 中继会按共享协议校验每个 JSON 帧的 envelope；模拟 Host 也必须带
+    // id/timestamp，否则 RESP_* 会被 INVALID_ENVELOPE 丢弃。
+    ws.send(JSON.stringify({
+      id: crypto.randomUUID(),
+      timestamp: Date.now(),
+      ...msg,
+    }));
+  }
 }
 
 async function handleListDir(payload) {

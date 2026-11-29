@@ -240,11 +240,11 @@ export default function DashboardPage() {
               <p className="text-sm mt-1">消息交互将在这里显示</p>
             </div>
           ) : (
-            <ul className="divide-y divide-border/50" role="list">
+            <ul className="[&>*+*]:border-t [&>*+*]:border-border/50" role="list">
               {recentMessages.map((msg) => (
                 <li key={msg.id} className="px-5 py-3.5 flex items-center gap-4 hover:bg-secondary/30 transition-colors">
                   {/* 方向指示 */}
-                  <div className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${
+                  <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
                     msg.direction === 'client_to_host'
                       ? 'bg-primary/20 text-primary'
                       : msg.type === 'system'
@@ -269,7 +269,7 @@ export default function DashboardPage() {
                   </div>
 
                   {/* 时间 */}
-                  <span className="text-xs text-muted-foreground flex-shrink-0">
+                  <span className="text-xs text-muted-foreground shrink-0">
                     {formatRelativeTime(msg.timestamp)}
                   </span>
                 </li>

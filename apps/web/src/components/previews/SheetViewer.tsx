@@ -292,7 +292,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索…"
-            className="pl-8 pr-3 py-1.5 text-sm rounded-md border border-border bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary w-48"
+            className="pl-8 pr-3 py-1.5 text-sm rounded-md border border-border bg-background text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-primary w-48"
           />
         </div>
 
@@ -300,7 +300,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
         <select
           value={pageSize}
           onChange={(e) => setPageSize(Number(e.target.value))}
-          className="text-sm px-2 py-1.5 rounded-md border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+          className="text-sm px-2 py-1.5 rounded-md border border-border bg-background text-foreground focus:outline-hidden focus:ring-1 focus:ring-primary"
         >
           {PAGE_SIZE_OPTIONS.map((size) => (
             <option key={size} value={size}>

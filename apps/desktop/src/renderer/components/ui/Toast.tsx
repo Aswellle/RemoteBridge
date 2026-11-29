@@ -77,7 +77,7 @@ function ToastItem({ toast, onClose }: { toast: ToastMessage; onClose: () => voi
       className={`flex w-80 items-start gap-3 rounded-lg border p-3 shadow-lg ${v.box}`}
       role="alert"
     >
-      <span className="mt-0.5 flex-shrink-0">{v.icon}</span>
+      <span className="mt-0.5 shrink-0">{v.icon}</span>
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-foreground">{toast.title}</p>
         {toast.description && (
@@ -92,7 +92,7 @@ function ToastItem({ toast, onClose }: { toast: ToastMessage; onClose: () => voi
           </button>
         )}
       </div>
-      <button onClick={onClose} className="flex-shrink-0 text-muted-foreground hover:text-foreground">
+      <button onClick={onClose} className="shrink-0 text-muted-foreground hover:text-foreground">
         <X className="size-4" />
       </button>
     </div>

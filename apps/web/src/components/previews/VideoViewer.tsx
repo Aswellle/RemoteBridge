@@ -393,7 +393,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
       {/* Centered play indicator when paused */}
       {!isPlaying && !isLoading && !error && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
-          <div className="rounded-full bg-black/50 p-5 backdrop-blur-sm">
+          <div className="rounded-full bg-black/50 p-5 backdrop-blur-xs">
             <Play className="h-12 w-12 text-white" fill="white" />
           </div>
         </div>
@@ -401,7 +401,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
 
       {/* Top-left file name overlay */}
       <div
-        className={`absolute top-0 left-0 right-0 z-20 p-4 bg-gradient-to-b from-black/70 to-transparent transition-opacity duration-300 ${showControls ? 'opacity-100' : 'opacity-0'}`}
+        className={`absolute top-0 left-0 right-0 z-20 p-4 bg-linear-to-b/srgb from-black/70 to-transparent transition-opacity duration-300 ${showControls ? 'opacity-100' : 'opacity-0'}`}
         onMouseMove={(e) => e.stopPropagation()}
       >
         <span className="text-sm text-foreground font-medium drop-shadow-md">{fileName}</span>
@@ -409,7 +409,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
 
       {/* Bottom controls bar */}
       <div
-        className={`absolute bottom-0 left-0 right-0 z-20 bg-gradient-to-t from-black/80 via-black/60 to-transparent pt-10 px-4 pb-3 transition-opacity duration-300 ${showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+        className={`absolute bottom-0 left-0 right-0 z-20 bg-linear-to-t/srgb from-black/80 via-black/60 to-transparent pt-10 px-4 pb-3 transition-opacity duration-300 ${showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
         onMouseMove={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}

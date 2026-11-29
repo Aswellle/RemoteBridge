@@ -16,6 +16,7 @@ apps/server/dev/
 # Test coverage and local screenshot captures
 coverage/
 scripts/.test-shots*/
+tests/visual-after/
 /ui-*.png
 /index.png
 

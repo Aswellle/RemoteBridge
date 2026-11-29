@@ -57,7 +57,7 @@ function UpdateBanner({
       onClick={() => onDismiss(version)}
       title="关闭提示"
       aria-label="关闭更新提示"
-      className="flex size-7 flex-shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+      className="flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
     >
       <X className="size-4" aria-hidden="true" />
     </button>
@@ -66,7 +66,7 @@ function UpdateBanner({
   if (status.state === 'available' && status.version !== dismissedVersion) {
     return (
       <div className="flex items-center gap-3 border-b border-accent-border/20 bg-accent-surface/10 px-4 py-2 text-sm">
-        <Download className="size-4 flex-shrink-0 text-accent-text" aria-hidden="true" />
+        <Download className="size-4 shrink-0 text-accent-text" aria-hidden="true" />
         <span className="text-foreground">
           发现新版本 <span className="font-semibold">v{status.version}</span>
         </span>
@@ -111,7 +111,7 @@ function UpdateBanner({
   if (status.state === 'downloaded' && status.version !== dismissedVersion) {
     return (
       <div className="flex items-center gap-3 border-b border-success/20 bg-success/10 px-4 py-2 text-sm">
-        <Check className="size-4 flex-shrink-0 text-success" aria-hidden="true" />
+        <Check className="size-4 shrink-0 text-success" aria-hidden="true" />
         <span className="text-foreground">
           v<span className="font-semibold">{status.version}</span> 已下载完毕，重启即可完成升级
         </span>
@@ -167,7 +167,7 @@ function NavButton({
       {active && (
         <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-primary rounded-r" />
       )}
-      <span className="mr-3 flex-shrink-0">{icon}</span>
+      <span className="mr-3 shrink-0">{icon}</span>
       <span className="text-sm font-medium">{label}</span>
       {badge !== undefined && badge > 0 && (
         <span className="ml-auto bg-destructive text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
@@ -568,7 +568,7 @@ export default function App() {
       />
       <div className="flex flex-1 min-h-0">
       {/* 侧边栏 */}
-      <aside className="w-64 bg-surface-subtle flex flex-col flex-shrink-0">
+      <aside className="w-64 bg-surface-subtle flex flex-col shrink-0">
         {/* Logo + 版本号 */}
         <div className="p-4 pb-3">
           <h1 className="text-xl font-bold text-primary">RemoteBridge</h1>
@@ -639,18 +639,18 @@ export default function App() {
           ) : (
             <div className="rounded-sm bg-surface-raised/60 px-3 py-2.5">
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <ArrowRight className="size-3 flex-shrink-0" aria-hidden="true" />
-                <span className="flex-shrink-0">本机</span>
+                <ArrowRight className="size-3 shrink-0" aria-hidden="true" />
+                <span className="shrink-0">本机</span>
                 <span
-                  className="min-w-0 flex-1 truncate text-right font-mono text-[11px] text-foreground"
+                  className="min-w-0 flex-1 truncate text-right font-mono text-[11px] leading-4 text-foreground"
                   title={systemInfo?.hostname || undefined}
                 >
                   {systemInfo?.hostname || '—'}
                 </span>
               </div>
               <div className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
-                <Monitor className="size-3 flex-shrink-0" aria-hidden="true" />
-                <span className="flex-shrink-0">系统</span>
+                <Monitor className="size-3 shrink-0" aria-hidden="true" />
+                <span className="shrink-0">系统</span>
                 <span
                   className="min-w-0 flex-1 truncate text-right text-foreground"
                   title={
@@ -696,7 +696,7 @@ export default function App() {
                 {/* 状态总览：按重要度分组（连接 → 客户端 → 版本 → 本机）。
                     分组之间用间距（mt-6）而非分割线承担层级，组内 8px，
                     满足"组间距 ≥ 2× 组内间距"的阅读分组规则。 */}
-                <div className="bg-surface-raised rounded-xl p-6 mb-6 shadow-sm shadow-black/5">
+                <div className="bg-surface-raised rounded-xl p-6 mb-6 shadow-xs shadow-black/5">
                   {/* 四组信息排成 2 列：单列占满宽度时标签与值相距逾 700px，
                       视线往返成本高；窄窗口自动回落单列（断点由内容宽度决定） */}
                   <div className="grid gap-x-10 gap-y-6 md:grid-cols-2">
@@ -878,7 +878,7 @@ export default function App() {
 
                 {/* PIN 码生成 */}
                 {connectionStatus === 'connected' && (
-                  <div className="bg-surface-raised rounded-xl p-6 shadow-sm shadow-black/5 dark:shadow-none">
+                  <div className="bg-surface-raised rounded-xl p-6 shadow-xs shadow-black/5 dark:shadow-none">
                     <h3 className="text-lg font-semibold mb-2">生成连接码</h3>
                     <p className="text-muted-foreground text-sm mb-5">
                       生成一次性 PIN 码，让远程设备通过浏览器连接到此电脑
@@ -893,7 +893,7 @@ export default function App() {
 
                     {pinError && (
                       <div className="mt-3 flex items-center gap-2 text-sm text-destructive">
-                        <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                        <AlertCircle className="w-4 h-4 shrink-0" />
                         <span>{pinError}</span>
                       </div>
                     )}
@@ -1009,7 +1009,7 @@ export default function App() {
                   >
                     <div className="flex items-center gap-4 min-w-0 flex-1">
                       {/* 目录图标 */}
-                      <div className="size-10 rounded-lg bg-surface-subtle flex items-center justify-center flex-shrink-0">
+                      <div className="size-10 rounded-lg bg-surface-subtle flex items-center justify-center shrink-0">
                         <FolderOpen className="w-5 h-5 text-muted-foreground" aria-hidden="true" />
                       </div>
                       <div className="min-w-0 flex-1">
@@ -1021,7 +1021,7 @@ export default function App() {
                               value={aliasValue}
                               onChange={(e) => setAliasValue(e.target.value)}
                               placeholder="输入别名..."
-                              className="h-8 px-2.5 bg-surface-subtle border border-transparent rounded-sm text-xs w-48 focus:border-accent-border/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+                              className="h-8 px-2.5 bg-surface-subtle border border-transparent rounded-sm text-xs w-48 focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
                               autoFocus
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') handleSaveAlias(dir.id);
@@ -1044,7 +1044,7 @@ export default function App() {
                         )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 flex-shrink-0 ml-4">
+                    <div className="flex items-center gap-2 shrink-0 ml-4">
                       <select
                         value={dir.permission}
                         onChange={async (e) => {
@@ -1052,7 +1052,7 @@ export default function App() {
                           const dirs = await window.electronAPI.listDirectories();
                           setDirectories(dirs);
                         }}
-                        className="h-8 px-3 bg-surface-subtle border border-transparent rounded-sm text-sm focus:border-accent-border/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+                        className="h-8 px-3 bg-surface-subtle border border-transparent rounded-sm text-sm focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
                       >
                         <option value="readonly">只读</option>
                         <option value="download">允许下载</option>
@@ -1097,7 +1097,7 @@ export default function App() {
 
       {/* ===== 首次启动模态框 ===== */}
       {showFirstLaunchModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs"
           onClick={(e) => { if (e.target === e.currentTarget) handleCloseFirstLaunchModal(false); }}>
           <div ref={firstLaunchDialogRef} role="dialog" aria-modal="true" aria-labelledby="first-launch-title" className="bg-card rounded-2xl shadow-2xl border border-border p-8 w-full max-w-md mx-4">
             <h2 id="first-launch-title" className="text-xl font-bold mb-1">欢迎使用 RemoteBridge</h2>
@@ -1109,13 +1109,13 @@ export default function App() {
             <div className="flex items-center gap-3 p-4 bg-secondary/60 rounded-xl mb-5">
               {(lrStatus === 'stopped' || lrStatus === 'starting') && (
                 <>
-                  <Loader2 className="w-5 h-5 text-primary animate-spin flex-shrink-0" />
+                  <Loader2 className="w-5 h-5 text-primary animate-spin shrink-0" />
                   <span className="text-sm">正在启动本地中继服务器...</span>
                 </>
               )}
               {lrStatus === 'running' && (
                 <>
-                  <div className="w-5 h-5 rounded-full bg-success flex items-center justify-center flex-shrink-0">
+                  <div className="w-5 h-5 rounded-full bg-success flex items-center justify-center shrink-0">
                     <Check className="w-3 h-3 text-white" />
                   </div>
                   <span className="text-sm text-success font-medium">本地中继服务器已就绪</span>
@@ -1123,7 +1123,7 @@ export default function App() {
               )}
               {lrStatus === 'error' && (
                 <>
-                  <AlertCircle className="w-5 h-5 text-destructive flex-shrink-0" />
+                  <AlertCircle className="w-5 h-5 text-destructive shrink-0" />
                   <span className="text-sm text-destructive">启动遇到问题，可在设置中手动启动</span>
                 </>
               )}

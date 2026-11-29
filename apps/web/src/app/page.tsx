@@ -76,10 +76,10 @@ export default function HomePage() {
     new Date(ts).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
   return (
-    <div className="min-h-screen flex bg-gradient-to-br from-background to-secondary/40">
+    <div className="min-h-screen flex bg-linear-to-br/srgb from-background to-[hsl(var(--secondary)/0.4)]">
 
       {/* ===== 左侧：设备历史面板 ===== */}
-      <div className="hidden lg:flex w-72 xl:w-80 flex-shrink-0 border-r border-border/50 bg-card/60 flex-col p-6">
+      <div className="hidden lg:flex w-72 xl:w-80 shrink-0 border-r border-border/50 bg-card/60 flex-col p-6">
         {/* 品牌标识 */}
         <div className="mb-8">
           <h1 className="text-xl font-bold text-primary font-system">RemoteBridge</h1>
@@ -109,7 +109,7 @@ export default function HomePage() {
                 whileHover={{ x: 2 }}
                 transition={{ type: 'spring', stiffness: 400, damping: 30 }}
               >
-                <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
+                <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
                   <Monitor className="w-4 h-4 text-primary" />
                 </div>
                 <div className="flex-1 min-w-0">
@@ -120,7 +120,7 @@ export default function HomePage() {
                     {formatDate(entry.lastConnected)}
                   </p>
                 </div>
-                <ChevronRight className="w-4 h-4 text-muted-foreground/40 group-hover:text-primary flex-shrink-0 transition-colors" />
+                <ChevronRight className="w-4 h-4 text-muted-foreground/40 group-hover:text-primary shrink-0 transition-colors" />
               </motion.button>
             ))}
           </div>
@@ -129,7 +129,7 @@ export default function HomePage() {
         {/* 底部安全说明 */}
         <div className="mt-6 pt-4 border-t border-border/40">
           <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-            <Shield className="w-3.5 h-3.5 flex-shrink-0" />
+            <Shield className="w-3.5 h-3.5 shrink-0" />
             安全连接 · 端到端加密 · 无需开放端口
           </p>
         </div>
@@ -169,7 +169,7 @@ export default function HomePage() {
                   value={formatPin(pin)}
                   onChange={handlePinChange}
                   placeholder="XXXX-XXXX"
-                  className="w-full px-4 py-3 bg-secondary border border-border rounded-lg text-foreground text-center text-2xl font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                  className="w-full px-4 py-3 bg-secondary border border-border rounded-lg text-foreground text-center text-2xl font-mono tracking-widest focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
                   maxLength={9}
                   autoComplete="off"
                   autoFocus
@@ -185,7 +185,7 @@ export default function HomePage() {
                   value={clientLabel}
                   onChange={(e) => setClientLabel(e.target.value)}
                   placeholder="我的设备"
-                  className="w-full px-4 py-3 bg-secondary border border-border rounded-lg text-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                  className="w-full px-4 py-3 bg-secondary border border-border rounded-lg text-foreground focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
                 />
               </div>
 

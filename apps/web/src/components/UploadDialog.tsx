@@ -253,7 +253,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
           {/* 标题 */}
           <div className="flex items-center justify-between px-6 py-4 border-b border-border">
             <div className="flex items-center min-w-0">
-              <Upload className="w-5 h-5 mr-3 text-primary flex-shrink-0" />
+              <Upload className="w-5 h-5 mr-3 text-primary shrink-0" />
               <div className="min-w-0">
                 <h2 className="text-lg font-semibold text-foreground">发送文件</h2>
                 <p className="text-xs text-muted-foreground">
@@ -282,7 +282,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
                 id="upload-target"
                 value={targetChoice}
                 onChange={(event) => setTargetChoice(event.target.value as 'auto' | UploadCategory)}
-                className="w-full px-3 py-2 bg-card border border-border rounded-lg text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                className="w-full px-3 py-2 bg-card border border-border rounded-lg text-sm text-foreground focus:outline-hidden focus:ring-2 focus:ring-ring"
               >
                 <option value="auto">按文件类型自动分类</option>
                 {targets.map((target) => (
@@ -304,7 +304,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
               )}
               {targetsError && (
                 <p className="flex items-start gap-1.5 text-xs text-destructive">
-                  <AlertTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                  <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
                   无法获取 Host 的上传位置：{targetsError}
                 </p>
               )}
@@ -313,15 +313,15 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
             {/* 文件与冲突预检结果 */}
             <section className="space-y-2">
               <p className="text-sm font-medium text-foreground">文件</p>
-              <ul className="max-h-40 overflow-y-auto divide-y divide-border border border-border rounded-lg">
+              <ul className="max-h-40 overflow-y-auto [&>*+*]:border-t [&>*+*]:border-border border border-border rounded-lg">
                 {files.map((file, index) => (
                   <li key={`${file.name}-${file.size}-${file.lastModified}-${index}`} className="flex items-center gap-3 px-3 py-2">
-                    <FileIcon className="w-4 h-4 text-muted-foreground flex-shrink-0" />
+                    <FileIcon className="w-4 h-4 text-muted-foreground shrink-0" />
                     <div className="min-w-0 flex-1">
                       <p className="text-sm text-foreground truncate" title={file.name}>{file.name}</p>
                       <p className="text-xs text-muted-foreground">{formatFileSize(file.size)}</p>
                     </div>
-                    <div className="flex-shrink-0 text-right">{renderFileStatus(index)}</div>
+                    <div className="shrink-0 text-right">{renderFileStatus(index)}</div>
                   </li>
                 ))}
               </ul>
@@ -379,7 +379,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
 
             {precheckError && (
               <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
-                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
                 {precheckError}
               </p>
             )}
