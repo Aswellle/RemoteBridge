@@ -81,8 +81,7 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   `.nvmrc`）；Windows 桌面任务保持 Node 20（Electron 29 内置 Node 20，且
   `better-sqlite3` 9.6 无 Node 22 Windows 预编译产物）。TypeScript 升级到 6.0.3，
   shared/server 改用 `moduleResolution: bundler`，显式声明 `types: ["node"]`。
-  Next.js 升级到 16.4.6：`next lint` 移除后改用 ESLint 10 flat config + `eslint src`，
-  构建暂时保留 `--webpack`。
+  Next.js 升级到 16.4.6：`next lint` 移除后改用 ESLint 10 flat config + `eslint src`。
   GitHub Actions 主版本（checkout 7、setup-node 7、pnpm/action-setup 6、codeql-action 4）
   统一更新并保持 SHA 固定
 - **React 19 升级**：`react`/`react-dom` 从 18.3.1 升到 19.3.1，`@types/react` /
@@ -90,8 +89,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   把测试中的全局 `JSX.Element` 改为 `React.JSX.Element`（React 19 类型不再暴露全局
   JSX 命名空间）；`forwardRef`、Zustand 4、framer-motion 11、sonner 2、lucide-react
   均与 React 19 兼容，无需连带升级
-- **主版本升级的后续项**：Turbopack 配置迁移、
-  `better-sqlite3` 12 / Electron 升级、TypeScript 7 原生编译器，以及
+- **Web 构建迁移到 Turbopack**：移除 `next dev`/`next build` 的 `--webpack` 参数与
+  `next.config.mjs` 中的 webpack `fs/path/os` fallback，改用 Next.js 16 默认的
+  Turbopack。Web 仅消费 shared 的浏览器安全导出，构建时不会引入 Node-only 的
+  `security` 模块；生产构建、`next start` 与浏览器冒烟（首页/仪表盘）均无客户端错误
+- **主版本升级的后续项**：`better-sqlite3` 12 / Electron 升级、TypeScript 7 原生编译器，以及
   shared/server/desktop 的 ESLint 10 flat-config 迁移均未纳入本次变更
 - **依赖补丁更新**：`ws` 8.23.1、`fastify` 5.12.8、`axios` 1.21.1、`drizzle-orm` 0.45.4、
   `drizzle-kit` 0.31.11、`tsx` 4.23.15、`sonner` 2.0.8、`happy-dom` 20.14.6、
