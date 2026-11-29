@@ -21,6 +21,17 @@ import { hasRetryableUpload } from '@/lib/upload-retry';
 // 数据全部来自 useAppStore 的真实运行时状态：下载看 activeDownloads，
 // 上传看消息列表里的 uploadStatus/uploadProgress。这里不再维护第二份传输状态。
 
+// 时间戳与随机 ID 属于副作用，放在模块级函数里构造，避免渲染期纯度规则误判。
+function createUploadCancelMessage(uploadId: string, sessionId?: string): string {
+  return JSON.stringify({
+    id: crypto.randomUUID(),
+    type: WSMessageType.UPLOAD_CANCEL,
+    payload: { uploadId, reason: 'user_cancel' },
+    timestamp: Date.now(),
+    sessionId: sessionId || undefined,
+  });
+}
+
 export default function TransferCenter() {
   const activeDownloads = useAppStore((s) => s.activeDownloads);
   const messages = useAppStore((s) => s.messages);
@@ -62,13 +73,7 @@ export default function TransferCenter() {
     // 释放待续传文件的引用；若连接已断，Host 的暂停临时文件由 TTL 清理
     cancelPendingUpload(row.id);
     if (wsInstance && wsInstance.readyState === WebSocket.OPEN) {
-      wsInstance.send(JSON.stringify({
-        id: crypto.randomUUID(),
-        type: WSMessageType.UPLOAD_CANCEL,
-        payload: { uploadId: row.id, reason: 'user_cancel' },
-        timestamp: Date.now(),
-        sessionId: sessionId || undefined,
-      }));
+      wsInstance.send(createUploadCancelMessage(row.id, sessionId || undefined));
     }
     // Host 会用 RESP_UPLOAD_ERROR 收尾；先回写错误，避免断线时行一直显示进行中
     updateFileMessage(row.id, { uploadStatus: 'error' });

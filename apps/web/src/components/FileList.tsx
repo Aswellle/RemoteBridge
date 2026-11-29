@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Folder, File, FileText, FileCode, FileImage, FileVideo, FileAudio, FileArchive, FileSpreadsheet, FileKey, FileType, FolderOpen, Eye, Download, Search, ChevronLeft, ChevronRight } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { FileEntry } from '@remotebridge/shared';
 import { formatFileSize, formatRelativeTime, getFileCategory } from '@remotebridge/shared';
@@ -31,29 +32,26 @@ interface FileListProps {
   isRootView?: boolean;
 }
 
-function getFileLucideIcon(extension?: string) {
-  if (!extension) return File;
-  const ext = extension.toLowerCase();
-  const videoExts = ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv'];
-  const audioExts = ['mp3', 'wav', 'flac', 'aac', 'ogg', 'wma'];
-  const archiveExts = ['zip', 'rar', '7z', 'tar', 'gz', 'bz2'];
-  const codeExts = ['ts', 'tsx', 'js', 'jsx', 'py', 'rb', 'go', 'rs', 'java', 'c', 'cpp', 'h', 'css', 'scss', 'less', 'sh', 'bash', 'html', 'sql'];
-  const sheetExts = ['xls', 'xlsx', 'csv'];
-  const keyExts = ['pem', 'key', 'cert', 'crt', 'p12'];
+// 扩展名 → 图标组件。组件本身在模块作用域定义，渲染时只做引用查找，
+// 避免 react-hooks/static-components 认为每次渲染都创建新组件。
+const EXT_ICON_MAP: Record<string, LucideIcon> = {
+  mp4: FileVideo, mkv: FileVideo, avi: FileVideo, mov: FileVideo, wmv: FileVideo, flv: FileVideo,
+  mp3: FileAudio, wav: FileAudio, flac: FileAudio, aac: FileAudio, ogg: FileAudio, wma: FileAudio,
+  zip: FileArchive, rar: FileArchive, '7z': FileArchive, tar: FileArchive, gz: FileArchive, bz2: FileArchive,
+  pem: FileKey, key: FileKey, cert: FileKey, crt: FileKey, p12: FileKey,
+  xls: FileSpreadsheet, xlsx: FileSpreadsheet, csv: FileSpreadsheet,
+  pdf: FileType,
+};
 
-  if (videoExts.includes(ext)) return FileVideo;
-  if (audioExts.includes(ext)) return FileAudio;
-  if (archiveExts.includes(ext)) return FileArchive;
-  if (keyExts.includes(ext)) return FileKey;
-  if (sheetExts.includes(ext)) return FileSpreadsheet;
+const CODE_EXTENSIONS = new Set([
+  'ts', 'tsx', 'js', 'jsx', 'py', 'rb', 'go', 'rs', 'java', 'c', 'cpp', 'h',
+  'css', 'scss', 'less', 'sh', 'bash', 'html', 'sql',
+]);
 
-  const category = getFileCategory(ext);
-  if (category === 'image') return FileImage;
-  if (category === 'pdf') return FileType;
-  if (category === 'text') return codeExts.includes(ext) ? FileCode : FileText;
-
-  return File;
-}
+const CATEGORY_ICON_MAP: Record<string, LucideIcon> = {
+  image: FileImage,
+  text: FileText,
+};
 
 export default function FileList({ entries, onDirClick, onFileClick, onBulkDownload, loading, isRootView }: FileListProps) {
   const [query, setQuery] = useState('');
@@ -303,7 +301,13 @@ function FileRow({
   onToggleSelected,
 }: FileRowProps) {
   const isDir = entry.type === 'dir';
-  const IconComponent = isDir ? Folder : getFileLucideIcon(entry.extension);
+  const ext = entry.extension?.toLowerCase();
+  let IconComponent: LucideIcon = isDir ? Folder : File;
+  if (!isDir && ext) {
+    if (CODE_EXTENSIONS.has(ext)) IconComponent = FileCode;
+    else if (EXT_ICON_MAP[ext]) IconComponent = EXT_ICON_MAP[ext];
+    else IconComponent = CATEGORY_ICON_MAP[getFileCategory(ext)] ?? File;
+  }
   const category = isDir ? null : getFileCategory(entry.extension);
 
   const iconColor = isDir

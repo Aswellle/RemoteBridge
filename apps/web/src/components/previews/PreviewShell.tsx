@@ -34,7 +34,9 @@ const KEYBINDINGS: { key: string; action: keyof PreviewShortcuts; label: string 
 
 export function usePreviewKeyboard(shortcuts: PreviewShortcuts, enabled: boolean = true) {
   const shortcutsRef = useRef(shortcuts);
-  shortcutsRef.current = shortcuts;
+  useEffect(() => {
+    shortcutsRef.current = shortcuts;
+  }, [shortcuts]);
 
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
     // Don't capture when typing in inputs
