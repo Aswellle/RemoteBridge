@@ -86,6 +86,21 @@ describe('CORS 来源白名单 (TST-CORS)', () => {
     expect(headers['Access-Control-Allow-Credentials']).toBe('true');
   });
 
+  it('含 localhost 子串的敌意来源 → 拒绝（不做子串匹配）', async () => {
+    // 回归：origin.includes('localhost') 会被 notlocalhost.evil.com 命中并
+    // 反射 Allow-Origin + Allow-Credentials；现在按解析后的 hostname 精确比较
+    for (const hostile of ['https://notlocalhost.evil.com', 'http://localhost.evil.com:8080', 'http://127.0.0.1.evil.com']) {
+      const res = await fetch(HEALTH, { headers: { Origin: hostile } });
+      const h = headersToObj(res.headers);
+      expect(h['access-control-allow-origin'], hostile).toBeUndefined();
+      expect(h['access-control-allow-credentials'], hostile).toBeUndefined();
+    }
+  });
+
+  it('hijack 隧道路径对敌意子串来源同样不补头', () => {
+    expect(corsHeadersFor('https://notlocalhost.evil.com')).toEqual({});
+  });
+
   it('API 路由同样遵循白名单（带鉴权头的预检/实际请求）', async () => {
     // 探测一个需要鉴权的 POST 路由：即使后续被 401 拒绝，CORS 头仍应按来源策略生效。
     const res = await fetch(`${API_BASE}/auth/connect`, {

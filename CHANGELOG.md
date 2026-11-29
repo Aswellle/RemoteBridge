@@ -165,6 +165,20 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **PIN 认证审计与日志卫生**：PIN 命中 HMAC 索引但 bcrypt 校验失败（最可疑的
+  爆破路径）此前不留任何审计记录，命中失败反而有记录；现在两条失败路径统一
+  写 AUTH_FAIL，detail 不再携带 PIN 前 4 位（DB 泄露会把手写空间从 31^8 压到
+  31^4），只记失效原因。pinHash 为空时从「跳过校验直接放行」改为按无效 PIN
+  拒绝。会话创建改为先原子消费 PIN 再插入，并发 409 不再遗留无凭据的孤儿
+  session 行
+- **CORS 来源精确匹配**：`origin.includes('localhost')` 会被
+  `https://notlocalhost.evil.com` 这类子串命中并反射 Allow-Origin + Allow-Credentials
+  （Authorization 调用方不受 SameSite 缓解）；改为解析 hostname 后与
+  localhost/127.0.0.1/[::1] 精确比较，插件与 hijack 隧道路径同源修复，
+  cors-whitelist 测试补敌意子串来源用例
+- **消息历史分页 NaN 防护**：`/messages/client/history` 的 page/limit/since
+  经 parseInt 后未做 NaN 防护，SQLite 的 LIMIT/OFFSET 绑定 NaN 按 NULL 语义
+  返回该会话全量消息（无界响应集）；非法值现在回退默认
 - **上传初始化与分块并发修复**：UPLOAD_START/CMD_UPLOAD_RESUME 的查重通过到
   任务登记之间隔着多个 await，并发同 uploadId 的两条消息都会通过检查并相互
   覆盖（前者的写入流与超时计时器成为孤儿）；现在查重后同步占位、初始化结束

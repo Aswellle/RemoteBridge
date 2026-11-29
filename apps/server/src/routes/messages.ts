@@ -44,9 +44,16 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
     }
 
     const { sessionId } = request.params;
-    const page = parseInt(request.query.page || '1', 10);
-    const limit = Math.min(parseInt(request.query.limit || '50', 10), 100);
-    const since = request.query.since ? parseInt(request.query.since, 10) : undefined;
+    // parseInt 对非数字返回 NaN：SQLite 的 LIMIT/OFFSET 绑定 NaN 会按 NULL
+    // 语义返回全量行（无界响应集），非法值一律回退默认
+    const parsePagination = (raw: string | undefined, fallback: number): number => {
+      const n = parseInt(raw || '', 10);
+      return Number.isFinite(n) && n > 0 ? n : fallback;
+    };
+    const page = parsePagination(request.query.page as string | undefined, 1);
+    const limit = Math.min(parsePagination(request.query.limit as string | undefined, 50), 100);
+    const sinceRaw = request.query.since ? parseInt(request.query.since, 10) : undefined;
+    const since = sinceRaw !== undefined && Number.isFinite(sinceRaw) ? sinceRaw : undefined;
 
     // 验证会话归属
     const session = await db.select()
