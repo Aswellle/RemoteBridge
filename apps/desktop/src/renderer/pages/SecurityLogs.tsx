@@ -213,6 +213,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[color-mix(in_srgb,currentColor_8%,transparent)] text-muted-foreground text-left">
+                  <th className="px-4 py-3 font-medium">时间</th>
                   <th className="px-4 py-3 font-medium">事件类型</th>
                   <th className="px-4 py-3 font-medium">客户端 ID</th>
                   <th className="px-4 py-3 font-medium">IP 地址</th>

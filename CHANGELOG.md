@@ -165,6 +165,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **可访问性关键修复**：桌面端全局焦点环引用不存在的 `--ring` 变量导致整条声明
+  失效（Tab 导航无任何焦点指示），改用主题令牌 `--accent-ring`；安全日志表头
+  缺「时间」列导致表头与数据列整体错位；Web 上传恢复入口的文件输入由
+  `hidden` 改 `sr-only`（display:none 不可聚焦，键盘用户无法恢复上传）；
+  文本预览「下载查看全部」按钮此前无 onClick（死交互），接入下载动作
 - **错误 PIN 不再误报会话过期**：`/auth/connect` 对无效 PIN 返回 401，Web 的
   axios 拦截器把它当 token 过期走刷新流程，连接页没有 refresh cookie 导致
   刷新失败 → 清空本地会话并硬跳 `/?reason=expired`，用户输错 PIN 得到误导

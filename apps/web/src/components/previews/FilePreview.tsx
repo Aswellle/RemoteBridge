@@ -277,7 +277,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
             ) : (previewUrl || rawBytes) ? (
               <div className="h-full">
                 {effectiveCategory === 'image' && previewUrl && <ImageViewer url={previewUrl} fileName={fileName} />}
-                {effectiveCategory === 'text' && rawBytes && <TextViewer rawBytes={rawBytes} fileName={fileName} isPartial={isPartial} />}
+                {effectiveCategory === 'text' && rawBytes && <TextViewer rawBytes={rawBytes} fileName={fileName} isPartial={isPartial} onDownload={handleDownload} />}
 
               </div>
             ) : null}
