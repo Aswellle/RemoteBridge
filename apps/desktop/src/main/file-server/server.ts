@@ -181,7 +181,8 @@ export async function startFileServer(): Promise<number> {
           return reply.send({ error: 'Invalid Range header' });
         }
         const start = range.start;
-        const end = range.end ?? stat.size - 1;
+        // RFC 9110 §14.1.2：end 超界按「到末尾」截断
+        const end = Math.min(range.end ?? stat.size - 1, stat.size - 1);
         const chunkSize = end - start + 1;
 
         reply.code(206);
@@ -300,7 +301,8 @@ export async function startFileServer(): Promise<number> {
           return reply.send({ error: 'Invalid Range header' });
         }
         const start = range.start;
-        const end = range.end ?? stat.size - 1;
+        // RFC 9110 §14.1.2：end 超界按「到末尾」截断
+        const end = Math.min(range.end ?? stat.size - 1, stat.size - 1);
         const chunkSize = end - start + 1;
 
         reply.code(206);

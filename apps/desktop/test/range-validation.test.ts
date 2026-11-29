@@ -82,17 +82,21 @@ describe('/download — Range validation (TST-H4 / D4)', () => {
     expect(res.status).toBe(416);
   });
 
-  it('returns 416 when end >= fileSize (exclusive upper bound)', async () => {
+  it('clamps end >= fileSize to the last byte per RFC 9110', async () => {
+    // RFC 9110 §14.1.2：end 超界不是不可满足，按「到末尾」截断返回 206；
+    // 下载器发送 bytes=0-超大值 预期得到 206 而非 416
     allowToken(testFilePath);
-    // file is 100 bytes → max valid end is 99
     const res = await get('/download?token=end-too-big', { Range: `bytes=0-${FILE_SIZE}` });
-    expect(res.status).toBe(416);
+    expect(res.status).toBe(206);
+    expect(res.headers.get('content-range')).toBe(`bytes 0-${FILE_SIZE - 1}/${FILE_SIZE}`);
+    expect(res.headers.get('content-length')).toBe(String(FILE_SIZE));
   });
 
-  it('returns 416 when end is just past the last byte', async () => {
+  it('clamps end just past the last byte', async () => {
     allowToken(testFilePath);
     const res = await get('/download?token=end-past', { Range: 'bytes=0-100' });
-    expect(res.status).toBe(416);
+    expect(res.status).toBe(206);
+    expect(res.headers.get('content-range')).toBe(`bytes 0-${FILE_SIZE - 1}/${FILE_SIZE}`);
   });
 
   it('returns 416 when start > end (inverted range)', async () => {

@@ -52,9 +52,10 @@ describe('validateRangeAgainstSize — satisfiability', () => {
     expect(validateRangeAgainstSize({ start: 200, end: 299 }, 100)).not.toBeNull();
   });
 
-  it('rejects end >= fileSize', () => {
-    expect(validateRangeAgainstSize({ start: 0, end: 100 }, 100)).not.toBeNull();
-    expect(validateRangeAgainstSize({ start: 50, end: 200 }, 100)).not.toBeNull();
+  it('accepts end >= fileSize as satisfiable (caller clamps to last byte)', () => {
+    // RFC 9110 §14.1.2：end 超界按「到末尾」截断处理，不是不可满足
+    expect(validateRangeAgainstSize({ start: 0, end: 100 }, 100)).toBeNull();
+    expect(validateRangeAgainstSize({ start: 50, end: 200 }, 100)).toBeNull();
   });
 
   it('rejects empty file', () => {

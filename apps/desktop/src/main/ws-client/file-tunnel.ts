@@ -143,7 +143,8 @@ export function setupFileTunnelHandler(): void {
       }
 
       const start = rangeStart != null ? rangeStart : 0;
-      const end = rangeEnd != null ? rangeEnd : totalSize - 1;
+      // RFC 9110 §14.1.2：end 超界按「到末尾」截断
+      const end = rangeEnd != null ? Math.min(rangeEnd, totalSize - 1) : totalSize - 1;
 
       const ext = path.extname(filePath).slice(1).toLowerCase();
       const contentType = getContentTypeForExt(ext);

@@ -165,6 +165,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **Range 超界按 RFC 9110 截断**：`end >= fileSize` 此前判为不可满足直接 416，
+  而规范要求按「到最后一个字节」处理——发送 `bytes=0-超大值` 的下载器预期
+  得到 206。shared 校验器放宽该分支（start 超界仍 416），文件服务器下载/预览
+  与文件隧道三处调用方把 end 收敛到末字节，响应头与实际字节数保持一致
 - **PIN 认证审计与日志卫生**：PIN 命中 HMAC 索引但 bcrypt 校验失败（最可疑的
   爆破路径）此前不留任何审计记录，命中失败反而有记录；现在两条失败路径统一
   写 AUTH_FAIL，detail 不再携带 PIN 前 4 位（DB 泄露会把手写空间从 31^8 压到
