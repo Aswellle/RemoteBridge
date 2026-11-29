@@ -211,8 +211,8 @@ pnpm --filter @remotebridge/desktop package:linux  # Linux AppImage
 ---
 ## Tech Stack
 
-**🖥️ Desktop Host (Electron 29)**
-- **Main process**: Electron 29 · Node 20
+**🖥️ Desktop Host (Electron 45)**
+- **Main process**: Electron 45 · Node 24
 - **Local file server**: Fastify · per-transfer AbortController cancellation
 - **Data storage**: better-sqlite3
 
@@ -222,7 +222,7 @@ pnpm --filter @remotebridge/desktop package:linux  # Linux AppImage
 - **Transfer engine**: V2 Transfer Engine state machine (cancel/backpressure/integrity)
 
 **🌐 Web Client**
-- **Framework**: Next.js 15 App Router · Tailwind CSS
+- **Framework**: Next.js 16 App Router · React 19 · Tailwind CSS
 - **State management**: 6 focused Zustand stores (transfer/session/file/preview/message)
 
 **📦 Shared Protocol**

@@ -77,9 +77,8 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Changed
 
-- **运行时与工具链主版本升级**：Node 运行时对齐到 22 LTS（Docker、Linux/macOS CI 与
-  `.nvmrc`）；Windows 桌面任务保持 Node 20（Electron 29 内置 Node 20，且
-  `better-sqlite3` 9.6 无 Node 22 Windows 预编译产物）。TypeScript 升级到 6.0.3，
+- **运行时与工具链主版本升级**：Node 运行时对齐到 22 LTS（Docker、CI 与 `.nvmrc`
+  22.23.5），桌面端随 Electron 45 内置 Node 24。TypeScript 升级到 6.0.3，
   shared/server 改用 `moduleResolution: bundler`，显式声明 `types: ["node"]`。
   Next.js 升级到 16.4.6：`next lint` 移除后改用 ESLint 10 flat config + `eslint src`。
   GitHub Actions 主版本（checkout 7、setup-node 7、pnpm/action-setup 6、codeql-action 4）
@@ -98,7 +97,16 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   ESLint 10 新增的 `no-useless-assignment` / `preserve-caught-error` 规则暴露并修复
   5 处问题（共享二进制编解码中的无效赋值、桌面端 sidecar 解析变量与覆盖失败时缺失
   `cause`）；`tsconfig` lib 增加 `ES2022.Error` 以支持标准 `Error` cause
-- **主版本升级的后续项**：`better-sqlite3` 12 / Electron 升级、TypeScript 7 原生编译器均未纳入本次变更
+- **Electron 45 与原生模块升级**：Electron 29 → 45.5.0（内置 Node 24），
+  electron-vite 2 → 6.0.0 + Vite 7.3.8，electron-builder 24 → 26.18.0，
+  `@vitejs/plugin-react` 5.2.0；`better-sqlite3` 9.6 → 12.11.1（server/desktop），
+  `@types/node` 对齐 Node 22/24。`engines.node` 提升到 >=22.12.0，Windows CI 与发布
+  矩阵改用 Node 22，发布流程的 `@electron/rebuild` 升到 4。electron-vite 6 默认外部化
+  依赖，显式关闭 `externalizeDeps` 以保持主进程 bundle；安装包 `files` 限定
+  main/preload/renderer，避免陈旧的 `dist/win-unpacked` 被打入 app.asar；shared 已
+  完全打包，改为 devDependency。12.11.1 通过 `prebuild-install` 提供 Windows Node 22
+  预编译产物；13.x 缺少 install 脚本会触发隐式 node-gyp，暂不采用
+- **主版本升级的后续项**：TypeScript 7 原生编译器、Turborepo 2、Vitest 5、Tailwind CSS 4 / tailwind-merge 3 尚未升级
 - **依赖补丁更新**：`ws` 8.23.1、`fastify` 5.12.8、`axios` 1.21.1、`drizzle-orm` 0.45.4、
   `drizzle-kit` 0.31.11、`tsx` 4.23.15、`sonner` 2.0.8、`happy-dom` 20.14.6、
   `esbuild` 0.28.2、`postcss` 8.5.34、`autoprefixer` 10.7.1、`browserslist` 4.29.6、

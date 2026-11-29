@@ -17,7 +17,7 @@ All four packages share protocol types from `@remotebridge/shared`.
 
 |`shared`|`packages/shared`|WS message types, REST API types, path-security utils, file-tunnel codec, JWT/rate-limit config constants, **protocol validators (V2)**, **range validation helpers (V2)**, **transfer engine model + base manager**|
 |`server`|`apps/server`|Fastify relay — auth, routing, file proxy/tunnel, SQLite (Drizzle), security logs, **Transfer Engine registry (V2)**|
-|`desktop`|`apps/desktop`|Electron 29 host — WS client to relay, local Fastify file server, auto-updater, embedded local relay, **per-transfer AbortController (V2)**|
+|`desktop`|`apps/desktop`|Electron 45 host — WS client to relay, local Fastify file server, auto-updater, embedded local relay, **per-transfer AbortController (V2)**|
 |`web`|`apps/web`|Next.js 16 App Router client — Zustand store, WS manager, file browser/download UI, **active content isolation (V2)**|
 
 ### Connection flow
@@ -287,7 +287,7 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 - **Web Share:** only for the file the user explicitly opened in `FilePreview`, capped at `SHARE_MAX_BYTES` (25 MB), excluded for partial previews; `lib/share-file.ts` treats AbortError as cancellation, not failure.
 - **Mobile layout:** use `h-dvh` (not `h-screen`) for app shells/full-page preview; preview toolbar labels collapse to icons on small screens.
 
-### Desktop (Electron 29 + electron-vite)
+### Desktop (Electron 45 + electron-vite 6)
 
 - Main/renderer/preload split. `electron-binding.ts` **must** be the first import (redirects `better_sqlite3` `.node` path via `Module._resolveFilename` hook).
 - **Path TOCTOU:** open the file first, call `validatePathTOCTOU(fd, allowedDirs)`, then read from the same handle. Full fd→path revalidation is Linux-only; Windows/macOS perform handle-type checks only (documented limitation, do not claim full protection).
@@ -344,15 +344,15 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 
 ## Runtime / Tooling Preferences
 
-- **Node:** `engines` >= 20.9.0; the deployed/CI runtime is **Node 22 LTS** (Docker images, Linux/macOS workflows, `.nvmrc` 22.23.5). Windows desktop jobs stay on Node 20 because the desktop runs on Electron 29's embedded Node 20 and `better-sqlite3` 9.6 has no Node 22 Windows prebuild; upgrading to `better-sqlite3` >= 12.4.1 is the prerequisite for Node 22 on Windows and Node 24/26.
+- **Node:** `engines` >= 22.12.0; CI and Docker run **Node 22 LTS** (`.nvmrc` 22.23.5), including the Windows desktop job. Electron 45 embeds Node 24; `better-sqlite3` 12.11.1 ships Node 22 Windows prebuilds, and the release workflow compiles the Electron ABI binary with `@electron/rebuild` 4.
 - **TypeScript:** 6.0.x across the workspace. `tsconfig.base.json` sets `types: ["node"]` (TS 6 no longer auto-includes `@types`); shared/server use `moduleResolution: bundler`; the server app disables declaration emit.
 - **Lint:** all four packages use ESLint 10 flat config (`eslint.config.mjs`); web lints with `eslint-config-next`, the other three with `@typescript-eslint` recommended. No legacy `.eslintrc`.
 - **Package manager:** pnpm 9.1.0 (`packageManager` field) — do not use npm/yarn
 - **Monorepo orchestration:** Turborepo 1.x (`turbo.json`)
 - **Build:** server/desktop use CommonJS output; web uses Next.js standalone output (Turbopack); shared must build before dependents
-- **Runtime constraint:** `better-sqlite3` is a native module — must be compiled for the correct ABI (Node for server, Electron for desktop); the cached electron binary lives at `.cache/better_sqlite3.electron.node`
-- **Vite interop:** `electron.vite.config.ts` sets `ignoreDynamicRequires: true` so `bindings()` dynamic `require` survives bundling; `optimizeDeps.include: ['@remotebridge/shared']` prevents ESM/CJS interop crash in dev
-- **Shared CJS/ESM boundary:** every consumer needs special handling — server via workspace+CJS tsc, web via `transpilePackages`+webpack fallbacks, desktop via `optimizeDeps`+explicit `dist` alias. This is the most fragile part of the build.
+- **Runtime constraint:** `better-sqlite3` is a native module — Node builds come from `prebuild-install`, while the desktop uses an Electron ABI binary compiled by `@electron/rebuild` and cached at `.cache/better_sqlite3.electron.node`. Stay on the 12.x line until 13.x ships an `install` script: without one, pnpm runs the implicit `node-gyp rebuild` triggered by `binding.gyp` and fails on machines without a Windows SDK.
+- **Vite interop:** `electron.vite.config.ts` sets `externalizeDeps: false` because electron-vite 6 externalizes dependencies by default while this project packages only `dist/`; `ignoreDynamicRequires: true` keeps `bindings()` dynamic `require` alive; `optimizeDeps.include: ['@remotebridge/shared']` prevents ESM/CJS interop crashes in dev
+- **Shared CJS/ESM boundary:** every consumer needs special handling — server via workspace+CJS tsc, web via `transpilePackages` (Turbopack tree-shakes the unused Node-only `security` export), desktop via `optimizeDeps`+explicit `dist` alias. This is the most fragile part of the build.
 
 ### Environment variables
 
