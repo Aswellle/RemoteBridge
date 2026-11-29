@@ -9,7 +9,7 @@ const Module = require('module');
 const path = require('path');
 const fs = require('fs');
 
-// Electron utility process (Node 20) may not expose globalThis.crypto;
+// Electron utility process may not expose globalThis.crypto;
 // polyfill it before the relay bundle loads so generatePin() works.
 if (typeof globalThis.crypto === 'undefined') {
   globalThis.crypto = require('node:crypto').webcrypto;
