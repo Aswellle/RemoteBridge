@@ -28,7 +28,7 @@
     "axios": "^1.21.1",
     "better-sqlite3": "^12.11.1",
     "electron-log": "^5.4.4",
-    "electron-store": "^8.1.0",
+    "electron-store": "^12.0.0",
     "electron-updater": "^6.8.11",
     "fastify": "^5.12.8",
     "nanoid": "^5.1.16",
