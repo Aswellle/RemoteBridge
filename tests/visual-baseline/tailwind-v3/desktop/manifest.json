@@ -1,0 +1,22 @@
+{
+  "base": "http://127.0.0.1:3100",
+  "collectedAt": "2026-11-29T09:58:18.854Z",
+  "viewport": "1440x900",
+  "deviceScaleFactor": 1,
+  "note": "renderer 通过 electronAPI mock 加载，未启动 Electron 主进程",
+  "screenshots": [
+    "home-dark-1440",
+    "directories-dark-1440",
+    "clients-dark-1440",
+    "messages-dark-1440",
+    "security-dark-1440",
+    "settings-general-dark-1440",
+    "settings-appearance-dark-1440",
+    "settings-connection-dark-1440",
+    "settings-local-relay-dark-1440",
+    "settings-file-handling-dark-1440",
+    "settings-about-dark-1440",
+    "settings-appearance-light-1440",
+    "home-light-1440"
+  ]
+}

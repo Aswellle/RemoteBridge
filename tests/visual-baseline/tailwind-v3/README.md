@@ -60,12 +60,31 @@ Playwright 的 `bypassCSP`（仅采集进程生效，不修改应用 CSP）。
 
 `manifest.json` 记录采集时间、参数与文件列表。
 
+## Desktop 截图
+
+Desktop 本机无法重建 Electron 45 ABI 的 `better-sqlite3`，因此不启动 Electron 主进程：
+先 `pnpm --filter @remotebridge/desktop build`，再用静态服务器加载
+`apps/desktop/dist/renderer`，并在页面脚本执行前注入只读的 `electronAPI` mock。
+这只用于视觉对比，不进入 IPC 或真实业务流程。
+
+```sh
+node scripts/visual/capture-desktop.mjs tests/visual-baseline/tailwind-v3/desktop
+```
+
+截图清单：`home`、`directories`、`clients`、`messages`、`security`、
+设置页 `general/appearance/connection/local-relay/file-handling/about`，
+以及 `home` 与 `appearance` 的亮色主题，均为 1440x900。
+
 ## 对比
 
 ```sh
 python scripts/visual/compare-web.py \
   tests/visual-baseline/tailwind-v3/web \
   tests/visual-after/tailwind-v4/web
+
+python scripts/visual/compare-web.py \
+  tests/visual-baseline/tailwind-v3/desktop \
+  tests/visual-after/tailwind-v4/desktop
 ```
 
 脚本输出每张图的差异像素数与差异区域；有差异时在候选目录旁生成 `*.diff.png`。
@@ -73,5 +92,5 @@ python scripts/visual/compare-web.py \
 
 ## 已知限制
 
-- Desktop（Electron）视觉基线尚未采集：本机缺少可用的 Electron ABI SQLite 二进制，
-  打包后的桌面端无法启动；迁移后需在具备完整工具链的环境补采并对比。
+- Desktop 截图来自 renderer + mock，而非真实 Electron 主进程；主进程启动、preload、
+  SQLite binding 与本地 Relay 的运行时验证仍需在具备完整 C++ 工具链的环境执行。
