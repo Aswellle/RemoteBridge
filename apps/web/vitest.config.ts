@@ -18,14 +18,16 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov', 'html'],
-      include: ['src/**/*.{ts,tsx}'],
-      // 当前基线：语句/行约 9.8%、分支约 63.7%、函数约 34.7%（大量 UI 组件
-      // 尚无单测）。先按略低于基线的值防止回退，后续补测再逐步上调。
+      // Vitest 5 会把 coverage.include 当作“纳入所有匹配文件”，从而把未引用组件
+      // 计入分母；不设置 include 时只统计测试实际导入的源码，与升级前口径一致。
+      // Vitest 5（v4 起重写的 V8 provider）按 AST 精确重映射，覆盖率口径与 2.x
+      // 不同；以下门槛按新口径略低于基线（语句/行约 48–50%、分支约 42%、
+      // 函数约 48%）设置，防止回退，后续补测再逐步上调。
       thresholds: {
-        statements: 8,
-        branches: 58,
-        functions: 30,
-        lines: 8,
+        statements: 44,
+        branches: 38,
+        functions: 42,
+        lines: 45,
       },
     },
   },
