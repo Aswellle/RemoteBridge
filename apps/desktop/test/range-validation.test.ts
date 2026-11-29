@@ -7,7 +7,7 @@ import fs from 'fs';
 // (this file starts its own server instance on a fresh port).
 const mocks = vi.hoisted(() => ({
   validateDownloadToken: vi.fn(),
-  markTokenUsed: vi.fn(),
+  consumeDownloadToken: vi.fn(),
   insertAccessLog: vi.fn(),
 }));
 
@@ -25,7 +25,7 @@ vi.mock('../src/main/db/client', () => ({
 
 vi.mock('../src/main/file-server/token-manager', () => ({
   validateDownloadToken: mocks.validateDownloadToken,
-  markTokenUsed: mocks.markTokenUsed,
+  consumeDownloadToken: mocks.consumeDownloadToken,
 }));
 
 vi.mock('../src/main/security/path-guard', () => ({
@@ -60,7 +60,8 @@ afterAll(async () => {
 
 beforeEach(() => {
   mocks.validateDownloadToken.mockReset();
-  mocks.markTokenUsed.mockReset();
+  mocks.consumeDownloadToken.mockReset();
+  mocks.consumeDownloadToken.mockReturnValue(true);
   mocks.insertAccessLog.mockReset();
 });
 

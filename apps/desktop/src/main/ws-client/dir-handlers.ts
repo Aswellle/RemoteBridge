@@ -2,7 +2,7 @@ import { WSMessageType, buildFileEtag, getFileCategory, isPreviewableFile } from
 import { BrowserWindow } from 'electron';
 import { getRelayClient } from './client';
 import db from '../db/client';
-import { validatePath } from '../security/path-guard';
+import { normalizePathForComparison, validatePath } from '../security/path-guard';
 import { logAccess } from '../security/audit-logger';
 import { createDownloadToken } from '../file-server/token-manager';
 import { getFileServerPort } from '../file-server/server';
@@ -267,13 +267,30 @@ export function setupDirWsHandlers(_mainWindow: BrowserWindow | null): void {
         return;
       }
 
-      // 2. 检查权限（使用 resolve + 分隔符匹配，与 path-guard 一致，
-      //    防止 C:\Data 误匹配 C:\DataEvil 之类的前缀攻击）
-      const resolvedFile = path.resolve(filePath);
+      // 2. 检查权限（使用 realpath + 归一化匹配，与 path-guard 一致）：
+      //    path.resolve 不解析 symlink——download 目录内指向 readonly 目录的
+      //    符号链接会以链接路径通过检查，而 file-server 打开时跟随链接读到
+      //    目标内容。realpath 后按真实路径判定权限，与 token 记录同源
+      let realFilePath: string;
+      try {
+        realFilePath = await fs.realpath(filePath);
+      } catch {
+        client.send({
+          type: WSMessageType.RESP_DOWNLOAD_ERROR,
+          sessionId,
+          payload: withRouting({
+            requestId,
+            code: 'NOT_FOUND',
+            message: '文件不存在',
+          }, payload),
+        });
+        return;
+      }
+      const normalizedFile = normalizePathForComparison(realFilePath);
       const dir = (allowedDirs as any[]).find((d: any) => {
         if (d.permission !== 'download') return false;
-        const resolvedDir = path.resolve(d.path);
-        return resolvedFile === resolvedDir || resolvedFile.startsWith(resolvedDir + path.sep);
+        const normalizedDir = normalizePathForComparison(d.path);
+        return normalizedFile === normalizedDir || normalizedFile.startsWith(normalizedDir + path.sep);
       });
 
       if (!dir) {
@@ -289,8 +306,8 @@ export function setupDirWsHandlers(_mainWindow: BrowserWindow | null): void {
         return;
       }
 
-      // 3. 检查文件是否存在
-      const stat = await fs.stat(filePath);
+      // 3. 检查文件是否存在（真实路径已由上方 realpath 取得）
+      const stat = await fs.stat(realFilePath);
       if (!stat.isFile()) {
         client.send({
           type: WSMessageType.RESP_DOWNLOAD_ERROR,
@@ -304,8 +321,9 @@ export function setupDirWsHandlers(_mainWindow: BrowserWindow | null): void {
         return;
       }
 
-      // 4. 生成下载 token
-      const token = createDownloadToken(filePath, clientId);
+      // 4. 生成下载 token —— 记录真实路径：file-server 的 PathGuard 校验
+      //    与句柄读取都作用于它，链接路径不再出现在授权链路里
+      const token = createDownloadToken(realFilePath, clientId);
 
       // 5. 构建下载 URL
       const port = getFileServerPort();

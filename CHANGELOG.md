@@ -165,6 +165,12 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **路径比较与符号链接权限修复**：PathGuard 的系统黑名单、白名单与递归最长
+  匹配此前用大小写敏感的 resolve 比较，Windows 下大小写差异可绕过黑名单
+  （realpathSync 只对已存在路径回写真实大小写）；统一走
+  `normalizePathForComparison`。下载授权此前用未解析 symlink 的 path.resolve
+  判定权限且 token 记录链接路径——download 目录内指向只读目录的符号链接
+  可被下载；现在 realpath 后按真实路径判定并记录 token
 - **下载令牌原子单次消费**：`validateDownloadToken` 的 download_count 检查与
   `markTokenUsed` 更新之间没有原子性，并发两请求都能通过并各下载一次；
   现在以条件更新（`WHERE download_count = 0`）闭合竞态，失败方收到 401
