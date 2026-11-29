@@ -82,10 +82,15 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   `better-sqlite3` 9.6 无 Node 22 Windows 预编译产物）。TypeScript 升级到 6.0.3，
   shared/server 改用 `moduleResolution: bundler`，显式声明 `types: ["node"]`。
   Next.js 升级到 16.4.6：`next lint` 移除后改用 ESLint 10 flat config + `eslint src`，
-  构建暂时保留 `--webpack`；React 18 仍可用但已被 Next 16 标记为弃用。
+  构建暂时保留 `--webpack`。
   GitHub Actions 主版本（checkout 7、setup-node 7、pnpm/action-setup 6、codeql-action 4）
   统一更新并保持 SHA 固定
-- **主版本升级的后续项**：React 19（Next 17 的前置要求）、Turbopack 配置迁移、
+- **React 19 升级**：`react`/`react-dom` 从 18.3.1 升到 19.3.1，`@types/react` /
+  `@types/react-dom` 同步到 19.3，Next.js 16 对 React 18 的弃用警告消失。全仓适配仅需
+  把测试中的全局 `JSX.Element` 改为 `React.JSX.Element`（React 19 类型不再暴露全局
+  JSX 命名空间）；`forwardRef`、Zustand 4、framer-motion 11、sonner 2、lucide-react
+  均与 React 19 兼容，无需连带升级
+- **主版本升级的后续项**：Turbopack 配置迁移、
   `better-sqlite3` 12 / Electron 升级、TypeScript 7 原生编译器，以及
   shared/server/desktop 的 ESLint 10 flat-config 迁移均未纳入本次变更
 - **依赖补丁更新**：`ws` 8.23.1、`fastify` 5.12.8、`axios` 1.21.1、`drizzle-orm` 0.45.4、
