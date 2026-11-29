@@ -167,7 +167,7 @@ beforeEach(() => {
   resetUploadTransfersForTests();
   uploadPaths = buildPaths(fs.mkdtempSync(path.join(rootDir, 'case-')));
   fs.mkdirSync(uploadPaths.documents, { recursive: true });
-  setupMessageHandlers(null);
+  setupMessageHandlers(() => null);
 });
 
 describe('upload SHA-256 integrity', () => {

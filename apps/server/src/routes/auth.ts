@@ -319,20 +319,14 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
 
     const matchedHost = matchedHosts[0] || null;
 
-    if (matchedHost && matchedHost.pinHash) {
-      const isValid = await compare(pin, matchedHost.pinHash);
-      if (!isValid) {
-        return reply.code(401).send({ success: false, data: null, error: { code: 'INVALID_PIN', message: 'PIN 码无效或已过期' }, timestamp: Date.now() });
-      }
-    }
-
-    if (!matchedHost) {
-      // 记录认证失败
+    if (!matchedHost || !matchedHost.pinHash) {
+      // 记录认证失败。detail 不携带 PIN 片段：8 位 PIN 记录前 4 位会把
+      // 在线爆破空间从 31^8 压到 31^4，而片段几乎无取证价值
       await db.insert(securityLogs).values({
         id: randomUUID(),
         clientId,
         eventType: 'AUTH_FAIL',
-        detail: JSON.stringify({ pin: pin.slice(0, 4) + '****' }),
+        detail: JSON.stringify({ reason: 'pin_not_matched' }),
         ipAddress: ip,
         createdAt: now,
       });
@@ -345,21 +339,26 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
       });
     }
 
-    // PIN 验证成功，创建会话
-    const sessionId = randomUUID();
-    const accessToken = signClientAccessToken(clientId, sessionId, matchedHost.id);
-    const refreshToken = signClientRefreshToken(clientId, sessionId, matchedHost.id, 0);
-    const expiresAt = Math.floor(Date.now() / 1000) + 2 * 60 * 60; // 2 小时
+    const isValid = await compare(pin, matchedHost.pinHash);
+    if (!isValid) {
+      // 针对有效 PIN 的 bcrypt 失败是最可疑的爆破路径，此前恰恰没有审计记录
+      await db.insert(securityLogs).values({
+        id: randomUUID(),
+        hostId: matchedHost.id,
+        clientId,
+        eventType: 'AUTH_FAIL',
+        detail: JSON.stringify({ reason: 'pin_hash_mismatch' }),
+        ipAddress: ip,
+        createdAt: now,
+      });
 
-    await db.insert(sessions).values({
-      id: sessionId,
-      hostId: matchedHost.id,
-      clientId,
-      clientLabel: clientLabel || null,
-      expiresAt,
-      createdAt: now,
-    });
-    // 原子消费 PIN：仅当 pinHash 仍非空时才清除，防止并发请求重复使用同一 PIN
+      return reply.code(401).send({ success: false, data: null, error: { code: 'INVALID_PIN', message: 'PIN 码无效或已过期' }, timestamp: Date.now() });
+    }
+
+    // PIN 验证成功，创建会话。
+    // 先原子消费 PIN 再插会话：并发请求在消费阶段即以 409 退出，
+    // 不会先留下无凭据的孤儿 session 行
+    // 原子消费：仅当 pinHash 仍非空时才清除，防止并发请求重复使用同一 PIN
     // drizzle better-sqlite3 的 update 返回 RunResult {changes,lastInsertRowid}（恒 truthy），
     // 必须判 .changes 而非对象本身，否则并发场景下 409 分支永远不会触发（PIN 可被重复使用）
     const pinConsumed = await db.update(hosts)
@@ -375,6 +374,20 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
         timestamp: Date.now(),
       });
     }
+
+    const sessionId = randomUUID();
+    const accessToken = signClientAccessToken(clientId, sessionId, matchedHost.id);
+    const refreshToken = signClientRefreshToken(clientId, sessionId, matchedHost.id, 0);
+    const expiresAt = Math.floor(Date.now() / 1000) + 2 * 60 * 60; // 2 小时
+
+    await db.insert(sessions).values({
+      id: sessionId,
+      hostId: matchedHost.id,
+      clientId,
+      clientLabel: clientLabel || null,
+      expiresAt,
+      createdAt: now,
+    });
 
     // 记录会话创建
     await db.insert(securityLogs).values({

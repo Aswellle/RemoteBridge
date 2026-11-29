@@ -51,7 +51,18 @@ api.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    // /auth/connect 对错误 PIN 返回 401（凭证本身无效，不是会话过期）。
+    // 连接页没有 rb_refresh cookie，若走刷新分支必然失败并触发清会话 +
+    // 硬跳 /?reason=expired，把「PIN 码无效」误报成「会话已过期」。
+    // 同理 /auth/refresh 自身的 401 也不应再次进入刷新流程。
+    const requestUrl: string = originalRequest?.url ?? '';
+    const isAuthCredentialRequest = /^\/auth\/(connect|refresh)(\?|$)/.test(requestUrl);
+
+    if (
+      error.response?.status === 401 &&
+      !isAuthCredentialRequest &&
+      !originalRequest._retry
+    ) {
       originalRequest._retry = true;
 
       try {

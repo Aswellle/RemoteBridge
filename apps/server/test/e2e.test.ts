@@ -303,6 +303,18 @@ describe('RemoteBridge 核心业务逻辑', () => {
       expect(msg.payload?.content).toBe(testContent);
     });
 
+    it('HOST_DIRS_UPDATED 广播 Host → 该 Host 的所有 Client', async () => {
+      // 回归：Host 连接的 meta 没有 hostId 字段（仅 client 连接有），
+      // 旧实现判 meta.hostId 恒假，目录变更通知被静默丢弃
+      sendWS(hostConn.ws, {
+        type: 'HOST_DIRS_UPDATED',
+        payload: { timestamp: Date.now() },
+      });
+
+      const msg = await waitForMessage(clientConn, 'HOST_DIRS_UPDATED', 3000);
+      expect(msg.type).toBe('HOST_DIRS_UPDATED');
+    });
+
     it('心跳 PING/PONG', async () => {
       sendWS(hostConn.ws, { type: 'PING' });
       const pong = await waitForMessage(hostConn, 'PONG', 3000);

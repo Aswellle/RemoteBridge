@@ -76,7 +76,7 @@ function connectRelay(
   });
 
   // 设置消息处理器
-  setupMessageHandlers(getMainWindow());
+  setupMessageHandlers(getMainWindow);
 
   // 设置目录操作处理器
   setupDirWsHandlers(getMainWindow());
@@ -96,11 +96,14 @@ async function isStoredIdentityValid(relayApi: string, hostId: string, hostToken
     });
     return true;
   } catch (error: any) {
-    // 任何 HTTP 错误（401/403/404 等）= token 失效或主机记录丢失，需要重新注册；
-    // 纯网络错误（ECONNREFUSED/ETIMEDOUT 等）= Relay 暂时不可用，保留已有身份等下次重试
-    if (error?.response?.status) {
+    const status = error?.response?.status;
+    if (status === 401 || status === 403 || status === 404) {
+      // token 失效或主机记录丢失，需要重新注册
       return false;
     }
+    // 5xx/429 等是 Relay 或其上游的瞬时故障：此时清空 token 会轮换 hostId、
+    // 已配对客户端全部失联，且重新注册可能被限流拒绝——保留身份按网络错误
+    // 的路径重试（与 ECONNREFUSED/ETIMEDOUT 同等待遇）
     throw error;
   }
 }

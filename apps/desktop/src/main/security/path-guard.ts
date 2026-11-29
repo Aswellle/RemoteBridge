@@ -39,9 +39,12 @@ interface AllowedDirectory {
      const blocked = getBlockedDirsForPlatform(platform);
  
      const isSystemBlocked = blocked.some(blockedDir => {
-       const resolvedBlocked = path.resolve(blockedDir);
-      return realResolved === resolvedBlocked ||
-             realResolved.startsWith(resolvedBlocked + path.sep);
+       // 大小写不敏感归一：黑名单配置/用户输入的大小写差异（Windows）不能
+       // 成为绕过黑名单的缝隙（realpathSync 只对已存在路径回写真实大小写）
+       const normalizedReal = normalizePathForComparison(realResolved);
+       const normalizedBlocked = normalizePathForComparison(blockedDir);
+       return normalizedReal === normalizedBlocked ||
+              normalizedReal.startsWith(normalizedBlocked + path.sep);
      });
  
     if (isSystemBlocked) {
@@ -54,7 +57,7 @@ interface AllowedDirectory {
       .filter(d => d.is_active)
        .map(d => d.path);
 
-    if (!isPathInWhitelist(realResolved, activeAllowed)) {
+    if (!isPathInWhitelist(normalizePathForComparison(realResolved), activeAllowed)) {
       log.warn(`路径安全: 拒绝访问不在白名单的路径 ${requestedPath} (原因: NOT_IN_WHITELIST, 真实路径: ${realResolved})`);
       return { allowed: false, reason: 'NOT_IN_WHITELIST' };
     }
@@ -66,17 +69,19 @@ interface AllowedDirectory {
     let longestMatchLen = 0;
 
     for (const d of activeAllowedDirs) {
-      const resolvedAllowed = path.resolve(d.path);
-      if (realResolved === resolvedAllowed || realResolved.startsWith(resolvedAllowed + path.sep)) {
-        if (resolvedAllowed.length > longestMatchLen) {
+      const normalizedAllowed = normalizePathForComparison(d.path);
+      const normalizedReal = normalizePathForComparison(realResolved);
+      if (normalizedReal === normalizedAllowed || normalizedReal.startsWith(normalizedAllowed + path.sep)) {
+        if (normalizedAllowed.length > longestMatchLen) {
           longestMatch = d;
-          longestMatchLen = resolvedAllowed.length;
+          longestMatchLen = normalizedAllowed.length;
         }
       }
     }
     if (longestMatch && !longestMatch.recursive) {
-      const resolvedAllowed = path.resolve(longestMatch.path);
-      if (realResolved !== resolvedAllowed) {
+      const normalizedAllowed = normalizePathForComparison(longestMatch.path);
+      const normalizedReal = normalizePathForComparison(realResolved);
+      if (normalizedReal !== normalizedAllowed) {
         log.warn(`路径安全: 拒绝访问非递归目录的子目录 ${requestedPath} (原因: NOT_RECURSIVE, 允许目录: ${longestMatch.path})`);
         return { allowed: false, reason: 'NOT_IN_WHITELIST' };
       }
@@ -105,9 +110,9 @@ export function normalizePathForComparison(filePath: string): string {
 // ===== 白名单检查 =====
 function isPathInWhitelist(resolvedPath: string, allowedDirs: string[]): boolean {
   return allowedDirs.some(allowed => {
-    const resolvedAllowed = path.resolve(allowed);
-    return resolvedPath === resolvedAllowed ||
-           resolvedPath.startsWith(resolvedAllowed + path.sep);
+    const normalizedAllowed = normalizePathForComparison(allowed);
+    return resolvedPath === normalizedAllowed ||
+           resolvedPath.startsWith(normalizedAllowed + path.sep);
   });
 }
 

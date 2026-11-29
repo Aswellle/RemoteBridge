@@ -69,7 +69,7 @@ async function dispatchBinary(frame: Buffer) {
 
 beforeAll(() => {
   testUploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-upload-quota-'));
-  setupMessageHandlers(null);
+  setupMessageHandlers(() => null);
 });
 
 afterAll(async () => {
@@ -91,7 +91,7 @@ beforeEach(() => {
   jsonHandlers = new Map();
   binaryHandlers = [];
   resetUploadTransfersForTests();
-  setupMessageHandlers(null);
+  setupMessageHandlers(() => null);
 });
 
 describe('V2 Upload Quota (PH1 / SEC-H1)', () => {

@@ -84,7 +84,7 @@ beforeEach(() => {
   sentMessages = [];
   jsonHandlers = new Map();
   binaryHandlers = [];
-  setupMessageHandlers(null);
+  setupMessageHandlers(() => null);
 });
 
 afterEach(async () => {

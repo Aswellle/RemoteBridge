@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { MessageSquare, ArrowUp, Paperclip, File, CheckCircle2, XCircle, Loader2, MinusCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import NotConnected from '@/components/ui/NotConnected';
@@ -25,7 +26,17 @@ const ACCEPTED_FILE_TYPES = [
 
 
 export default function MessagesPage() {
-  const { connectionStatus, messages, sendMessage, sendFile, markMessagesRead, sessionId, loadMessageHistory } = useAppStore();
+  const { connectionStatus, messages, sendMessage, sendFile, markMessagesRead, sessionId, loadMessageHistory } = useAppStore(
+    useShallow((s) => ({
+      connectionStatus: s.connectionStatus,
+      messages: s.messages,
+      sendMessage: s.sendMessage,
+      sendFile: s.sendFile,
+      markMessagesRead: s.markMessagesRead,
+      sessionId: s.sessionId,
+      loadMessageHistory: s.loadMessageHistory,
+    })),
+  );
   const { connect } = useWebSocket();
   const [inputValue, setInputValue] = useState('');
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);

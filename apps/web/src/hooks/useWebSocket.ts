@@ -138,7 +138,10 @@ export class WebSocketManager {
       this.store.getState().setConnectionStatus('disconnected');
       this.store.getState().setWsInstance(null);
 
-      if (this.stopped || event.code === 1000) return;
+      // 用户主动断开由 stopped 覆盖；对 1000（正常关闭，如 Relay 优雅重启）
+      // 也重连——此前豁免导致服务端正常下线后客户端永远停在 disconnected，
+      // 而页面各处的 connect() 仅在 connected 时触发（实为 no-op）
+      if (this.stopped) return;
 
       if (event.code === 4003) {
         // 握手阶段就被拒：会话已被主机吊销
@@ -168,12 +171,16 @@ export class WebSocketManager {
         this.send({ ...message, type: WSMessageType.PONG });
         break;
 
-      case WSMessageType.RESP_DIR_LIST:
+      case WSMessageType.RESP_DIR_LIST: {
         // path 为 null 表示白名单根列表
-        this.store.getState().setCurrentPath((message.payload as any).path ?? null);
-        this.store.getState().setDirEntries((message.payload as any).entries);
+        const dirPayload = message.payload as { path?: string | null; entries?: unknown };
+        this.store.getState().setCurrentPath(dirPayload.path ?? null);
+        // 异常响应（entries 缺失/非数组）不得进 store——FileList .map 会白屏
+        const entries = Array.isArray(dirPayload.entries) ? dirPayload.entries : [];
+        this.store.getState().setDirEntries(entries);
         this.store.getState().setIsLoadingDir(false);
         break;
+      }
 
       case WSMessageType.RESP_DIR_ERROR: {
         this.store.getState().setIsLoadingDir(false);
@@ -273,6 +280,19 @@ export class WebSocketManager {
       case WSMessageType.RESP_UPLOAD_ERROR: {
         const p = message.payload as RespUploadErrorPayload;
         const skipped = p.code === 'UPLOAD_SKIPPED';
+        // 迟到的响应（Relay 重排/重投）不得翻转终态：已完成的被翻成 error、
+        // 已失败的被翻成 completed 都会破坏「终态不可逆」约定
+        const messages = this.store.getState().messages;
+        const currentEntry = Array.isArray(messages)
+          ? messages.find((m) => m.uploadId === p.uploadId)
+          : undefined;
+        if (
+          currentEntry?.uploadStatus === 'completed' ||
+          currentEntry?.uploadStatus === 'skipped' ||
+          currentEntry?.uploadStatus === 'error'
+        ) {
+          break;
+        }
         this.store.getState().updateFileMessage(p.uploadId, {
           uploadStatus: skipped ? 'skipped' : 'error',
           uploadError: p.message,

@@ -57,13 +57,15 @@ process.on('uncaughtException', (err: any) => {
   if (err?.code === 'EPIPE' || err?.message?.includes('EPIPE')) {
     return; // 静默忽略管道断开
   }
-  // 其他异常：打印到 stderr 后退出，保持 Node 默认行为
+  // 其他异常：打印到 stderr 后立即退出
   try {
     process.stderr.write(`Uncaught Exception: ${err?.stack || err}\n`);
   } catch {
     // stderr 也可能已断开，忽略
   }
-  // 不 re-throw，避免无限循环；让进程自然退出
+  // 注册了 handler 就会抑制 Node 的默认退出行为——不带 exit 会让进程
+  // 在未定义状态下带病运行，放大一致性损坏；这里显式以非零码退出
+  process.exit(1);
 });
 
 export default log;

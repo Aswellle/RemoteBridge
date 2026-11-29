@@ -260,6 +260,9 @@ export function pausePendingUploads(): void {
  * 用户主动取消会先删除 pending，这里自然成为 no-op。
  */
 export function movePendingUploadToRetry(uploadId: string): void {
+  // disconnect 清理会先于在途 streamUpload 醒来执行：退出会话后不应把
+  // File 引用塞回 retry 表滞留内存且 UI 不可见
+  if (sessionTeardownInProgress) return;
   const pending = pendingUploads.get(uploadId);
   removePersistedUpload(uploadId);
   if (!pending) return;
@@ -270,6 +273,17 @@ export function movePendingUploadToRetry(uploadId: string): void {
 export function clearPendingUploads(): void {
   pendingUploads.clear();
   clearPersistedUploads();
+}
+
+/** 会话退出清理期间置位，防止清理后的迟到回调重建重试表 */
+let sessionTeardownInProgress = false;
+
+/** disconnect 清理时调用：置位标志并在宏任务结束后复位 */
+export function beginSessionTeardown(): void {
+  sessionTeardownInProgress = true;
+  setTimeout(() => {
+    sessionTeardownInProgress = false;
+  }, 0);
 }
 
 function markUploadPaused(uploadId: string): void {
@@ -379,12 +393,29 @@ async function streamUpload(
     });
     if (capacity !== 'ready') {
       if (capacity === 'timeout') {
+        // 等待期间可能已被 HOST_OFFLINE 流程置 paused：暂停优先于超时错误，
+        // 不能把「主机离线的暂停」误报成「发送中断」
+        const duringWait = useAppStore.getState().messages.find((m) => m.uploadId === uploadId);
+        if (duringWait?.uploadStatus === 'paused') {
+          return 'paused';
+        }
         const reason = '发送缓冲区长时间未释放';
         useAppStore.getState().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: reason });
         sendUploadCancel(socket, uploadId, 'timeout', sessionId);
         showErrorToast('发送中断', reason);
         return 'aborted';
       }
+      markUploadPaused(uploadId);
+      return 'paused';
+    }
+
+    // 缓冲等待期间状态可能变化：HOST_OFFLINE 置 paused / 用户取消。
+    // 不复查会把暂停后的下一块继续发出，且误报超时错误
+    const postWait = useAppStore.getState().messages.find((m) => m.uploadId === uploadId);
+    if (!postWait || postWait.uploadStatus !== 'uploading') {
+      return postWait?.uploadStatus === 'paused' ? 'paused' : 'aborted';
+    }
+    if (useAppStore.getState().wsInstance !== socket || socket.readyState !== WebSocket.OPEN) {
       markUploadPaused(uploadId);
       return 'paused';
     }
@@ -458,12 +489,20 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // 添加消息（未读数只统计主机来向的消息——自己发的不算"未读"）
   addMessage: (message) =>
-    set((state) => ({
-      messages: [...state.messages, message].slice(-500), // keep most recent 500
-      unreadCount: message.direction === 'host_to_client'
-        ? state.unreadCount + 1
-        : state.unreadCount,
-    })),
+    set((state) => {
+      // 上传生命周期寄生在 messages 上（streamUpload 按 uploadId 查找状态）；
+      // 截断不得丢掉未完成上传的占位消息，否则在传大文件会被聊天量「顶掉」
+      const capped = [...state.messages, message].slice(-500);
+      const unfinished = state.messages.filter(
+        (m) => m.uploadId && m.uploadStatus !== undefined &&
+          m.uploadStatus !== 'completed' && m.uploadStatus !== 'error' && m.uploadStatus !== 'skipped',
+      );
+      const cappedIds = new Set(capped.map((m) => m.id));
+      return {
+        messages: [...unfinished.filter((m) => !cappedIds.has(m.id)), ...capped],
+        unreadCount: message.direction === 'host_to_client' ? state.unreadCount + 1 : state.unreadCount,
+      };
+    }),
 
   // 标记消息已读
   markMessagesRead: () => set({ unreadCount: 0 }),
@@ -882,6 +921,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       wsInstance.close();
     }
     // 释放待续传/待重试文件的引用；临时文件由 Host 的续传 TTL 清理
+    beginSessionTeardown();
     clearPendingUploads();
     clearRetryableUploads();
     // 清除 httpOnly cookie（fire-and-forget，失败不影响本地清理）
@@ -958,7 +998,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     get().addDownload({
       id: downloadId,
-      fileName: filePath.split('/').pop() || filePath.split('\\').pop() || 'unknown',
+      fileName: filePath.split(/[\/\\]/).pop() || 'unknown',
       filePath,
       fileSize: 0,
       progress: 0,

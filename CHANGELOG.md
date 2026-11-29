@@ -165,6 +165,142 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **zustand 整店订阅改按字段选择器**：8 个页面/组件此前 `useAppStore()`
+  无 selector 整店订阅——下载进度每 200ms 一次更新会让仪表盘布局树、
+  消息页 500 条气泡列表等全部组件整体重渲染，传输活跃时页面持续空转；
+  现按字段 shallow 选择器订阅
+- **useWebSocket 收尾修复**：`close(1000)` 此前一律不重连——Relay 优雅重启
+  后客户端永远停在 disconnected（页面各处 connect() 仅在 connected 时
+  触发，实为 no-op），用户主动断开已由 stopped 标志覆盖，移除该豁免；
+  迟到的 RESP_UPLOAD_ERROR 不得翻转已完成/已跳过/已失败的终态；
+  RESP_DIR_LIST 的 entries 非数组时回落空数组（异常响应此前直接进 store，
+  FileList 的 .map 会白屏）；预览代理 URL 的 sessionId 与 preview-stream
+  一致做 encodeURIComponent
+- **Web 上传状态机修复**：下载项 fileName 此前用 `split('/').pop() ||
+  split('\')` 提取——反斜杠路径第一个 pop 恒真，Windows 路径显示为完整
+  路径；改按 `/` 与 `\` 统一拆分。messages 数组的 500 条截断此前可丢掉
+  未完成上传的占位消息（上传状态机按 uploadId 在其中查找状态），在传大
+  文件会被聊天量「顶掉」中止；截断时保留未完成上传的占位。发送缓冲等待
+  返回后不复查消息状态会把 HOST_OFFLINE 的暂停继续发一块、并把暂停误报
+  为「发送中断」超时错误；等待后复查并让暂停优先。退出会话清理后到达的
+  迟到回调此前会把 File 引用塞回重试表滞留内存（UI 不可见），清理期间
+  置位标志使其成为 no-op
+- **SQLite 语句缓存**：desktop 本地库的操作此前每次调用都重新编译 SQL
+  （热路径如 file-server 每请求读 allowed_directories）；按静态 SQL 字面量
+  缓存编译后的语句
+- **暂停上传池按客户端配额**：暂停任务不计入上传并发配额，单客户端此前
+  可用大量暂停任务占满全局 10 个名额、挤掉其他客户端的重启恢复；现在
+  单客户端最多占 5 个，启动恢复扫描与断连暂停两处都执行该限制
+- **IPC 参数校验补齐**：消息/访问日志的 limit 直接进 SQL（负数在 SQLite
+  语义下等于无上限），现钳制到 1-500；目录权限与别名入库前校验取值白名单
+  与长度；本地 Relay 端口限定 1024-65535 整数（NaN/0/越界值此前会写进配置
+  并导致子进程启动失败）；`clients:revoke` 的 sessionId 拼 URL 前校验受限
+  字符集
+- **WS 处理器改用窗口 getter**：`setupMessageHandlers` 此前捕获窗口实例，
+  窗口销毁重建（macOS activate 路径可达）后长生命周期的 WS 事件处理器
+  对已销毁实例调用 `webContents.send` 抛 "Object has been destroyed"，
+  事件丢失且未捕获异常；改为传入 getter（与 auth/dirs 模块一致）
+- **preload 订阅精确替换**：`onX` 封装此前先 `removeAllListeners` 再注册，
+  同一频道的第二个订阅者会静默顶掉第一个；现在按频道精确替换上一个
+  订阅（语义不变）并返回取消函数，渲染层可显式退订
+- **safeStorage 回退不再静默**：加密不可用（Linux 无 keychain 等）时
+  hostSecret/hostToken/JWT 密钥以明文 JSON 落盘此前无任何提示，现在
+  每次回退写 warning 日志
+- **本地 Relay 换端口等待旧进程退出**：`relay-local:set-config` 此前 SIGTERM
+  后立即重启，旧进程尚未退出时端口探测大概率判 occupied，设置页换端口
+  稳定失败需手动重试；现在等待旧进程 exit（最长 3 秒）后再启动新实例
+- **上传与隧道收尾健壮性**：uploadFinalize 提交失败的 catch 路径此前只
+  delete+unlink——closeUploadWriteStream 超时抛错后流仍开着，Windows 上
+  句柄未释放导致 unlink 失败、临时文件滞留，现在先销毁写入流再清理；
+  文件隧道流提前结束（文件传输中被截断）时此前不发 eof 帧，对端等待
+  剩余分块直至超时，现在发 RESP_FILE_ERROR（TRUNCATED）让代理侧立即失败
+- **窗口与进程健壮性**：生产 CSP 去掉 `script-src unsafe-inline`（index.html
+  只有外部 module script）；`will-navigate` 白名单前缀此前用 path.join 产生
+  的反斜杠路径与 Chromium 的正斜杠 file URL 永不匹配（自导航全被拒），改用
+  `pathToFileURL` 归一；注册 `uncaughtException` 处理器会抑制 Node 默认退出，
+  非 EPIPE 异常现在打印后以非零码退出而非带病运行；窗口 resize/move 的
+  同步落盘改为 300ms 防抖
+- **路径比较与符号链接权限修复**：PathGuard 的系统黑名单、白名单与递归最长
+  匹配此前用大小写敏感的 resolve 比较，Windows 下大小写差异可绕过黑名单
+  （realpathSync 只对已存在路径回写真实大小写）；统一走
+  `normalizePathForComparison`。下载授权此前用未解析 symlink 的 path.resolve
+  判定权限且 token 记录链接路径——download 目录内指向只读目录的符号链接
+  可被下载；现在 realpath 后按真实路径判定并记录 token
+- **下载令牌原子单次消费**：`validateDownloadToken` 的 download_count 检查与
+  `markTokenUsed` 更新之间没有原子性，并发两请求都能通过并各下载一次；
+  现在以条件更新（`WHERE download_count = 0`）闭合竞态，失败方收到 401
+  TOKEN_USED，下载与预览两条路径一致
+- **瞬时故障不再轮换主机身份**：`isStoredIdentityValid` 此前把一切带 HTTP
+  状态码的响应（含 5xx/429）判为身份失效，Relay 瞬时故障会清空 token、
+  轮换 hostId 并导致已配对客户端全部失联；现在仅 401/403/404 判失效，
+  其余按网络错误保留身份重试
+- **代理响应长度一致性保障**：Host 首帧省略 totalSize 时 Relay 此前按 0 声明
+  Content-Length，随后写入真实字节触发 ERR_HTTP_CONTENT_LENGTH_MISMATCH；
+  现在未声明时改用 chunked 响应。实际写入字节数与声明不一致（超写/少写）
+  时 fail-fast 主动断开，让下载端按截断响应走续传重试而不是无限等待
+- **WS 消息写入限速**：认证后的连接此前可高频灌 32KB 消息，90 天保留期内
+  messages 表无界增长且逐条写库占用 IO。现在按连接做固定窗口限速
+  （60 条/分钟），超限返回 ERROR（RATE_LIMITED），不落库不中继；REST 回退
+  发送路径的内容长度与 WS 的 MSG_TEXT 校验器对齐（32KB），不再受 1MB
+  bodyLimit 放行超大消息
+- **访问日志凭证脱敏**：WS 鉴权兼容保留的 `?token=<JWT>&ticket=...` 查询串
+  会随 req.url 进入 access log（Host token 有效期 90 天）；pino 序列化器
+  现在把查询串中的 token/ticket 参数替换为 ***
+- **sessions 保留清理**：保留任务此前只清 messages/security_logs，每次 PIN
+  连接新增的 session 行（含并发 409 的孤儿行）无限膨胀；现在已撤销或已过期
+  超过 90 天保留期的会话分批清理，hosts 表为注册身份不在清理范围，
+  新增保留清理回归测试
+- **响应结算绑定发起 Host**：`RESP_FILE_CHUNK`/`RESP_FILE_ERROR` 隧道帧
+  （JSON 与二进制两条路径）与 `RESP_*` 待处理请求的结算此前只按
+  transferId/requestId 匹配，不校验消息发送方；恶意 Host 可凭随机 ID 消费
+  其他 Host 的待处理请求或注入分块。现在结算时比对发送方连接的 hostId 与
+  登记时的发起 Host，不匹配的帧按已消费丢弃
+- **Range 超界按 RFC 9110 截断**：`end >= fileSize` 此前判为不可满足直接 416，
+  而规范要求按「到最后一个字节」处理——发送 `bytes=0-超大值` 的下载器预期
+  得到 206。shared 校验器放宽该分支（start 超界仍 416），文件服务器下载/预览
+  与文件隧道三处调用方把 end 收敛到末字节，响应头与实际字节数保持一致
+- **PIN 认证审计与日志卫生**：PIN 命中 HMAC 索引但 bcrypt 校验失败（最可疑的
+  爆破路径）此前不留任何审计记录，命中失败反而有记录；现在两条失败路径统一
+  写 AUTH_FAIL，detail 不再携带 PIN 前 4 位（DB 泄露会把手写空间从 31^8 压到
+  31^4），只记失效原因。pinHash 为空时从「跳过校验直接放行」改为按无效 PIN
+  拒绝。会话创建改为先原子消费 PIN 再插入，并发 409 不再遗留无凭据的孤儿
+  session 行
+- **CORS 来源精确匹配**：`origin.includes('localhost')` 会被
+  `https://notlocalhost.evil.com` 这类子串命中并反射 Allow-Origin + Allow-Credentials
+  （Authorization 调用方不受 SameSite 缓解）；改为解析 hostname 后与
+  localhost/127.0.0.1/[::1] 精确比较，插件与 hijack 隧道路径同源修复，
+  cors-whitelist 测试补敌意子串来源用例
+- **消息历史分页 NaN 防护**：`/messages/client/history` 的 page/limit/since
+  经 parseInt 后未做 NaN 防护，SQLite 的 LIMIT/OFFSET 绑定 NaN 按 NULL 语义
+  返回该会话全量消息（无界响应集）；非法值现在回退默认
+- **上传初始化与分块并发修复**：UPLOAD_START/CMD_UPLOAD_RESUME 的查重通过到
+  任务登记之间隔着多个 await，并发同 uploadId 的两条消息都会通过检查并相互
+  覆盖（前者的写入流与超时计时器成为孤儿）；现在查重后同步占位、初始化结束
+  无论成败都移除，把窗口闭合为同步区间。二进制分块此前并发处理，写入流在
+  背压 drain 等待期间 transfer.seq 未前移，后续分块全部被当乱序丢弃（慢盘 +
+  快网络下上传挂死至超时）；现在每个 transfer 用 promise 链串行处理分块
+- **可访问性关键修复**：桌面端全局焦点环引用不存在的 `--ring` 变量导致整条声明
+  失效（Tab 导航无任何焦点指示），改用主题令牌 `--accent-ring`；安全日志表头
+  缺「时间」列导致表头与数据列整体错位；Web 上传恢复入口的文件输入由
+  `hidden` 改 `sr-only`（display:none 不可聚焦，键盘用户无法恢复上传）；
+  文本预览「下载查看全部」按钮此前无 onClick（死交互），接入下载动作
+- **错误 PIN 不再误报会话过期**：`/auth/connect` 对无效 PIN 返回 401，Web 的
+  axios 拦截器把它当 token 过期走刷新流程，连接页没有 refresh cookie 导致
+  刷新失败 → 清空本地会话并硬跳 `/?reason=expired`，用户输错 PIN 得到误导
+  提示。拦截器现在豁免 `/auth/connect` 与 `/auth/refresh` 自身的 401
+- **metrics 端点鉴权**：`/api/v1/metrics/transfers` 此前无任何鉴权，未认证者可
+  轮询获取活动传输的文件名、sessionId 与 clientId；现在要求 Host JWT
+- **目录变更广播修复**：Host 连接的连接元数据没有 hostId 字段（仅 client 连接
+  有），`HOST_DIRS_UPDATED` 广播以 `meta.hostId` 判断恒为假，桌面端目录变更通知
+  被静默丢弃、Web 端目录列表不再自动刷新；改按 `meta.type === 'host'` 判断并
+  补 e2e 回归测试
+- **桌面端 IPC 参数校验收紧**：`shell:open-external` 此前把渲染层任意字符串直接交给
+  `shell.openExternal`（file:// 等任意 scheme 会被系统处理程序执行），现在仅放行
+  http(s)；`shell:open-path` 不再对任意路径先建目录后打开，只允许打开当前生效的
+  上传目录（配置值或平台默认值）；`upload:set-paths` 增加绝对路径、系统保护目录、
+  存在性与目录类型校验（对比 `dirs:add` 的既有校验补齐同类防线）。preload 的
+  `openExternal` 返回值接入「关于」页失败提示。IPC 回归测试新增 8 个用例
+
 - **drizzle 配置语法修正**：`drizzle.config.ts` 内容为纯 JSON（作为 TS 模块非法），
   改为 `defineConfig` 标准写法，`drizzle-kit check` 验证加载正常
 - **DocViewer Markdown 渲染安全修复**：`escapeHtml` 补齐引号转义（属性注入面）；

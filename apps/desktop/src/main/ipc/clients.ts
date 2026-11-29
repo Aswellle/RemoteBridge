@@ -53,6 +53,10 @@ export function registerClientsHandlers(getRelayApi: () => string): void {
     if (!sessionId) {
       return { success: false, error: '缺少会话 ID（Relay 不可达时无法吊销）' };
     }
+    // sessionId 会拼进 URL 路径，必须是受限字符（UUID 形态），防止路径注入
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(sessionId)) {
+      return { success: false, error: '会话 ID 格式不合法' };
+    }
     try {
       await axios.delete(`${getRelayApi()}/auth/revoke/${sessionId}`, {
         headers: {

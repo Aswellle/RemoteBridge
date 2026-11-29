@@ -12,7 +12,7 @@ var toctouAllowed = true;
 // vi.mock factories can reference them safely
 const mocks = vi.hoisted(() => ({
   validateDownloadToken: vi.fn(),
-  markTokenUsed: vi.fn(),
+  consumeDownloadToken: vi.fn(),
   insertAccessLog: vi.fn(),
 }));
 
@@ -32,7 +32,7 @@ vi.mock('../src/main/db/client', () => ({
 // Mock token-manager so we can control validation outcomes per-test
 vi.mock('../src/main/file-server/token-manager', () => ({
   validateDownloadToken: mocks.validateDownloadToken,
-  markTokenUsed: mocks.markTokenUsed,
+  consumeDownloadToken: mocks.consumeDownloadToken,
 }));
 
 // Mock path-guard — allow anything inside testDir, deny everything else
@@ -62,7 +62,8 @@ afterAll(async () => {
 
 beforeEach(() => {
   mocks.validateDownloadToken.mockReset();
-  mocks.markTokenUsed.mockReset();
+  mocks.consumeDownloadToken.mockReset();
+  mocks.consumeDownloadToken.mockReturnValue(true);
   mocks.insertAccessLog.mockReset();
   toctouAllowed = true;
 });
@@ -119,7 +120,7 @@ describe('/download — token validation (TST-H4)', () => {
     const res = await get('/download?token=ghost');
     expect(res.status).toBe(404);
     // token should NOT be consumed when the file is missing (SEC-M1 order-of-operations fix)
-    expect(mocks.markTokenUsed).not.toHaveBeenCalled();
+    expect(mocks.consumeDownloadToken).not.toHaveBeenCalled();
   });
 
   it('returns 200, streams full file, and sets Content-Disposition', async () => {
@@ -128,14 +129,14 @@ describe('/download — token validation (TST-H4)', () => {
     expect(res.status).toBe(200);
     expect(await res.text()).toBe('Hello, World! This is test content.');
     expect(res.headers.get('content-disposition')).toContain('sample.txt');
-    expect(mocks.markTokenUsed).toHaveBeenCalledOnce();
+    expect(mocks.consumeDownloadToken).toHaveBeenCalledOnce();
   });
 
   it('marks token used only after confirming file exists', async () => {
     allowToken(testFilePath);
     await get('/download?token=order');
-    // markTokenUsed must be called after statFile succeeds
-    expect(mocks.markTokenUsed).toHaveBeenCalledOnce();
+    // consumeDownloadToken must be called after statFile succeeds
+    expect(mocks.consumeDownloadToken).toHaveBeenCalledOnce();
   });
 
   it('returns 403 and does not consume the token when handle-level TOCTOU validation fails', async () => {
@@ -143,7 +144,7 @@ describe('/download — token validation (TST-H4)', () => {
     allowToken(testFilePath);
     const res = await get('/download?token=toctou');
     expect(res.status).toBe(403);
-    expect(mocks.markTokenUsed).not.toHaveBeenCalled();
+    expect(mocks.consumeDownloadToken).not.toHaveBeenCalled();
   });
 });
 

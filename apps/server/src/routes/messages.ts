@@ -5,7 +5,7 @@ import { messages, sessions } from '../db/schema';
 import { eq, and, desc, gt } from 'drizzle-orm';
 import { extractTokenFromRequest, verifyAccessToken } from '../utils/jwt';
 import { sendToClient, sendToHost } from '../ws/relay';
-import { WSMessageType, MESSAGE_TYPES } from '@remotebridge/shared';
+import { WSMessageType, MESSAGE_TYPES , MAX_MESSAGE_TEXT_LENGTH } from '@remotebridge/shared';
 import type { ApiResponse, Message } from '@remotebridge/shared';
 
 // ===== 消息路由 =====
@@ -44,9 +44,16 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
     }
 
     const { sessionId } = request.params;
-    const page = parseInt(request.query.page || '1', 10);
-    const limit = Math.min(parseInt(request.query.limit || '50', 10), 100);
-    const since = request.query.since ? parseInt(request.query.since, 10) : undefined;
+    // parseInt 对非数字返回 NaN：SQLite 的 LIMIT/OFFSET 绑定 NaN 会按 NULL
+    // 语义返回全量行（无界响应集），非法值一律回退默认
+    const parsePagination = (raw: string | undefined, fallback: number): number => {
+      const n = parseInt(raw || '', 10);
+      return Number.isFinite(n) && n > 0 ? n : fallback;
+    };
+    const page = parsePagination(request.query.page as string | undefined, 1);
+    const limit = Math.min(parsePagination(request.query.limit as string | undefined, 50), 100);
+    const sinceRaw = request.query.since ? parseInt(request.query.since, 10) : undefined;
+    const since = sinceRaw !== undefined && Number.isFinite(sinceRaw) ? sinceRaw : undefined;
 
     // 验证会话归属
     const session = await db.select()
@@ -245,6 +252,17 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
         success: false,
         data: null,
         error: { code: 'EMPTY_CONTENT', message: '消息内容不能为空' },
+        timestamp: Date.now(),
+      });
+    }
+
+    // 与 WS 路径的 MSG_TEXT 校验器同上限（32KB）：bodyLimit 1MB 下不限长会让
+    // REST 回退路径写出远超 WS 语义的大消息
+    if (typeof content !== 'string' || content.length > MAX_MESSAGE_TEXT_LENGTH) {
+      return reply.code(400).send({
+        success: false,
+        data: null,
+        error: { code: 'CONTENT_TOO_LONG', message: `消息内容不能超过 ${MAX_MESSAGE_TEXT_LENGTH} 字符` },
         timestamp: Date.now(),
       });
     }

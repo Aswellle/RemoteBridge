@@ -68,13 +68,21 @@ export function waitForHostResponse(
   });
 }
 
-/** 由 ws/handler 在收到 RESP_* 时调用；返回 true 表示该响应已被服务端请求消费 */
-export function resolvePendingRequest(message: WSMessage): boolean {
+/**
+ * 由 ws/handler 在收到 RESP_* 时调用；返回 true 表示该响应已被服务端请求消费。
+ * senderHostId 为发送方 Host 连接的 hostId：请求登记时绑定了发起 Host，
+ * 其他 Host 不能凭 requestId 消费不属于它的响应（单次 DoS 向量）
+ */
+export function resolvePendingRequest(message: WSMessage, senderHostId?: string): boolean {
   const requestId = (message.payload as { requestId?: string } | undefined)?.requestId;
   if (!requestId) return false;
 
   const req = pending.get(requestId);
   if (!req) return false;
+
+  if (senderHostId && req.hostId && req.hostId !== senderHostId) {
+    return false;
+  }
 
   if (message.type === req.successType) {
     return settle(requestId, (entry) => entry.resolve(message.payload));

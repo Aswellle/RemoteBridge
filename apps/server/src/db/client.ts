@@ -113,7 +113,7 @@ const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const CLEANUP_BATCH_SIZE = 500; // PH2: 每批最多删除行数，防止单次大量 DELETE 阻塞事件循环
 
 // PH2: 分批异步删除，每批 500 行后让出事件循环，防止大表清理时心跳/WS 超时
-export async function runRetentionCleanup(): Promise<{ securityLogs: number; messages: number }> {
+export async function runRetentionCleanup(): Promise<{ securityLogs: number; messages: number; sessions: number }> {
   const cutoffSeconds = RETENTION_DAYS * 24 * 60 * 60;
   let totalSecurityLogs = 0;
   let totalMessages = 0;
@@ -141,15 +141,31 @@ export async function runRetentionCleanup(): Promise<{ securityLogs: number; mes
     else await yieldLoop();
   }
 
-  return { securityLogs: totalSecurityLogs, messages: totalMessages };
+  // sessions：已撤销或已过期超过保留期的会话行没有留存价值（含 refresh 状态），
+  // 不清理则每次 PIN 连接新增的行会无限膨胀；hosts 表是注册身份，不在清理范围
+  const deleteSessions = sqlite.prepare(
+    'DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE ' +
+    '(revoked_at IS NOT NULL AND revoked_at < unixepoch() - ?) OR ' +
+    '(revoked_at IS NULL AND expires_at < unixepoch() - ?) LIMIT ?)'
+  );
+  let sessionDone = false;
+  let totalSessions = 0;
+  while (!sessionDone) {
+    const r = deleteSessions.run(cutoffSeconds, cutoffSeconds, CLEANUP_BATCH_SIZE);
+    totalSessions += r.changes;
+    if (r.changes < CLEANUP_BATCH_SIZE) sessionDone = true;
+    else await yieldLoop();
+  }
+
+  return { securityLogs: totalSecurityLogs, messages: totalMessages, sessions: totalSessions };
 }
 
 export function startRetentionJob(): void {
   const run = async () => {
     try {
       const result = await runRetentionCleanup();
-      if (result.securityLogs > 0 || result.messages > 0) {
-        logger.info({ securityLogs: result.securityLogs, messages: result.messages }, '数据保留清理完成');
+      if (result.securityLogs > 0 || result.messages > 0 || result.sessions > 0) {
+        logger.info({ securityLogs: result.securityLogs, messages: result.messages, sessions: result.sessions }, '数据保留清理完成');
       }
     } catch (err) {
       logger.error({ err }, '数据保留清理失败');

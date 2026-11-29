@@ -65,6 +65,7 @@ const LIMITS = {
   path: 4096,
   name: 255,
   url: 8192,
+  /** 消息正文上限：WS 路径由 MSG_TEXT 校验器执行，REST 回退路径需单独引用 */
   text: 32 * 1024,
   errorMessage: 1024,
   errorCode: 64,
@@ -75,6 +76,9 @@ const LIMITS = {
   httpDate: 64,
   futureSkewMs: 24 * 60 * 60 * 1000,
 } as const;
+
+/** 消息正文长度上限（与 MSG_TEXT schema 一致），REST 回退路由校验用 */
+export const MAX_MESSAGE_TEXT_LENGTH = LIMITS.text;
 
 // ===== helpers =====
 
@@ -958,6 +962,10 @@ export function parseRangeHeader(rangeHeader: string | undefined): { start: numb
  * Validate Range satisfiability against known file size.
  * Returns null if satisfiable, otherwise returns a reason string.
  * Caller decides how to respond (416 vs silent clamp).
+ *
+ * RFC 9110 §14.1.2：end 超出文件末尾（含 end >= fileSize）不是不可满足，
+ * 应按「到最后一个字节」截断处理——发送 `bytes=0-超大值` 的下载器预期得到
+ * 206 而非 416。调用方在计算响应区间时必须把 end 收敛到 fileSize - 1。
  */
 export function validateRangeAgainstSize(
   range: { start: number; end?: number },
@@ -965,7 +973,6 @@ export function validateRangeAgainstSize(
 ): string | null {
   if (fileSize === 0) return 'empty file';
   if (range.start >= fileSize) return 'start >= fileSize';
-  if (range.end != null && range.end >= fileSize) return 'end >= fileSize';
   return null;
 }
 

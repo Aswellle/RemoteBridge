@@ -65,7 +65,7 @@ async function dispatchBinary(frame: Buffer) {
 
 beforeAll(() => {
   testUploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-handlers-test-'));
-  setupMessageHandlers(null);
+  setupMessageHandlers(() => null);
 });
 
 afterAll(async () => {
@@ -87,10 +87,42 @@ beforeEach(() => {
   jsonHandlers = new Map();
   binaryHandlers = [];
   resetUploadTransfersForTests();
-  setupMessageHandlers(null);
+  setupMessageHandlers(() => null);
 });
 
 describe('V2 Upload Binary Streaming — security & correctness (TST-H2)', () => {
+  it('rejects a duplicate UPLOAD_START racing the async initialization', async () => {
+    // 回归：查重通过到 uploadTransfers.set 之间隔着多个 await，
+    // 并发同 uploadId 的两条 UPLOAD_START 此前都会通过检查并相互覆盖
+    const uploadId = 'uid-race';
+    const startHandler = jsonHandlers.get(WSMessageType.UPLOAD_START);
+    const payload = {
+      uploadId,
+      fileName: 'race.txt',
+      mimeType: 'text/plain',
+      category: 'documents',
+      totalSize: 10,
+      clientId: 'c1',
+      sessionId: 's1',
+    };
+
+    // 同时发起、不等待第一条完成
+    const [first, second] = await Promise.all([
+      startHandler!(payload),
+      startHandler!(payload),
+    ]);
+
+    const errors = sentMessages.filter(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.uploadId === uploadId,
+    );
+    expect(errors).toHaveLength(1);
+    expect(errors[0].payload.code).toBe('DUPLICATE_UPLOAD_ID');
+
+    // 第一条正常完成初始化（最终由 EOF/UPLOAD_END 提交，这里只验证无重复注册）
+    void first;
+    void second;
+  });
+
   it('rejects invalid category, returns INVALID_CATEGORY', async () => {
     const startHandler = jsonHandlers.get(WSMessageType.UPLOAD_START);
     await startHandler!({

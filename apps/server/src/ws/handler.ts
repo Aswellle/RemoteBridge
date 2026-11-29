@@ -33,6 +33,24 @@ import {
   setConnMeta,
 } from './connection-registry';
 import { resolvePendingRequest, rejectPendingRequestsForHost, rejectAllPendingRequests } from './pending-requests';
+
+// ===== 每连接消息写入限速（固定窗口） =====
+// 认证后的连接可高频灌 32KB 消息：90 天保留期内 messages 表无界增长，
+// 且逐条 fire-and-forget 写库占用 IO。超限的消息整体拒绝（不落库、不中继）
+const MSG_WRITE_WINDOW_MS = 60_000;
+const MSG_WRITE_MAX_PER_WINDOW = 60;
+const msgWriteWindows = new WeakMap<object, { count: number; windowStart: number }>();
+
+function checkMessageWriteRate(socket: object): boolean {
+  const now = Date.now();
+  const state = msgWriteWindows.get(socket);
+  if (!state || now - state.windowStart >= MSG_WRITE_WINDOW_MS) {
+    msgWriteWindows.set(socket, { count: 1, windowStart: now });
+    return true;
+  }
+  state.count += 1;
+  return state.count <= MSG_WRITE_MAX_PER_WINDOW;
+}
 import {
   trackPendingResource,
   takePendingResource,
@@ -211,7 +229,7 @@ export function setupWebSocket(app: FastifyInstance): void {
           }
           try {
             const decoded = decodeFileChunkFrame(data as Buffer);
-            void binaryFrameLimiter.run(() => resolveFileTunnelBinaryFrame(decoded));
+            void binaryFrameLimiter.run(() => resolveFileTunnelBinaryFrame(decoded, meta.id));
           } catch (err) {
             app.log.error('解析文件隧道二进制帧失败:', err as any);
           }
@@ -403,6 +421,15 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
       const sessionId = meta.sessionId || message.sessionId || '';
 
       if (sessionId && payload.content) {
+        // 每连接限速：认证后的连接可高频灌消息，90 天保留期内表无界增长
+        if (!checkMessageWriteRate(socket)) {
+          sendWSMessage(socket, {
+            type: WSMessageType.ERROR,
+            payload: { code: 'RATE_LIMITED', message: '消息发送过于频繁，请稍后再试' },
+            timestamp: Date.now(),
+          });
+          return;
+        }
         void db.insert(messages).values({
           id: payload.messageId || message.id || randomUUID(),
           sessionId,
@@ -418,9 +445,11 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     }
 
     case WSMessageType.HOST_DIRS_UPDATED:
-      // Host 目录变更通知：广播给该 Host 的所有在线 Client
-      if (meta.hostId) {
-        broadcastToHostClients(meta.hostId, {
+      // Host 目录变更通知：广播给该 Host 的所有在线 Client。
+      // Host 连接的 meta 只填充 type/id（hostId 字段仅 client 连接才有），
+      // 以 meta.type === 'host' + meta.id（= hostId）判断。
+      if (meta.type === 'host') {
+        broadcastToHostClients(meta.id, {
           type: WSMessageType.HOST_DIRS_UPDATED,
           payload: message.payload,
           timestamp: Date.now(),
@@ -487,7 +516,7 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     case WSMessageType.RESP_FILE_ERROR:
       // 文件隧道帧只属于服务端代理，永不中继给 Client
       // （无主帧——传输已超时/被取消——也在 resolve 内静默丢弃）
-      resolveFileTunnelMessage(message);
+      resolveFileTunnelMessage(message, meta.id);
       break;
 
     case WSMessageType.RESP_DIR_LIST:
@@ -575,7 +604,7 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
         }
       }
       // 先检查是否为服务端（代理）发起的请求 —— 命中则消费，不向 Client 中继
-      if (resolvePendingRequest(message)) {
+      if (resolvePendingRequest(message, meta.id)) {
         break;
       }
       // Host 响应，转发给对应的 Client（必须验证 Client 属于该 Host）

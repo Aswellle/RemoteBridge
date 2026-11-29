@@ -10,11 +10,22 @@ import type { FastifyCorsOptions } from '@fastify/cors';
 export const ALLOWED_ORIGINS: string[] =
   process.env.ALLOWED_ORIGINS?.split(',') || ['http://localhost:3000', 'http://localhost:9666'];
 
+// localhost 判定用解析后的 hostname 精确比较：origin.includes('localhost')
+// 会被 https://notlocalhost.evil.com 这类子串命中并反射 Allow-Origin
+function isLocalhostOrigin(origin: string): boolean {
+  try {
+    const { hostname } = new URL(origin);
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
 // @fastify/cors 插件选项
 // 验证 origin 是否在白名单或 localhost，不再反射任意 Origin
 function validateOrigin(origin: string | undefined): boolean {
   if (!origin) return false;
-  if (origin.includes('localhost') || origin.includes('127.0.0.1')) return true;
+  if (isLocalhostOrigin(origin)) return true;
   return ALLOWED_ORIGINS.includes(origin);
 }
 
@@ -44,7 +55,7 @@ export const CORS_OPTIONS: FastifyCorsOptions = {
 export function corsHeadersFor(origin: string | undefined): Record<string, string> {
   if (!origin) return {};
   // 允许 localhost 任意端口 + 白名单
-  if (origin.includes('localhost') || origin.includes('127.0.0.1') || ALLOWED_ORIGINS.includes(origin)) {
+  if (isLocalhostOrigin(origin) || ALLOWED_ORIGINS.includes(origin)) {
     return {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Credentials': 'true',

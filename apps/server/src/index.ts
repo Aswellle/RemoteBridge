@@ -11,6 +11,7 @@ import websocket from '@fastify/websocket';
 import rateLimit from '@fastify/rate-limit';
 import { initDatabase, startRetentionJob, getHealthStats } from './db/client';
 import { validateJwtSecrets } from './utils/secrets';
+import { extractTokenFromHeader, verifyHostToken } from './utils/jwt';
 import { authRoutes } from './routes/auth';
 import { hostsRoutes } from './routes/hosts';
 import { messagesRoutes } from './routes/messages';
@@ -40,6 +41,17 @@ const APP_VERSION = loadVersion();
 const app = Fastify({
   logger: {
     level: process.env.LOG_LEVEL ?? 'info',
+    // WS 鉴权兼容保留 ?token=<JWT>&ticket=... 查询串（90 天有效期的 Host token
+    // 会随 req.url 进入 access log）；redact 不可条件化，改写序列化器在记录前
+    // 把查询串中的 token/ticket 参数替换为 ***
+    serializers: {
+      req: (raw: { method?: string; url?: string; remoteAddress?: string }) => {
+        const url = typeof raw.url === 'string'
+          ? raw.url.replace(/([?&])(token|ticket)=([^&]*)/g, '$1$2=***')
+          : raw.url;
+        return { method: raw.method, url, remoteAddress: raw.remoteAddress };
+      },
+    },
   },
   // 部署在 Caddy 反向代理之后：信任 X-Forwarded-For，确保限流按真实客户端 IP 计数
   trustProxy: true,
@@ -103,7 +115,27 @@ async function registerRoutes() {
   });
 
   // Transfer metrics endpoint (P2-04: Observability)
-  app.get('/api/v1/metrics/transfers', async () => {
+  // 需 Host JWT：fileName/sessionId/clientId 属用户数据，不能对未认证者开放
+  app.get('/api/v1/metrics/transfers', async (request, reply) => {
+    const token = extractTokenFromHeader(request.headers.authorization);
+    if (!token) {
+      return reply.code(401).send({
+        success: false,
+        data: null,
+        error: { code: 'UNAUTHORIZED', message: '缺少认证令牌' },
+        timestamp: Date.now(),
+      });
+    }
+    try {
+      verifyHostToken(token);
+    } catch {
+      return reply.code(401).send({
+        success: false,
+        data: null,
+        error: { code: 'INVALID_TOKEN', message: '认证令牌无效或已过期' },
+        timestamp: Date.now(),
+      });
+    }
     const active = transferRegistry.getActive();
     return {
       active_count: active.length,

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { FolderOpen, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import FilePreview from '@/components/previews/FilePreview';
@@ -13,7 +14,18 @@ import { useWebSocket } from '@/hooks/useWebSocket';
 import { FileEntry } from '@remotebridge/shared';
 
 export default function FilesPage() {
-  const { connectionStatus, sessionId, currentPath, dirEntries, isLoadingDir, listDir, listAllowed, requestDownload } = useAppStore();
+  const { connectionStatus, sessionId, currentPath, dirEntries, isLoadingDir, listDir, listAllowed, requestDownload } = useAppStore(
+    useShallow((s) => ({
+      connectionStatus: s.connectionStatus,
+      sessionId: s.sessionId,
+      currentPath: s.currentPath,
+      dirEntries: s.dirEntries,
+      isLoadingDir: s.isLoadingDir,
+      listDir: s.listDir,
+      listAllowed: s.listAllowed,
+      requestDownload: s.requestDownload,
+    })),
+  );
   const { connect } = useWebSocket();
   const [previewFile, setPreviewFile] = useState<{
     path: string;

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { WSMessageType, type RespPreviewReadyPayload, type RespPreviewErrorPayload, type FileCategory } from '@remotebridge/shared';
 import { useAppStore } from '@/store/app-store';
 import { RELAY_API_URL as RELAY_API_BASE } from '@/lib/env';
@@ -46,7 +47,9 @@ const INITIAL_STATE: PreviewState = {
 
 // ===== usePreview Hook =====
 export function usePreview() {
-  const { wsInstance, sessionId } = useAppStore();
+  const { wsInstance, sessionId } = useAppStore(
+    useShallow((s) => ({ wsInstance: s.wsInstance, sessionId: s.sessionId })),
+  );
   const [previewState, setPreviewState] = useState<PreviewState>(INITIAL_STATE);
 
   const currentRequestIdRef = useRef<string | null>(null);
@@ -116,7 +119,8 @@ export function usePreview() {
               return;
             }
 
-            const proxyUrl = `${RELAY_API_BASE}/proxy/preview/${sessionId}?filePath=${encodeURIComponent(filePath)}`;
+            // sessionId 编码与 preview-stream.ts 保持一致（当前为 UUID，防格式变化）
+            const proxyUrl = `${RELAY_API_BASE}/proxy/preview/${sessionId ? encodeURIComponent(sessionId) : ''}?filePath=${encodeURIComponent(filePath)}`;
 
             // P1-08: 大文件分段预览 — 超过阈值时使用 Range 头获取部分内容
             const isLargeFile = (payload.fileSize || 0) > PREVIEW_SIZE_THRESHOLD;

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Wifi, Monitor, MessageSquare, Download, FolderOpen, ShieldCheck, ArrowUp, ArrowDown, Info, LinkIcon, FileText } from 'lucide-react';
@@ -40,7 +41,16 @@ export default function DashboardPage() {
     activeDownloads,
     unreadCount,
     sessionId,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      connectionStatus: s.connectionStatus,
+      hostInfo: s.hostInfo,
+      messages: s.messages,
+      activeDownloads: s.activeDownloads,
+      unreadCount: s.unreadCount,
+      sessionId: s.sessionId,
+    })),
+  );
   const { connect } = useWebSocket();
 
   // 建立 WebSocket 连接

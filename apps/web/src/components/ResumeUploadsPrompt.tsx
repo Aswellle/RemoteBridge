@@ -69,9 +69,11 @@ export function ResumeUploadsPrompt() {
                 <label className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-border bg-secondary hover:bg-secondary/70 cursor-pointer transition-colors shrink-0">
                   <Upload className="w-3.5 h-3.5" />
                   选择文件继续
+                  {/* sr-only 而非 hidden：display:none 的输入不可聚焦，
+                      键盘用户将无法执行恢复上传的唯一入口 */}
                   <input
                     type="file"
-                    className="hidden"
+                    className="sr-only"
                     onChange={(event) => {
                       const file = event.target.files?.[0] ?? null;
                       event.target.value = '';

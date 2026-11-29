@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useRouter } from 'next/navigation';
 import { Settings as SettingsIcon, Monitor, Palette, Unlink, Sun, Moon, Save, Info } from 'lucide-react';
 import { toast } from 'sonner';
@@ -10,7 +11,14 @@ import { applyTheme, getSavedTheme } from '@/lib/theme';
 
 export default function SettingsPage() {
   const router = useRouter();
-  const { connectionStatus, hostInfo, sessionId, disconnect } = useAppStore();
+  const { connectionStatus, hostInfo, sessionId, disconnect } = useAppStore(
+    useShallow((s) => ({
+      connectionStatus: s.connectionStatus,
+      hostInfo: s.hostInfo,
+      sessionId: s.sessionId,
+      disconnect: s.disconnect,
+    })),
+  );
   const { disconnect: wsDisconnect } = useWebSocket();
 
   const [clientLabel, setClientLabel] = useState('');

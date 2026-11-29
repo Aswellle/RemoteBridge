@@ -9,7 +9,8 @@ interface TextViewerProps {
   fileName: string;
   /** Whether this is a partial preview of a large file */
   isPartial?: boolean;
-
+  /** 发起完整文件下载（分段预览时用户由此获取全部内容） */
+  onDownload?: () => void;
 }
 
 type TextEncoding = 'utf-8' | 'gbk' | 'utf-16le';
@@ -36,7 +37,7 @@ function decodeBytes(bytes: Uint8Array, enc: string): string {
   }
 }
 
-export default function TextViewer({ rawBytes, fileName, isPartial }: TextViewerProps) {
+export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }: TextViewerProps) {
   const [content, setContent]             = useState('');
 
 
@@ -176,6 +177,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial }: TextViewer
           <span>{content.length.toLocaleString()} 字符</span>
           {isPartial && (
             <button
+              onClick={onDownload}
               className="px-2 py-0.5 text-xs bg-secondary hover:bg-primary hover:text-white rounded transition-colors"
               title="加载更多内容（下载完整文件）"
             >
