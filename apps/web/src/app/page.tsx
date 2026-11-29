@@ -35,8 +35,8 @@ export default function HomePage() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const reason = new URLSearchParams(window.location.search).get('reason');
-    if (reason === 'revoked') toast.error('会话已被主机吊销', { description: '请在主机端重新生成连接码' });
-    else if (reason === 'expired') toast.error('会话已过期', { description: '请重新输入连接码' });
+    if (reason === 'revoked') toast.error('会话已被主机吊销', { description: '请在主机端重新生成连接码', duration: Infinity });
+    else if (reason === 'expired') toast.error('会话已过期', { description: '请重新输入连接码', duration: Infinity });
     if (reason) window.history.replaceState(null, '', '/');
   }, []);
 

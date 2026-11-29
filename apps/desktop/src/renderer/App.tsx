@@ -1097,7 +1097,34 @@ export default function App() {
       {showFirstLaunchModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs"
           onClick={(e) => { if (e.target === e.currentTarget) handleCloseFirstLaunchModal(false); }}>
-          <div ref={firstLaunchDialogRef} role="dialog" aria-modal="true" aria-labelledby="first-launch-title" className="bg-card rounded-xl shadow-2xl border border-border p-8 w-full max-w-md mx-4">
+          <div
+            ref={firstLaunchDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="first-launch-title"
+            className="bg-card rounded-xl shadow-2xl border border-border p-8 w-full max-w-md mx-4"
+            onKeyDown={(event) => {
+              // 焦点圈闭：role=dialog + aria-modal 宣告了模态，Tab 不应逃到背景
+              if (event.key !== 'Tab') return;
+              const container = firstLaunchDialogRef.current;
+              if (!container) return;
+              const focusable = Array.from(
+                container.querySelectorAll<HTMLElement>(
+                  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+                ),
+              ).filter((el) => el.offsetParent !== null);
+              if (focusable.length === 0) return;
+              const first = focusable[0];
+              const last = focusable[focusable.length - 1];
+              if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+              } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+              }
+            }}
+          >
             <h2 id="first-launch-title" className="text-xl font-bold mb-1">欢迎使用 RemoteBridge</h2>
             <p className="text-sm text-muted-foreground mb-6">
               正在为您自动启动本地中继服务器，完成后即可生成连接码供网页端使用。
@@ -1108,7 +1135,7 @@ export default function App() {
               {(lrStatus === 'stopped' || lrStatus === 'starting') && (
                 <>
                   <Loader2 className="w-5 h-5 text-primary animate-spin shrink-0" />
-                  <span className="text-sm">正在启动本地中继服务器...</span>
+                  <span className="text-sm">正在启动本地中继服务器…</span>
                 </>
               )}
               {lrStatus === 'running' && (

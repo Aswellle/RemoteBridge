@@ -356,7 +356,7 @@ export class WebSocketManager {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-        toast.error('连接已断开', { description, id: 'session-terminated' });
+        toast.error('连接已断开', { description, id: 'session-terminated', duration: Infinity });
     this.store.getState().disconnect();
     if (typeof window !== 'undefined') {
       window.location.href = `/?reason=${reason}`;

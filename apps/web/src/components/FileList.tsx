@@ -329,12 +329,8 @@ function FileRow({
   };
   return (
     <div
-      className="grid grid-cols-12 gap-4 px-4 md:px-6 py-3 md:py-4 hover:bg-secondary/50 focus-visible:bg-secondary/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset cursor-pointer transition-colors items-center min-h-[44px]"
+      className="grid grid-cols-12 gap-4 px-4 md:px-6 py-3 md:py-4 hover:bg-secondary/50 transition-colors items-center min-h-[44px]"
       onClick={handleClick}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleClick(); } }}
-      aria-label={isDir ? `文件夹: ${entry.name}` : `文件: ${entry.name}${entry.size ? `, ${formatFileSize(entry.size)}` : ''}`}
     >
       {/* 名称 */}
       <div className={`${isRootView ? 'col-span-11 md:col-span-5' : 'col-span-11 md:col-span-6'} flex items-center min-w-0`}>
@@ -352,10 +348,20 @@ function FileRow({
         ) : (
           <span className="w-4 mr-2 shrink-0" aria-hidden="true" />
         )}
-        <IconComponent className={`w-5 h-5 mr-3 shrink-0 ${iconColor}`} />
-        <span className={`truncate ${isDir ? 'text-primary hover:underline' : 'text-foreground'}`}>
+        <IconComponent className={`w-5 h-5 mr-3 shrink-0 ${iconColor}`} aria-hidden="true" />
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            handleClick();
+          }}
+          className={`truncate text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded ${
+            isDir ? 'text-primary hover:underline' : 'text-foreground'
+          }`}
+          title={entry.name}
+        >
           {entry.name}
-        </span>
+        </button>
       </div>
 
       {/* 权限徽章（仅白名单根列表）- 桌面端 */}

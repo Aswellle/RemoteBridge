@@ -165,6 +165,12 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **文件列表行与模态框的可访问性收尾**：文件列表行此前是
+  `role="button"` 且内部嵌 checkbox（ARIA 规范禁止 role=button 后代含
+  可聚焦控件），改为行容器只承担鼠标点击、名称本体是真实 button（原生
+  Enter/Space）；首启模态宣告 aria-modal 但焦点可 Tab 逃出，补焦点圈闭；
+  会话吊销/过期这类需用户操作的错误 toast 改为常驻（自动消失等于丢失
+  信息）
 - **文案与视觉细节**：空目录文案此前承诺了不存在的拖放交互（全库无
   onDrop），改为「在主机端添加后刷新」；主题切换按钮文案此前显示当前态
   （深色时显示「深色模式」，易被当作动作提示），改为描述目标状态
