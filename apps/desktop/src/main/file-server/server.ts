@@ -9,7 +9,7 @@ import {
   shouldHonorIfRange,
   validateRangeAgainstSize,
 } from '@remotebridge/shared';
-import { validateDownloadToken, markTokenUsed } from './token-manager';
+import { validateDownloadToken, consumeDownloadToken } from './token-manager';
 import { validatePath, validatePathTOCTOU } from '../security/path-guard';
 import { db } from '../db/client';
 import log from '../logger';
@@ -141,8 +141,12 @@ export async function startFileServer(): Promise<number> {
         return reply.code(403).send({ error: 'Not a regular file' });
       }
 
-      // 4. 文件已确认存在且通过句柄校验，再消耗 token（SEC-M1 + PERF-M1）
-      markTokenUsed(token);
+      // 4. 文件已确认存在且通过句柄校验，再消耗 token（SEC-M1 + PERF-M1）。
+      //    原子条件更新：并发请求只有一方能消费成功，另一方拒绝
+      if (!consumeDownloadToken(token)) {
+        await handle.close();
+        return reply.code(401).send({ error: 'TOKEN_USED' });
+      }
 
       // 5. 写访问日志
       db.insertAccessLog({
@@ -263,8 +267,12 @@ export async function startFileServer(): Promise<number> {
         return reply.code(403).send({ error: 'Not a regular file' });
       }
 
-      // 4. 文件已确认存在且通过句柄校验，再消耗 token（SEC-M1 + PERF-M1）
-      markTokenUsed(token);
+      // 4. 文件已确认存在且通过句柄校验，再消耗 token（SEC-M1 + PERF-M1）。
+      //    原子条件更新：并发请求只有一方能消费成功，另一方拒绝
+      if (!consumeDownloadToken(token)) {
+        await handle.close();
+        return reply.code(401).send({ error: 'TOKEN_USED' });
+      }
 
       // 5. 写访问日志
       db.insertAccessLog({

@@ -165,6 +165,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **下载令牌原子单次消费**：`validateDownloadToken` 的 download_count 检查与
+  `markTokenUsed` 更新之间没有原子性，并发两请求都能通过并各下载一次；
+  现在以条件更新（`WHERE download_count = 0`）闭合竞态，失败方收到 401
+  TOKEN_USED，下载与预览两条路径一致
 - **瞬时故障不再轮换主机身份**：`isStoredIdentityValid` 此前把一切带 HTTP
   状态码的响应（含 5xx/429）判为身份失效，Relay 瞬时故障会清空 token、
   轮换 hostId 并导致已配对客户端全部失联；现在仅 401/403/404 判失效，

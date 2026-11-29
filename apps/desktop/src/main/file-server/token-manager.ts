@@ -85,6 +85,17 @@ export function validateDownloadToken(
   };
 }
 
+/**
+ * 原子消费下载令牌（单次语义）：校验通过后调用。
+ * validateDownloadToken 的 download_count 检查与 markTokenUsed 之间没有
+ * 原子性，并发两请求都能通过并各下载一次；此函数以条件更新闭合竞态，
+ * 返回 false 表示令牌已被并发请求消费，调用方应拒绝本次请求
+ */
+export function consumeDownloadToken(token: string): boolean {
+  const result = db.consumeDownloadToken(token) as { changes: number };
+  return result.changes > 0;
+}
+
 // ===== 标记令牌已使用（更新数据库） =====
 export function markTokenUsed(token: string): void {
   db.markTokenUsed(token);

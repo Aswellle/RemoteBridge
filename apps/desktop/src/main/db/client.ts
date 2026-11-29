@@ -104,6 +104,14 @@ export const db = {
     ).run(token);
   },
 
+  // 原子单次消费：仅当尚未消费（download_count = 0）时才更新成功，
+  // 并发两请求只有其一能拿到 changes > 0
+  consumeDownloadToken: (token: string) => {
+    return sqlite.prepare(
+      'UPDATE download_tokens SET used_at = unixepoch(), download_count = download_count + 1 WHERE token = ? AND download_count = 0'
+    ).run(token);
+  },
+
   cleanExpiredTokens: () => {
     return sqlite.prepare('DELETE FROM download_tokens WHERE expires_at < unixepoch()').run();
   },
