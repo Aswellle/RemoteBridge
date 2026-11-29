@@ -409,7 +409,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
 
       {/* Bottom controls bar */}
       <div
-        className={`absolute bottom-0 left-0 right-0 z-20 bg-linear-to-t/srgb from-black/80 via-black/60 to-transparent pt-10 px-4 pb-3 transition-opacity duration-300 ${showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+        className={`absolute bottom-0 left-0 right-0 z-20 bg-linear-to-t/srgb from-black/80 via-black/60 to-transparent pt-10 px-4 pb-3 transition-opacity duration-300 ${showControls ? 'opacity-100' : 'invisible opacity-0'}`}
         onMouseMove={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
@@ -417,7 +417,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
         {/* Progress bar */}
         <div
           ref={progressBarRef}
-          className="group relative h-2 mb-3 cursor-pointer rounded-full bg-white/25 hover:h-3 transition-all"
+          className="group relative h-2 mb-3 cursor-pointer rounded-full bg-white/25 hover:h-3 transition-[height]"
           onPointerDown={handleProgressPointerDown}
         >
           {/* Buffered */}
@@ -467,7 +467,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
               </button>
               <div
                 ref={volumeBarRef}
-                className="group relative w-20 h-1.5 cursor-pointer rounded-full bg-white/25 hover:h-2.5 transition-all"
+                className="group relative w-20 h-1.5 cursor-pointer rounded-full bg-white/25 hover:h-2.5 transition-[height]"
                 onPointerDown={handleVolumePointerDown}
               >
                 <div

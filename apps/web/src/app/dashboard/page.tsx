@@ -66,7 +66,7 @@ export default function DashboardPage() {
   // 未连接时显示提示
   if (connectionStatus !== 'connected') {
     return (
-      <div className="p-8">
+      <div className="px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         <Skeleton className="h-8 w-40 mb-6" />
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 mb-8">
           {[0, 1, 2, 3].map((i) => (
@@ -95,7 +95,7 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="p-8">
+    <div className="px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
       <h2 className="text-2xl font-semibold mb-6">连接概览</h2>
 
       {/* 统计卡片 */}
@@ -193,7 +193,7 @@ export default function DashboardPage() {
             <Link
               href="/dashboard/files"
               aria-label="浏览文件"
-              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-primary/50 transition-all"
+              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-primary/50 transition-colors"
             >
               <div className="w-10 h-10 rounded-lg bg-primary/20 flex items-center justify-center mb-3 group-hover:bg-primary/30 transition-colors">
                 <FolderOpen className="w-5 h-5 text-primary" />
@@ -207,7 +207,7 @@ export default function DashboardPage() {
             <Link
               href="/dashboard/messages"
               aria-label="发送消息"
-              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-purple-500/50 transition-all"
+              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-purple-500/50 transition-colors"
             >
               <div className="w-10 h-10 rounded-lg bg-purple-600/20 flex items-center justify-center mb-3 group-hover:bg-purple-600/30 transition-colors">
                 <MessageSquare className="w-5 h-5 text-purple-400" />
@@ -221,7 +221,7 @@ export default function DashboardPage() {
             <Link
               href="/dashboard/security"
               aria-label="安全审计"
-              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-indigo-500/50 transition-all"
+              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-indigo-500/50 transition-colors"
             >
               <div className="w-10 h-10 rounded-lg bg-indigo-600/20 flex items-center justify-center mb-3 group-hover:bg-indigo-600/30 transition-colors">
                 <ShieldCheck className="w-5 h-5 text-indigo-400" />

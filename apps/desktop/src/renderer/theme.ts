@@ -4,5 +4,11 @@
 export type Theme = 'light' | 'dark';
 
 export function applyTheme(theme: Theme): void {
-  document.documentElement.classList.toggle('light', theme === 'light');
+  const root = document.documentElement;
+  // 切换瞬间抑制全站过渡，避免所有 transition-colors 同时补间的"扫过"动画
+  root.classList.add('theme-switching');
+  root.classList.toggle('light', theme === 'light');
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => root.classList.remove('theme-switching'));
+  });
 }

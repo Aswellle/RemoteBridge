@@ -15,8 +15,14 @@ export function getSavedTheme(): Theme {
 
 export function applyTheme(theme: Theme): void {
   if (typeof window === 'undefined') return;
-  document.documentElement.classList.toggle('light', theme === 'light');
+  const root = document.documentElement;
+  // 切换瞬间抑制全站过渡，避免所有 transition-colors 同时补间的"扫过"动画
+  root.classList.add('theme-switching');
+  root.classList.toggle('light', theme === 'light');
   localStorage.setItem(STORAGE_KEY, theme);
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => root.classList.remove('theme-switching'));
+  });
 }
 
 export function initTheme(): void {

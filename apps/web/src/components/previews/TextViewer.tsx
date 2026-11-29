@@ -93,7 +93,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
       {/* 工具栏 */}
       {/* P1-08: 大文件分段预览提示 */}
       {isPartial && (
-        <div className="px-4 py-2 bg-yellow-500/10 border-b border-yellow-500/30 text-xs text-yellow-700 dark:text-yellow-400">
+        <div className="px-4 py-2 bg-warning/10 border-b border-warning/30 text-xs text-warning">
           ⚠️ 文件过大，仅显示前 1MB 内容。完整内容请下载后查看。
         </div>
       )}
@@ -129,11 +129,11 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
           </select>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={handleZoomOut} className="p-1 hover:bg-secondary rounded" title="缩小字体">
+          <button onClick={handleZoomOut} className="p-1 hover:bg-secondary rounded" title="缩小字体" aria-label="缩小字体">
             <ZoomOut className="w-4 h-4" />
           </button>
           <span className="text-xs text-muted-foreground">{fontSize}px</span>
-          <button onClick={handleZoomIn} className="p-1 hover:bg-secondary rounded" title="放大字体">
+          <button onClick={handleZoomIn} className="p-1 hover:bg-secondary rounded" title="放大字体" aria-label="放大字体">
             <ZoomIn className="w-4 h-4" />
           </button>
         </div>
@@ -147,7 +147,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
               {Array.from({ length: lineCount }, (_, i) => (
                 <div
                   key={i + 1}
-                  className="text-muted-foreground leading-6"
+                  className="text-muted-foreground"
                   style={{ fontSize: `${fontSize}px`, fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace' }}
                 >
                   {i + 1}
@@ -166,7 +166,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
               tabSize: 2,
             }}
           >
-            <code className="text-foreground leading-6">{content}</code>
+            <code className="text-foreground" style={{ lineHeight: 1.6 }}>{content}</code>
           </pre>
         </div>
       </div>

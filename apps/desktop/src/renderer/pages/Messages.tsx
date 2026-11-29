@@ -241,7 +241,7 @@ export default function MessagesPage() {
       {/* 客户端列表侧边栏 */}
       <aside className="w-56 bg-surface-subtle shrink-0 overflow-y-auto">
         <div className="px-4 py-3">
-          <h3 className="text-sm font-semibold text-foreground">会话列表</h3>
+          <p className="text-sm font-semibold text-foreground">会话列表</p>
         </div>
         {onlineClients.length === 0 ? (
           <div className="px-4 py-6 text-center text-muted-foreground text-sm">
@@ -332,7 +332,7 @@ export default function MessagesPage() {
               type="text"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
-              placeholder={selectedClient ? '输入消息...' : '请先选择一个客户端'}
+              placeholder={selectedClient ? '输入消息…' : '请先选择一个客户端'}
               disabled={!selectedClient}
             />
             <Button
@@ -382,7 +382,7 @@ function MessageBubble({
     return (
       <div className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
         <div
-          className={`max-w-[70%] px-4 py-2.5 rounded-2xl ${
+          className={`max-w-[70%] px-4 py-2.5 rounded-xl ${
             isMe
               ? 'bg-accent-solid text-primary-foreground rounded-br-md'
               : 'bg-surface-raised text-foreground rounded-bl-md'
@@ -392,10 +392,13 @@ function MessageBubble({
             <p className="text-xs text-muted-foreground mb-1">{message.senderLabel}</p>
           )}
           <div className="flex items-center gap-2 min-w-0">
-            <File className="size-5 shrink-0 text-accent-text" aria-hidden="true" />
+            <File
+              className={`size-5 shrink-0 ${isMe ? 'text-primary-foreground' : 'text-accent-text'}`}
+              aria-hidden="true"
+            />
             <div className="min-w-0">
               <p className="text-sm font-medium truncate">{message.content}</p>
-              <p className="text-xs text-muted-foreground">文件传输</p>
+              <p className={`text-xs ${isMe ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>文件传输</p>
             </div>
           </div>
           <p className={`text-xs mt-1 ${isMe ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>
@@ -409,7 +412,7 @@ function MessageBubble({
   return (
     <div className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
       <div
-        className={`max-w-[70%] px-4 py-2.5 rounded-2xl ${
+        className={`max-w-[70%] px-4 py-2.5 rounded-xl ${
           isMe
             ? 'bg-accent-solid text-primary-foreground rounded-br-md'
             : 'bg-surface-raised text-foreground rounded-bl-md'

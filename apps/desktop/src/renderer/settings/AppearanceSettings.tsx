@@ -30,7 +30,7 @@ export function AppearanceSettings({ theme, onThemeChange }: AppearanceSettingsP
       <Section title="主题">
         <div
           className="inline-flex rounded-sm bg-surface-subtle p-0.5"
-          role="tablist"
+          role="radiogroup"
           aria-label="主题选择"
         >
           {options.map((opt) => {
@@ -38,8 +38,8 @@ export function AppearanceSettings({ theme, onThemeChange }: AppearanceSettingsP
             return (
               <button
                 key={opt.value}
-                role="tab"
-                aria-selected={isActive}
+                role="radio"
+                aria-checked={isActive}
                 onClick={() => onThemeChange(opt.value)}
                 className={
                   'inline-flex items-center gap-2 rounded-sm px-4 py-2 text-sm transition-colors duration-120 ' +

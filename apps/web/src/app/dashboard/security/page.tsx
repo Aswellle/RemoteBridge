@@ -119,17 +119,18 @@ export default function SecurityPage() {
   }
 
   return (
-    <div className="p-6">
+    <div className="px-4 sm:px-6 lg:px-8 py-6">
       <h2 className="text-2xl font-semibold mb-6">安全审计日志</h2>
 
       {/* 筛选栏 */}
     <div className="bg-card rounded-lg p-5 mb-6 flex flex-wrap gap-4 items-center">
         <div>
-          <label className="text-sm text-muted-foreground mr-2">事件类型:</label>
+          <label htmlFor="filter-event-type" className="text-sm text-muted-foreground mr-2">事件类型：</label>
           <select
+            id="filter-event-type"
             value={filterEventType}
             onChange={(e) => setFilterEventType(e.target.value)}
-            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-sm"
+            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-base sm:text-sm"
           >
             <option value="">全部</option>
             {Object.entries(EVENT_TYPE_LABELS).map(([value, label]) => (
@@ -139,13 +140,14 @@ export default function SecurityPage() {
         </div>
 
         <div>
-          <label className="text-sm text-muted-foreground mr-2">客户端 ID:</label>
+          <label htmlFor="filter-client-id" className="text-sm text-muted-foreground mr-2">客户端 ID：</label>
           <input
+            id="filter-client-id"
             type="text"
             value={filterClientId}
             onChange={(e) => setFilterClientId(e.target.value)}
             placeholder="筛选客户端"
-            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-sm w-48"
+            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-base sm:text-sm w-48"
           />
         </div>
         <button
@@ -155,7 +157,7 @@ export default function SecurityPage() {
           刷新
         </button>
 
-        <span className="text-sm text-muted-foreground ml-auto">
+        <span className="text-sm text-muted-foreground ml-auto tabular-nums">
           共 {total} 条记录
         </span>
       </div>
@@ -173,7 +175,7 @@ export default function SecurityPage() {
         {loading ? (
           <div className="flex items-center justify-center py-12">
             <Loader2 className="animate-spin h-8 w-8 text-primary mr-3" />
-            <span className="text-muted-foreground">加载中...</span>
+            <span className="text-muted-foreground">加载中…</span>
           </div>
         ) : logs.length === 0 ? (
           <div className="text-center text-muted-foreground py-12">
@@ -228,7 +230,7 @@ export default function SecurityPage() {
       {/* 分页控件 */}
       {totalPages > 1 && (
         <div className="flex items-center justify-between mt-4">
-          <span className="text-sm text-muted-foreground">
+          <span className="text-sm text-muted-foreground tabular-nums">
             第 {page} / {totalPages} 页
           </span>
           <div className="flex items-center gap-2">

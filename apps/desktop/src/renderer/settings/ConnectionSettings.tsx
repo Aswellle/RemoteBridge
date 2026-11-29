@@ -6,7 +6,7 @@
  * - Connection status block (只读)
  * - 显式保存模式: 修改后显示 [Discard] [Save] footer
  */
-import { Section, Input, StatusDot, Button } from '../components/ui';
+import { Section, Input, StatusDot } from '../components/ui';
 import { Plug, ArrowRight } from 'lucide-react';
 import type { LocalRelayState } from './types';
 
@@ -18,12 +18,8 @@ export interface ConnectionSettingsProps {
   lrStatus: LocalRelayState;
   lrPort: number;
   configUrlPointsToLocal: boolean;
-  hasDraft: boolean;
-  isSaving: boolean;
   saveStatus: 'idle' | 'success' | 'error';
   statusMessage: string;
-  onSave: () => void;
-  onDiscard: () => void;
   onFillLocal: () => void;
 }
 
@@ -42,12 +38,8 @@ export function ConnectionSettings({
   lrStatus,
   lrPort,
   configUrlPointsToLocal,
-  hasDraft,
-  isSaving,
   saveStatus,
   statusMessage,
-  onSave,
-  onDiscard,
   onFillLocal,
 }: ConnectionSettingsProps) {
   return (
@@ -60,8 +52,9 @@ export function ConnectionSettings({
       <Section title="Relay 服务器">
         <div className="space-y-3">
           <div>
-            <label className="mb-1 block text-xs text-muted-foreground">服务器地址</label>
+            <label htmlFor="relay-url" className="mb-1 block text-xs text-muted-foreground">服务器地址</label>
             <Input
+              id="relay-url"
               value={relayUrl}
               onChange={(e) => onRelayUrlChange(e.target.value)}
               placeholder="wss://example.com/ws"
@@ -69,8 +62,9 @@ export function ConnectionSettings({
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs text-muted-foreground">API 端点</label>
+            <label htmlFor="relay-api-url" className="mb-1 block text-xs text-muted-foreground">API 端点</label>
             <Input
+              id="relay-api-url"
               value={relayApiUrl}
               onChange={(e) => onRelayApiUrlChange(e.target.value)}
               placeholder="https://example.com/api/v1"
@@ -112,18 +106,10 @@ export function ConnectionSettings({
         <p className="mt-3 text-sm text-success">{statusMessage || '已保存'}</p>
       )}
       {saveStatus === 'error' && (
-        <p className="mt-3 text-sm text-destructive">{statusMessage || '保存失败'}</p>
+        <p className="mt-3 text-sm text-danger-text">{statusMessage || '保存失败'}</p>
       )}
 
-      {/* 操作按钮 */}
-      {hasDraft && (
-        <div className="mt-4 flex items-center gap-2">
-          <Button variant="ghost" onClick={onDiscard}>丢弃</Button>
-          <Button variant="primary" onClick={onSave} disabled={isSaving}>
-            {isSaving ? '保存中...' : '保存'}
-          </Button>
-        </div>
-      )}
+      {/* 保存/丢弃由 SettingsShell 的 sticky footer 承载，避免双套主按钮同屏 */}
     </div>
   );
 }

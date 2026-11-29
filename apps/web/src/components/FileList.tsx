@@ -137,7 +137,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
       <div className="text-center py-12 text-muted-foreground">
         <FolderOpen className="w-10 h-10 mx-auto mb-2 text-muted-foreground" />
         <p>此目录为空</p>
-        <p className="text-sm mt-1 text-muted-foreground">将文件拖放到此目录或从主机端添加</p>
+        <p className="text-sm mt-1 text-muted-foreground">在主机端向共享目录添加文件后刷新此处</p>
       </div>
     );
   }
@@ -145,7 +145,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
   return (
     <div className="[&>*+*]:border-t [&>*+*]:border-border" role="list">
       {/* 搜索 / 类型筛选 / 排序 */}
-      <div className="flex flex-col sm:flex-row gap-2 px-4 md:px-6 py-3 bg-card/60">
+      <div className="flex flex-col sm:flex-row gap-3 px-4 md:px-6 py-3 bg-card/60">
         <div className="relative flex-1 min-w-0">
           <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
@@ -154,14 +154,14 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
             onChange={(e) => changeQuery(e.target.value)}
             placeholder="搜索当前目录"
             aria-label="搜索当前目录"
-            className="w-full pl-8 pr-3 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
+            className="w-full pl-8 pr-3 py-1.5 text-base sm:text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
           />
         </div>
         <select
           value={typeFilter}
           onChange={(e) => changeTypeFilter(e.target.value as FileTypeFilter)}
           aria-label="按类型筛选"
-          className="px-2 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
+          className="px-2 py-1.5 text-base sm:text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
         >
           <option value="all">全部类型</option>
           <option value="folders">文件夹</option>
@@ -174,7 +174,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
           value={`${sortKey}:${sortDir}`}
           onChange={(e) => changeSort(e.target.value)}
           aria-label="排序方式"
-          className="px-2 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
+          className="px-2 py-1.5 text-base sm:text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
         >
           <option value="name:asc">名称 A→Z</option>
           <option value="name:desc">名称 Z→A</option>
@@ -253,7 +253,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
 
           {paged.totalPages > 1 && (
             <div className="flex items-center justify-between px-4 md:px-6 py-3 text-sm text-muted-foreground">
-              <span>共 {visibleEntries.length} 项 · 第 {paged.page + 1}/{paged.totalPages} 页</span>
+              <span className="tabular-nums">共 {visibleEntries.length} 项 · 第 {paged.page + 1}/{paged.totalPages} 页</span>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setPage(paged.page - 1)}
@@ -329,12 +329,8 @@ function FileRow({
   };
   return (
     <div
-      className="grid grid-cols-12 gap-4 px-4 md:px-6 py-3 md:py-4 hover:bg-secondary/50 focus-visible:bg-secondary/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset cursor-pointer transition-colors items-center min-h-[44px]"
+      className="grid grid-cols-12 gap-4 px-4 md:px-6 py-3 md:py-4 hover:bg-secondary/50 transition-colors items-center min-h-[44px]"
       onClick={handleClick}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleClick(); } }}
-      aria-label={isDir ? `文件夹: ${entry.name}` : `文件: ${entry.name}${entry.size ? `, ${formatFileSize(entry.size)}` : ''}`}
     >
       {/* 名称 */}
       <div className={`${isRootView ? 'col-span-11 md:col-span-5' : 'col-span-11 md:col-span-6'} flex items-center min-w-0`}>
@@ -352,10 +348,20 @@ function FileRow({
         ) : (
           <span className="w-4 mr-2 shrink-0" aria-hidden="true" />
         )}
-        <IconComponent className={`w-5 h-5 mr-3 shrink-0 ${iconColor}`} />
-        <span className={`truncate ${isDir ? 'text-primary hover:underline' : 'text-foreground'}`}>
+        <IconComponent className={`w-5 h-5 mr-3 shrink-0 ${iconColor}`} aria-hidden="true" />
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            handleClick();
+          }}
+          className={`truncate text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded ${
+            isDir ? 'text-primary hover:underline' : 'text-foreground'
+          }`}
+          title={entry.name}
+        >
           {entry.name}
-        </span>
+        </button>
       </div>
 
       {/* 权限徽章（仅白名单根列表）- 桌面端 */}

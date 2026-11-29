@@ -22,12 +22,22 @@ const statusClasses: Record<Status, string> = {
   error: 'bg-destructive',
 };
 
+
+const STATUS_LABELS: Record<string, string> = {
+  online: '在线',
+  offline: '离线',
+  connecting: '连接中',
+  warning: '警告',
+  error: '错误',
+};
+
+
 export function StatusDot({ status, label, className = '' }: StatusDotProps) {
   return (
     <span
       className={'inline-flex items-center gap-1.5 ' + (className || '')}
       role="status"
-      aria-label={label || status}
+      aria-label={label || STATUS_LABELS[status]}
     >
       <span
         className={

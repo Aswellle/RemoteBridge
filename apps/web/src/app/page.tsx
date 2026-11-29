@@ -35,8 +35,8 @@ export default function HomePage() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const reason = new URLSearchParams(window.location.search).get('reason');
-    if (reason === 'revoked') toast.error('会话已被主机吊销', { description: '请在主机端重新生成连接码' });
-    else if (reason === 'expired') toast.error('会话已过期', { description: '请重新输入连接码' });
+    if (reason === 'revoked') toast.error('会话已被主机吊销', { description: '请在主机端重新生成连接码', duration: Infinity });
+    else if (reason === 'expired') toast.error('会话已过期', { description: '请重新输入连接码', duration: Infinity });
     if (reason) window.history.replaceState(null, '', '/');
   }, []);
 
@@ -108,7 +108,7 @@ export default function HomePage() {
               <motion.button
                 key={entry.hostId}
                 onClick={() => handleQuickConnect(entry)}
-                className="w-full flex items-center gap-3 p-3 bg-background/60 hover:bg-secondary/80 border border-border/50 hover:border-primary/40 rounded-xl transition-all group text-left"
+                className="w-full flex items-center gap-3 p-3 bg-background/60 hover:bg-secondary/80 border border-border/50 hover:border-primary/40 rounded-xl transition-colors group text-left"
                 whileHover={{ x: 2 }}
                 transition={{ type: 'spring', stiffness: 400, damping: 30 }}
               >
@@ -166,8 +166,9 @@ export default function HomePage() {
             <form onSubmit={handleSubmit} className="space-y-5">
               {/* PIN 输入框 */}
               <div>
-                <label className="block text-sm font-medium text-foreground mb-2">连接码</label>
+                <label htmlFor="pin-input" className="block text-sm font-medium text-foreground mb-2">连接码</label>
                 <input
+                  id="pin-input"
                   type="text"
                   value={formatPin(pin)}
                   onChange={handlePinChange}
@@ -182,8 +183,9 @@ export default function HomePage() {
 
               {/* 设备标签 */}
               <div>
-                <label className="block text-sm font-medium text-foreground mb-2">本设备名称</label>
+                <label htmlFor="client-label-input" className="block text-sm font-medium text-foreground mb-2">本设备名称</label>
                 <input
+                  id="client-label-input"
                   type="text"
                   value={clientLabel}
                   onChange={(e) => setClientLabel(e.target.value)}
@@ -196,10 +198,10 @@ export default function HomePage() {
               <button
                 type="submit"
                 disabled={connectionStatus === 'connecting' || pin.length !== 8}
-                className="w-full py-3 bg-primary hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-colors flex items-center justify-center"
+                className="w-full py-3 bg-primary hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-[background-color,transform] active:scale-[0.96] flex items-center justify-center"
               >
                 {connectionStatus === 'connecting' ? (
-                  <><Loader2 className="animate-spin -ml-1 mr-2 h-5 w-5" />连接中...</>
+                  <><Loader2 className="animate-spin -ml-1 mr-2 h-5 w-5" />连接中…</>
                 ) : '连接'}
               </button>
             </form>

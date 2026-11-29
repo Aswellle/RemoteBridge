@@ -96,7 +96,7 @@ function UpdateBanner({
           aria-valuemax={100}
         >
           <div
-            className="h-full rounded-full bg-accent-solid transition-all duration-300"
+            className="h-full rounded-full bg-accent-solid transition-[width] duration-300"
             style={{ width: `${Math.min(status.percent, 100)}%` }}
           />
         </div>
@@ -133,7 +133,7 @@ function UpdateBanner({
 // ===== Skeleton 组件 =====
 function Skeleton({ className = '' }: { className?: string }) {
   return (
-    <div className={`animate-pulse bg-secondary rounded ${className}`} />
+    <div className={`animate-pulse bg-secondary rounded-xs ${className}`} />
   );
 }
 
@@ -154,8 +154,6 @@ function NavButton({
   return (
     <button
       onClick={onClick}
-      role="tab"
-      aria-selected={active}
       aria-current={active ? 'page' : undefined}
       className={`relative flex items-center w-full px-4 py-3 transition-colors ${
         active
@@ -170,7 +168,7 @@ function NavButton({
       <span className="mr-3 shrink-0">{icon}</span>
       <span className="text-sm font-medium">{label}</span>
       {badge !== undefined && badge > 0 && (
-        <span className="ml-auto bg-destructive text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
+        <span className="ml-auto bg-destructive text-white text-xs font-bold rounded-full min-w-5 px-1 h-5 flex items-center justify-center">
           {badge > 99 ? '99+' : badge}
         </span>
       )}
@@ -576,7 +574,7 @@ export default function App() {
         </div>
 
         {/* 导航 */}
-        <nav className="flex-1 mt-2" aria-label="主导航" role="tablist">
+        <nav className="flex-1 mt-2" aria-label="主导航">
           {isLoading ? (
             // 导航骨架屏
             <div className="space-y-2 px-4 py-2">
@@ -702,7 +700,7 @@ export default function App() {
                   <div className="grid gap-x-10 gap-y-6 md:grid-cols-2">
                   {/* ── 连接 ── */}
                   <section>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
                       连接
                     </h3>
                     <DataList className="mt-3">
@@ -770,7 +768,7 @@ export default function App() {
 
                   {/* ── 客户端 ── */}
                   <section>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
                       客户端
                     </h3>
                     <DataList className="mt-3">
@@ -788,7 +786,7 @@ export default function App() {
 
                   {/* ── 版本 ── */}
                   <section>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
                       版本
                     </h3>
                     <DataList className="mt-3">
@@ -815,7 +813,7 @@ export default function App() {
 
                   {/* ── 本机 ── */}
                   <section>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
                       本机
                     </h3>
                     <DataList className="mt-3">
@@ -843,7 +841,7 @@ export default function App() {
                     {connectionStatus === 'idle' && (
                       <button
                         onClick={handleRegister}
-                        className="h-10 px-5 bg-accent-solid hover:brightness-110 active:scale-[0.96] rounded-sm text-sm font-medium text-primary-foreground transition-all"
+                        className="h-10 px-5 bg-accent-solid hover:brightness-110 active:scale-[0.96] rounded-sm text-sm font-medium text-primary-foreground transition-[filter,transform]"
                       >
                         连接到 Relay 服务器
                       </button>
@@ -886,28 +884,28 @@ export default function App() {
 
                     <button
                       onClick={handleGeneratePin}
-                      className="h-10 px-5 bg-accent-solid hover:brightness-110 active:scale-[0.96] rounded-sm text-sm font-medium text-primary-foreground transition-all"
+                      className="h-10 px-5 bg-accent-solid hover:brightness-110 active:scale-[0.96] rounded-sm text-sm font-medium text-primary-foreground transition-[filter,transform]"
                     >
                       生成连接码
                     </button>
 
                     {pinError && (
-                      <div className="mt-3 flex items-center gap-2 text-sm text-destructive">
+                      <div className="mt-3 flex items-center gap-2 text-sm text-danger-text">
                         <AlertCircle className="w-4 h-4 shrink-0" />
                         <span>{pinError}</span>
                       </div>
                     )}
 
                     {generatedPin && (
-                      <div ref={pinDisplayRef} className="mt-5 rounded-xl overflow-hidden border border-success/40 bg-success/5">
+                      <div ref={pinDisplayRef} className="mt-5 rounded-sm overflow-hidden border border-success/40 bg-success/5">
                         {/* 状态栏 */}
                         <div className="flex items-center justify-between px-4 py-2.5 bg-success/10 border-b border-success/20">
-                          <div className="flex items-center gap-1.5 text-success text-xs font-semibold uppercase tracking-wide">
+                          <div className="flex items-center gap-1.5 text-success text-xs font-semibold tracking-wide">
                             <span className="w-1.5 h-1.5 rounded-full bg-success inline-block animate-pulse" />
                             连接码已就绪
                           </div>
                           {pinTimeLeft !== null && (
-                            <span className={`text-xs font-mono tabular-nums ${pinTimeLeft <= 60 ? 'text-destructive font-semibold' : 'text-muted-foreground'}`}>
+                            <span className={`text-xs font-mono tabular-nums ${pinTimeLeft <= 60 ? 'text-danger-text font-semibold' : 'text-muted-foreground'}`}>
                               {pinTimeLeft <= 60
                                 ? `即将失效 ${pinTimeLeft}s`
                                 : `${Math.floor(pinTimeLeft / 60)}:${String(pinTimeLeft % 60).padStart(2, '0')} 后失效`}
@@ -928,7 +926,7 @@ export default function App() {
                           </div>
                           <button
                             onClick={handleCopyPin}
-                            className={`inline-flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium transition-all ${
+                            className={`inline-flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium transition-colors ${
                               copiedPin
                                 ? 'bg-success text-white'
                                 : 'bg-success/15 hover:bg-success/25 text-success border border-success/30'
@@ -956,7 +954,7 @@ export default function App() {
                 {directories.length > 0 && (
                   <button
                     onClick={handleClearAllDirectories}
-                    className="flex items-center gap-2 px-4 py-2.5 border border-destructive/50 hover:border-destructive/70 hover:bg-surface-danger/15 text-destructive rounded-lg transition-colors text-sm font-medium active:scale-[0.96]"
+                    className="flex items-center gap-2 px-4 py-2.5 border border-destructive/50 hover:border-destructive/70 hover:bg-surface-danger/15 text-danger-text rounded-lg transition-colors text-sm font-medium active:scale-[0.96]"
                   >
                     {Icons.trash}
                     清空目录
@@ -1005,7 +1003,7 @@ export default function App() {
                 {directories.map((dir: any) => (
                   <div
                     key={dir.id}
-                    className="bg-surface-raised rounded-lg p-4 flex items-center justify-between hover:bg-surface-hover transition-colors"
+                    className="bg-surface-raised rounded-lg p-4 flex items-center justify-between"
                   >
                     <div className="flex items-center gap-4 min-w-0 flex-1">
                       {/* 目录图标 */}
@@ -1020,7 +1018,7 @@ export default function App() {
                               type="text"
                               value={aliasValue}
                               onChange={(e) => setAliasValue(e.target.value)}
-                              placeholder="输入别名..."
+                              placeholder="输入别名…"
                               className="h-8 px-2.5 bg-surface-subtle border border-transparent rounded-sm text-xs w-48 focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
                               autoFocus
                               onKeyDown={(e) => {
@@ -1099,7 +1097,34 @@ export default function App() {
       {showFirstLaunchModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs"
           onClick={(e) => { if (e.target === e.currentTarget) handleCloseFirstLaunchModal(false); }}>
-          <div ref={firstLaunchDialogRef} role="dialog" aria-modal="true" aria-labelledby="first-launch-title" className="bg-card rounded-2xl shadow-2xl border border-border p-8 w-full max-w-md mx-4">
+          <div
+            ref={firstLaunchDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="first-launch-title"
+            className="bg-card rounded-xl shadow-2xl border border-border p-8 w-full max-w-md mx-4"
+            onKeyDown={(event) => {
+              // 焦点圈闭：role=dialog + aria-modal 宣告了模态，Tab 不应逃到背景
+              if (event.key !== 'Tab') return;
+              const container = firstLaunchDialogRef.current;
+              if (!container) return;
+              const focusable = Array.from(
+                container.querySelectorAll<HTMLElement>(
+                  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+                ),
+              ).filter((el) => el.offsetParent !== null);
+              if (focusable.length === 0) return;
+              const first = focusable[0];
+              const last = focusable[focusable.length - 1];
+              if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+              } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+              }
+            }}
+          >
             <h2 id="first-launch-title" className="text-xl font-bold mb-1">欢迎使用 RemoteBridge</h2>
             <p className="text-sm text-muted-foreground mb-6">
               正在为您自动启动本地中继服务器，完成后即可生成连接码供网页端使用。
@@ -1110,7 +1135,7 @@ export default function App() {
               {(lrStatus === 'stopped' || lrStatus === 'starting') && (
                 <>
                   <Loader2 className="w-5 h-5 text-primary animate-spin shrink-0" />
-                  <span className="text-sm">正在启动本地中继服务器...</span>
+                  <span className="text-sm">正在启动本地中继服务器…</span>
                 </>
               )}
               {lrStatus === 'running' && (
@@ -1123,8 +1148,8 @@ export default function App() {
               )}
               {lrStatus === 'error' && (
                 <>
-                  <AlertCircle className="w-5 h-5 text-destructive shrink-0" />
-                  <span className="text-sm text-destructive">启动遇到问题，可在设置中手动启动</span>
+                  <AlertCircle className="w-5 h-5 text-danger-text shrink-0" />
+                  <span className="text-sm text-danger-text">启动遇到问题，可在设置中手动启动</span>
                 </>
               )}
             </div>

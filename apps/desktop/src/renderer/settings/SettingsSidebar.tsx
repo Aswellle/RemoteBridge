@@ -30,9 +30,9 @@ export function SettingsSidebar({ active, onChange }: SettingsSidebarProps) {
     <aside
       className="w-56 shrink-0 flex flex-col gap-0.5 py-4"
       aria-label="设置导航"
-      role="tablist"
     >
-      <div className="px-4 pb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground/60">
+      {/* 中文标签不需要 uppercase（对中文是 no-op）；60% 透明在暗色下约 2.3:1 */}
+      <div className="px-4 pb-2 text-xs font-medium tracking-wider text-muted-foreground/80">
         设置
       </div>
       {NAV_ITEMS.map((item) => {
@@ -40,8 +40,6 @@ export function SettingsSidebar({ active, onChange }: SettingsSidebarProps) {
         return (
           <button
             key={item.id}
-            role="tab"
-            aria-selected={isActive}
             aria-current={isActive ? 'page' : undefined}
             onClick={() => onChange(item.id)}
             className={

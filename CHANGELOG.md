@@ -165,6 +165,54 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **文件列表行与模态框的可访问性收尾**：文件列表行此前是
+  `role="button"` 且内部嵌 checkbox（ARIA 规范禁止 role=button 后代含
+  可聚焦控件），改为行容器只承担鼠标点击、名称本体是真实 button（原生
+  Enter/Space）；首启模态宣告 aria-modal 但焦点可 Tab 逃出，补焦点圈闭；
+  会话吊销/过期这类需用户操作的错误 toast 改为常驻（自动消失等于丢失
+  信息）
+- **文案与视觉细节**：空目录文案此前承诺了不存在的拖放交互（全库无
+  onDrop），改为「在主机端添加后刷新」；主题切换按钮文案此前显示当前态
+  （深色时显示「深色模式」，易被当作动作提示），改为描述目标状态
+  「切换到浅色/深色模式」；断开确认按钮由泛化的「确认」改为重复后果
+  「断开并返回连接页」；桌面客户端活动日志的英文枚举（LIST_DIR/DOWNLOAD）
+  改为中文（与安全日志的中文事件标签词汇一致）；两端省略号统一为「…」、
+  传输中心剩余时间单位由 s/m/h 改为秒/分（与下载面板一致）；预览器翻页
+  用旋转的 ChevronUp 伪装左右箭头，改为 ChevronLeft/Right；视频控件隐藏
+  时仍可 Tab 聚焦，改 invisible；桌面气泡/首启模态/骨架屏走圆角令牌，
+  PIN 面板改同心小圆角；landing 连接按钮补按压 scale(0.96)
+- **可访问性修复**：移动端导航抽屉此前只有遮罩点击可关（键盘用户打开后
+  焦点在背景漫游、Escape 无响应），补焦点移入/归还、Escape 关闭、
+  aria-modal/aria-expanded/aria-controls 与中文可访问名；两处导航与设置
+  侧栏的 `role="tablist"`/`role="tab"` 是空壳（无 tabpanel、无 roving
+  tabindex、方向键无响应），按「坏 ARIA 不如无 ARIA」改为导航语义
+  （aria-current="page"）；主题选择器改 radiogroup/radio + aria-checked；
+  预览器与传输中心图标按钮补 aria-label（title 不是可靠可访问名）；
+  传输中心过滤按钮补 aria-pressed、进度条补 progressbar 语义；landing
+  与安全日志筛选的 label 补 htmlFor/id；Toast 关闭按钮补可访问名并将
+  命中区提到 ≥24px；Messages 侧栏标题造成 h1→h3→h2 倒挂，降为非标题；
+  StatusDot 无 label 时的播报改中文状态词；SheetViewer 焦点环 1px → 2px
+  （全站基准）；中文标签上无意义的 uppercase 移除
+- **主题切换与配色一致性**：两端 `dark:` 变体此前未绑定应用的主题机制
+  （跟随 OS 媒体查询，而主题由 `.light` 类切换）：应用选浅色 + 系统深色时
+  深色样式落在浅底上；补 `@custom-variant dark (&:where(:not(.light) *))`
+  使 dark: 全局跟随应用主题，同时把三处 `dark:` 直写色改为语义 warning
+  令牌。主题切换时给 `<html>` 加 `theme-switching` 抑制全站过渡（避免所有
+  transition-colors 同时补间的"扫过"动画，双 rAF 后移除）。桌面端：活动
+  日志 Badge 的原生调色板 12px 文本 2.4-4.2:1 → 亮色 700 档/dark 400 档；
+  Toast 错误边框 `border-danger`（该令牌不存在，类被静默丢弃）→
+  `border-destructive`；错误文字统一 `text-danger-text`（destructive 落在
+  card 与 10% 红底上仅 ≈3.7-4.0:1）；file 气泡自己发送侧图标/副标题在
+  accent 底上 ≈1.5:1 → 亮色前景
+- **布局修复（web + desktop）**：移动端汉堡按钮此前覆盖各页页首标题
+  （固定定位未与内容让位协商），主内容区加 `pt-14 lg:pt-0`；四套页面容器
+  内边距统一为 `px-4 sm:px-6 lg:px-8 py-6 sm:py-8`；传输中心高度 100vh →
+  100dvh（移动端地址栏伸缩时取消/重试按钮可能被裁剪）；桌面端 Clients
+  表格改横向滚动（overflow-hidden 会裁掉行内操作按钮）；连接页删除与
+  sticky footer 重复的内联保存按钮组（双套主按钮同屏）；目录行与活动
+  日志行去掉非交互容器的 hover 高亮（假示能）；未读徽标 99+ 溢出改
+  min-w + padding；文件列表相邻控件间距 8 → 12px；面包屑命中区补到
+  ≥24px
 - **zustand 整店订阅改按字段选择器**：8 个页面/组件此前 `useAppStore()`
   无 selector 整店订阅——下载进度每 200ms 一次更新会让仪表盘布局树、
   消息页 500 条气泡列表等全部组件整体重渲染，传输活跃时页面持续空转；

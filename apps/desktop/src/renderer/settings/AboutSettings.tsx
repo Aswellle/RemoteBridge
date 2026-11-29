@@ -172,7 +172,7 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-surface-subtle">
                   <div
-                    className="h-full rounded-full bg-accent-solid transition-all duration-200"
+                    className="h-full rounded-full bg-accent-solid transition-[width] duration-200"
                     style={{ width: `${Math.min(status.percent, 100)}%` }}
                   />
                 </div>

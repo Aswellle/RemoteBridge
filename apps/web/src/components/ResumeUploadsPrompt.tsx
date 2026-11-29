@@ -47,7 +47,7 @@ export function ResumeUploadsPrompt() {
   };
 
   return (
-    <div className="border-b border-border bg-amber-50/60 dark:bg-amber-950/20 px-4 py-3">
+    <div className="border-b border-border bg-warning/10 px-4 py-3">
       <div className="flex items-start gap-2">
         <RotateCcw className="w-4 h-4 mt-0.5 text-amber-600 shrink-0" />
         <div className="flex-1 min-w-0">

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -164,7 +164,7 @@ function SidebarContent({
                 onClick={onReturnToConnect}
                 className="flex-1 px-2 py-1.5 text-xs rounded-lg bg-primary hover:bg-primary/90 text-white transition-colors"
               >
-                确认
+                断开并返回连接页
               </button>
             </div>
           </div>
@@ -196,6 +196,27 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   );
   const { connect: wsConnect, disconnect: wsDisconnect } = useWebSocket();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const hamburgerRef = useRef<HTMLButtonElement | null>(null);
+  const drawerRef = useRef<HTMLElement | null>(null);
+
+  // 移动端抽屉的键盘可达性：打开时移焦进抽屉、Escape 关闭、
+  // 关闭后把焦点返还给汉堡按钮（此前仅遮罩点击可关）
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    drawerRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setSidebarOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      (previouslyFocused ?? hamburgerRef.current)?.focus?.();
+    };
+  }, [sidebarOpen]);
 
   // 应用持久化主题（设置页切换时即时生效，这里保证刷新/直达不丢）
   useEffect(() => {
@@ -245,8 +266,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       {/* Mobile hamburger */}
       <div className="lg:hidden fixed top-0 left-0 z-40 p-3">
         <button
+          ref={hamburgerRef}
           onClick={() => setSidebarOpen(true)}
-          aria-label="Toggle navigation"
+          aria-label="打开导航菜单"
+          aria-expanded={sidebarOpen}
+          aria-controls="mobile-nav-drawer"
           className="p-2 rounded-lg bg-card border border-border text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
         >
           <Menu className="w-5 h-5" />
@@ -267,9 +291,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             />
             {/* Slide-in sidebar */}
             <motion.aside
-              className="fixed inset-y-0 left-0 z-50 w-64 bg-card border-r border-border flex flex-col lg:hidden"
+              id="mobile-nav-drawer"
+              ref={drawerRef}
+              tabIndex={-1}
+              className="fixed inset-y-0 left-0 z-50 w-64 bg-card border-r border-border flex flex-col lg:hidden outline-hidden"
               role="dialog"
-              aria-label="Navigation menu"
+              aria-modal="true"
+              aria-label="导航菜单"
               initial={{ x: '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
@@ -291,7 +319,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </AnimatePresence>
 
       {/* 主内容区 */}
-      <main className="flex-1 min-w-0 overflow-auto">
+      <main className="flex-1 min-w-0 overflow-auto pt-14 lg:pt-0">
         <ResumeUploadsPrompt />
         {children}
       </main>

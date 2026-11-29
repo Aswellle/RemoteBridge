@@ -123,6 +123,7 @@ export default function TransferCenter() {
           <button
             key={tab.key}
             onClick={() => setActiveTab(tab.key)}
+            aria-pressed={activeTab === tab.key}
             className={`px-3 py-1 text-xs rounded-full transition-colors whitespace-nowrap ${
               activeTab === tab.key
                 ? 'bg-primary text-white'
@@ -210,6 +211,7 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
                   onClick={onCancel}
                   className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-destructive transition-colors"
                   title="取消"
+                  aria-label={`取消 ${transfer.fileName} 的传输`}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -220,6 +222,7 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
                   onClick={onRetry}
                   className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-primary transition-colors"
                   title="重试"
+                  aria-label={`重试 ${transfer.fileName} 的传输`}
                 >
                   <RotateCcw className="w-4 h-4" />
                 </button>
@@ -233,17 +236,24 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
           {/* Progress bar */}
           {isActive && (
             <div className="mt-2">
-              <div className="h-1.5 bg-secondary rounded-full overflow-hidden">
+              <div
+                className="h-1.5 bg-secondary rounded-full overflow-hidden"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={transfer.progress}
+                aria-label={`${transfer.fileName} 传输进度`}
+              >
                 <div
-                  className={`h-full rounded-full transition-all duration-300 ${isPaused ? 'bg-amber-500' : 'bg-primary'}`}
+                  className={`h-full rounded-full transition-[width,background-color] duration-300 ${isPaused ? 'bg-amber-500' : 'bg-primary'}`}
                   style={{ width: `${transfer.progress}%` }}
                 />
               </div>
               <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
                 <span>
-                  {formatFileSize(transfer.transferredBytes)} / {formatFileSize(transfer.fileSize)}
+                  <span className="tabular-nums">{formatFileSize(transfer.transferredBytes)} / {formatFileSize(transfer.fileSize)}</span>
                 </span>
-                <span className="flex items-center gap-2">
+                <span className="flex items-center gap-2 tabular-nums">
                   {isPaused && <span className="text-amber-600">等待重连</span>}
                   {transfer.speed > 0 && <span>{formatSpeed(transfer.speed)}</span>}
                   {transfer.eta > 0 && transfer.eta < 3600 && (
@@ -282,8 +292,9 @@ function formatSpeed(bytesPerSecond: number): string {
   return `${Math.round(bytesPerSecond)} B/s`;
 }
 
+// 与 DownloadPanel 的中文表述一致（s/m/h 英文缩写与全站中文单位混用）
 function formatEta(seconds: number): string {
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
-  return `${Math.round(seconds / 3600)}h`;
+  if (seconds < 60) return `${Math.round(seconds)}秒`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)}分`;
+  return `${Math.round(seconds / 3600)}时`;
 }

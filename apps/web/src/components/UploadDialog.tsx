@@ -282,7 +282,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
                 id="upload-target"
                 value={targetChoice}
                 onChange={(event) => setTargetChoice(event.target.value as 'auto' | UploadCategory)}
-                className="w-full px-3 py-2 bg-card border border-border rounded-lg text-sm text-foreground focus:outline-hidden focus:ring-2 focus:ring-ring"
+                className="w-full px-3 py-2 bg-card border border-border rounded-lg text-base sm:text-sm text-foreground focus:outline-hidden focus:ring-2 focus:ring-ring"
               >
                 <option value="auto">按文件类型自动分类</option>
                 {targets.map((target) => (

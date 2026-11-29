@@ -60,7 +60,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="p-6 max-w-2xl">
+    <div className="px-4 sm:px-6 lg:px-8 py-6 max-w-2xl">
       <h1 className="text-2xl font-semibold text-foreground mb-6 flex items-center gap-2">
         <SettingsIcon className="w-6 h-6 text-muted-foreground" />
         设置
@@ -157,13 +157,13 @@ export default function SettingsPage() {
             >
               {theme === 'dark' ? (
                 <>
-                  <Moon className="w-4 h-4" />
-                  深色模式
+                  <Sun className="w-4 h-4" />
+                  切换到浅色模式
                 </>
               ) : (
                 <>
-                  <Sun className="w-4 h-4" />
-                  浅色模式
+                  <Moon className="w-4 h-4" />
+                  切换到深色模式
                 </>
               )}
             </button>
