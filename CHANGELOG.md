@@ -165,6 +165,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **IPC 参数校验补齐**：消息/访问日志的 limit 直接进 SQL（负数在 SQLite
+  语义下等于无上限），现钳制到 1-500；目录权限与别名入库前校验取值白名单
+  与长度；本地 Relay 端口限定 1024-65535 整数（NaN/0/越界值此前会写进配置
+  并导致子进程启动失败）；`clients:revoke` 的 sessionId 拼 URL 前校验受限
+  字符集
 - **WS 处理器改用窗口 getter**：`setupMessageHandlers` 此前捕获窗口实例，
   窗口销毁重建（macOS activate 路径可达）后长生命周期的 WS 事件处理器
   对已销毁实例调用 `webContents.send` 抛 "Object has been destroyed"，

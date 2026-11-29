@@ -341,8 +341,16 @@ export function getLocalRelayState() {
 // ===== IPC registration =====
 
 export function registerLocalRelayHandlers(_getMainWindow: () => BrowserWindow | null): void {
+  // 端口必须是 1024-65535 的整数：NaN/0/越界值会让子进程启动失败或绑定系统端口
+  const sanitizeRelayPort = (port: unknown, fallback: number): number => {
+    if (typeof port === 'number' && Number.isInteger(port) && port >= 1024 && port <= 65535) {
+      return port;
+    }
+    return fallback;
+  };
+
   ipcMain.handle('relay-local:start', (_, port?: number) => {
-    const p = typeof port === 'number' ? port : config.getLocalRelayPort();
+    const p = sanitizeRelayPort(port, config.getLocalRelayPort());
     return startLocalRelay(p);
   });
 
@@ -358,9 +366,10 @@ export function registerLocalRelayHandlers(_getMainWindow: () => BrowserWindow |
   }));
 
   ipcMain.handle('relay-local:set-config', async (_, cfg: { port?: number; autoStart?: boolean }) => {
-    const portChanged = typeof cfg.port === 'number' && cfg.port !== config.getLocalRelayPort();
-    if (typeof cfg.port === 'number') config.setLocalRelayPort(cfg.port);
-    if (typeof cfg.autoStart === 'boolean') config.setLocalRelayAutoStart(cfg.autoStart);
+    const effectivePort = sanitizeRelayPort(cfg?.port, config.getLocalRelayPort());
+    const portChanged = effectivePort !== config.getLocalRelayPort();
+    if (typeof cfg?.port === 'number') config.setLocalRelayPort(effectivePort);
+    if (typeof cfg?.autoStart === 'boolean') config.setLocalRelayAutoStart(cfg.autoStart);
 
     // 端口变更且 relay 正在运行 → 重启以绑定新端口，避免 UI 显示新端口但实际仍监听旧端口。
     // SIGTERM 是异步生效的：不等旧进程退出就 probe/start，大概率判 occupied
@@ -377,7 +386,7 @@ export function registerLocalRelayHandlers(_getMainWindow: () => BrowserWindow |
           });
         });
       }
-      startLocalRelay(cfg.port as number);
+      startLocalRelay(effectivePort);
     }
   });
   // Auto-start if configured

@@ -125,7 +125,10 @@ function toFriendlyError(err: any): string {
 
 export function registerLogsHandlers(): void {
   ipcMain.handle('logs:access', (_evt, limit?: number) => {
-    return db.getAccessLogs(limit ?? 100);
+    const safeLimit = typeof limit === 'number' && Number.isFinite(limit) && limit > 0
+      ? Math.min(Math.floor(limit), 500)
+      : 100;
+    return db.getAccessLogs(safeLimit);
   });
 
   ipcMain.handle('logs:security', async (_evt, query?: SecurityLogsQuery) => {

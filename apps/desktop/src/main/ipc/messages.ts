@@ -57,7 +57,11 @@ export function registerMessagesHandlers(): void {
 
   ipcMain.handle('messages:get-history', (_, limit?: number) => {
     try {
-      return db.getMessages(limit || 200);
+      // limit 直接进 SQL LIMIT：负数在 SQLite 语义下等于无上限
+      const safeLimit = typeof limit === 'number' && Number.isFinite(limit) && limit > 0
+        ? Math.min(Math.floor(limit), 500)
+        : 200;
+      return db.getMessages(safeLimit);
     } catch (error: any) {
       log.error('获取消息历史失败:', error);
       return [];
