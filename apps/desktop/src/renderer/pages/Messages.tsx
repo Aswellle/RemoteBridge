@@ -6,7 +6,8 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { StatusDot, Badge, Input, Button, EmptyState } from '../components/ui';
 import { ElectronAPI } from '../../preload/index';
-import { MessageSquare } from 'lucide-react';
+import { MessageSquare, File } from 'lucide-react';
+import { MESSAGE_TYPES, type MessageType } from '@remotebridge/shared';
 
 declare global {
   interface Window {
@@ -14,12 +15,22 @@ declare global {
   }
 }
 
+/**
+ * 任意来源（DB 行 / WS 事件）的 type 字段按 shared 白名单收敛，
+ * 未知取值回落 'text'，避免历史库中的脏数据撑破渲染分支。
+ */
+function toMessageType(value: unknown): MessageType {
+  return (MESSAGE_TYPES as readonly string[]).includes(value as string)
+    ? (value as MessageType)
+    : 'text';
+}
+
 interface MessageRecord {
   id: string;
   sessionId: string;
   direction: 'host_to_client' | 'client_to_host';
   content: string;
-  type: 'text' | 'system' | 'notification';
+  type: MessageType;
   createdAt: number;
   readAt?: number;
   senderId?: string;
@@ -110,7 +121,7 @@ export default function MessagesPage() {
             sessionId: row.session_id || '',
             direction: row.direction,
             content: row.content,
-            type: row.type || 'text',
+            type: toMessageType(row.type),
             createdAt: row.created_at,
             senderId: row.sender_id,
             senderLabel: row.sender_label,
@@ -134,7 +145,7 @@ export default function MessagesPage() {
         sessionId: data.sessionId || '',
         direction: 'client_to_host',
         content: data.content || '',
-        type: data.type || 'text',
+        type: toMessageType(data.type),
         createdAt: data.timestamp || Date.now(),
         senderId: data.senderId,
         senderLabel: data.senderLabel,
@@ -362,6 +373,35 @@ function MessageBubble({
         <span className="inline-block px-3 py-1 bg-surface-subtle text-muted-foreground text-xs rounded-full">
           {message.content}
         </span>
+      </div>
+    );
+  }
+
+  // 'file' 消息的 content 即文件名（Host 上传确认路径写入）；本地库不存大小，仅展示名称
+  if (message.type === 'file') {
+    return (
+      <div className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+        <div
+          className={`max-w-[70%] px-4 py-2.5 rounded-2xl ${
+            isMe
+              ? 'bg-accent-solid text-primary-foreground rounded-br-md'
+              : 'bg-surface-raised text-foreground rounded-bl-md'
+          }`}
+        >
+          {!isMe && message.senderLabel && (
+            <p className="text-xs text-muted-foreground mb-1">{message.senderLabel}</p>
+          )}
+          <div className="flex items-center gap-2 min-w-0">
+            <File className="size-5 shrink-0 text-accent-text" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="text-sm font-medium truncate">{message.content}</p>
+              <p className="text-xs text-muted-foreground">文件传输</p>
+            </div>
+          </div>
+          <p className={`text-xs mt-1 ${isMe ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>
+            {formatTime(message.createdAt)}
+          </p>
+        </div>
       </div>
     );
   }

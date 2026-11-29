@@ -202,4 +202,22 @@ describe('message-store', () => {
     useMessageStore.getState().updateMessage('m1', { content: 'Updated' });
     expect(useMessageStore.getState().messages[0].content).toBe('Updated');
   });
+
+  // 消息类型来自 shared MESSAGE_TYPES 唯一来源；'file' 条目（上传记录）必须可入store
+  it('accepts file-type messages with upload fields', () => {
+    useMessageStore.getState().addMessage({
+      id: 'm2',
+      content: 'report.pdf',
+      direction: 'client_to_host',
+      type: 'file',
+      timestamp: Date.now(),
+      fileName: 'report.pdf',
+      fileSize: 2048,
+      uploadStatus: 'completed',
+    });
+    const stored = useMessageStore.getState().messages[0];
+    expect(stored.type).toBe('file');
+    expect(stored.fileName).toBe('report.pdf');
+    expect(stored.uploadStatus).toBe('completed');
+  });
 });

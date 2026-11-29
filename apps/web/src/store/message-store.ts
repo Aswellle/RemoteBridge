@@ -1,6 +1,7 @@
 'use client';
 
 import { create } from 'zustand';
+import type { MessageType } from '@remotebridge/shared';
 
 // ===== Message Types =====
 
@@ -8,7 +9,7 @@ export interface ChatMessage {
   id: string;
   content: string;
   direction: 'host_to_client' | 'client_to_host';
-  type: 'text' | 'system' | 'notification' | 'file';
+  type: MessageType;
   timestamp: number;
   // File transfer fields (type === 'file')
   uploadId?: string;

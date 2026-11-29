@@ -5,12 +5,13 @@
  */
 
 import { create } from 'zustand';
+import type { MessageType } from '@remotebridge/shared';
 
 export interface MessageEntry {
   id: string;
   content: string;
   direction: 'host_to_client' | 'client_to_host';
-  type: 'text' | 'system' | 'notification' | 'file';
+  type: MessageType;
   timestamp: number;
   messageId?: string;
   fileName?: string;
