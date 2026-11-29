@@ -211,7 +211,7 @@ export function setupWebSocket(app: FastifyInstance): void {
           }
           try {
             const decoded = decodeFileChunkFrame(data as Buffer);
-            void binaryFrameLimiter.run(() => resolveFileTunnelBinaryFrame(decoded));
+            void binaryFrameLimiter.run(() => resolveFileTunnelBinaryFrame(decoded, meta.id));
           } catch (err) {
             app.log.error('解析文件隧道二进制帧失败:', err as any);
           }
@@ -489,7 +489,7 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     case WSMessageType.RESP_FILE_ERROR:
       // 文件隧道帧只属于服务端代理，永不中继给 Client
       // （无主帧——传输已超时/被取消——也在 resolve 内静默丢弃）
-      resolveFileTunnelMessage(message);
+      resolveFileTunnelMessage(message, meta.id);
       break;
 
     case WSMessageType.RESP_DIR_LIST:
@@ -577,7 +577,7 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
         }
       }
       // 先检查是否为服务端（代理）发起的请求 —— 命中则消费，不向 Client 中继
-      if (resolvePendingRequest(message)) {
+      if (resolvePendingRequest(message, meta.id)) {
         break;
       }
       // Host 响应，转发给对应的 Client（必须验证 Client 属于该 Host）

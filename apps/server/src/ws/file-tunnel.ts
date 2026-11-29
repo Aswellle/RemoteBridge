@@ -254,8 +254,12 @@ async function deliverChunk(transferId: string, transfer: ActiveTransfer, chunk:
   await transfer.onChunk(chunk);
 }
 
-/** 由 ws/handler 调用（JSON 路径）；返回 true 表示消息已被隧道消费（或属于已结束的传输，应丢弃） */
-export async function resolveFileTunnelMessage(message: WSMessage): Promise<boolean> {
+/**
+ * 由 ws/handler 调用（JSON 路径）；返回 true 表示消息已被隧道消费（或属于已结束的传输，应丢弃）。
+ * senderHostId 为发送方 Host 连接的 hostId：跨 Host 发来的隧道帧按已消费丢弃，
+ * 防止其他 Host 凭 transferId 注入分块或触发失败
+ */
+export async function resolveFileTunnelMessage(message: WSMessage, senderHostId?: string): Promise<boolean> {
   if (message.type !== WSMessageType.RESP_FILE_CHUNK && message.type !== WSMessageType.RESP_FILE_ERROR) {
     return false;
   }
@@ -266,6 +270,10 @@ export async function resolveFileTunnelMessage(message: WSMessage): Promise<bool
 
   const transfer = transfers.get(transferId);
   if (!transfer) return true;
+
+  if (senderHostId && transfer.hostId && transfer.hostId !== senderHostId) {
+    return true;
+  }
 
   // P0-02: Discard chunks for cancelled transfers
   if (isTerminalTransferState(transfer.state)) {
@@ -316,9 +324,13 @@ export async function resolveFileTunnelMessage(message: WSMessage): Promise<bool
  * 与 resolveFileTunnelMessage 共享 transfers 注册表/计时器逻辑。
  * 无主帧（传输已结束/超时）静默丢弃——二进制帧永不中继给 Client，无需返回值标识。
  */
-export async function resolveFileTunnelBinaryFrame(decoded: DecodedFileChunkFrame): Promise<void> {
+export async function resolveFileTunnelBinaryFrame(decoded: DecodedFileChunkFrame, senderHostId?: string): Promise<void> {
   const transfer = transfers.get(decoded.transferId);
   if (!transfer) return;
+
+  if (senderHostId && transfer.hostId && transfer.hostId !== senderHostId) {
+    return;
+  }
 
   // P0-02: Discard chunks for cancelled transfers
   if (isTerminalTransferState(transfer.state)) {

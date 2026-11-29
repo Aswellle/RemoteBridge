@@ -165,6 +165,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **响应结算绑定发起 Host**：`RESP_FILE_CHUNK`/`RESP_FILE_ERROR` 隧道帧
+  （JSON 与二进制两条路径）与 `RESP_*` 待处理请求的结算此前只按
+  transferId/requestId 匹配，不校验消息发送方；恶意 Host 可凭随机 ID 消费
+  其他 Host 的待处理请求或注入分块。现在结算时比对发送方连接的 hostId 与
+  登记时的发起 Host，不匹配的帧按已消费丢弃
 - **Range 超界按 RFC 9110 截断**：`end >= fileSize` 此前判为不可满足直接 416，
   而规范要求按「到最后一个字节」处理——发送 `bytes=0-超大值` 的下载器预期
   得到 206。shared 校验器放宽该分支（start 超界仍 416），文件服务器下载/预览
