@@ -165,6 +165,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **错误 PIN 不再误报会话过期**：`/auth/connect` 对无效 PIN 返回 401，Web 的
+  axios 拦截器把它当 token 过期走刷新流程，连接页没有 refresh cookie 导致
+  刷新失败 → 清空本地会话并硬跳 `/?reason=expired`，用户输错 PIN 得到误导
+  提示。拦截器现在豁免 `/auth/connect` 与 `/auth/refresh` 自身的 401
 - **metrics 端点鉴权**：`/api/v1/metrics/transfers` 此前无任何鉴权，未认证者可
   轮询获取活动传输的文件名、sessionId 与 clientId；现在要求 Host JWT
 - **目录变更广播修复**：Host 连接的连接元数据没有 hostId 字段（仅 client 连接
