@@ -165,6 +165,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **瞬时故障不再轮换主机身份**：`isStoredIdentityValid` 此前把一切带 HTTP
+  状态码的响应（含 5xx/429）判为身份失效，Relay 瞬时故障会清空 token、
+  轮换 hostId 并导致已配对客户端全部失联；现在仅 401/403/404 判失效，
+  其余按网络错误保留身份重试
 - **代理响应长度一致性保障**：Host 首帧省略 totalSize 时 Relay 此前按 0 声明
   Content-Length，随后写入真实字节触发 ERR_HTTP_CONTENT_LENGTH_MISMATCH；
   现在未声明时改用 chunked 响应。实际写入字节数与声明不一致（超写/少写）
