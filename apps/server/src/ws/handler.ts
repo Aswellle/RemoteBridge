@@ -418,9 +418,11 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     }
 
     case WSMessageType.HOST_DIRS_UPDATED:
-      // Host 目录变更通知：广播给该 Host 的所有在线 Client
-      if (meta.hostId) {
-        broadcastToHostClients(meta.hostId, {
+      // Host 目录变更通知：广播给该 Host 的所有在线 Client。
+      // Host 连接的 meta 只填充 type/id（hostId 字段仅 client 连接才有），
+      // 以 meta.type === 'host' + meta.id（= hostId）判断。
+      if (meta.type === 'host') {
+        broadcastToHostClients(meta.id, {
           type: WSMessageType.HOST_DIRS_UPDATED,
           payload: message.payload,
           timestamp: Date.now(),
