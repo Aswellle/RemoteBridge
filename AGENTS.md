@@ -346,7 +346,7 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 
 - **Node:** `engines` >= 20.9.0; the deployed/CI runtime is **Node 22 LTS** (Docker images, Linux/macOS workflows, `.nvmrc` 22.23.5). Windows desktop jobs stay on Node 20 because the desktop runs on Electron 29's embedded Node 20 and `better-sqlite3` 9.6 has no Node 22 Windows prebuild; upgrading to `better-sqlite3` >= 12.4.1 is the prerequisite for Node 22 on Windows and Node 24/26.
 - **TypeScript:** 6.0.x across the workspace. `tsconfig.base.json` sets `types: ["node"]` (TS 6 no longer auto-includes `@types`); shared/server use `moduleResolution: bundler`; the server app disables declaration emit.
-- **Lint:** web uses ESLint 10 flat config; shared/server/desktop still use ESLint 8 + legacy `.eslintrc.cjs`, planned for a separate flat-config migration.
+- **Lint:** all four packages use ESLint 10 flat config (`eslint.config.mjs`); web lints with `eslint-config-next`, the other three with `@typescript-eslint` recommended. No legacy `.eslintrc`.
 - **Package manager:** pnpm 9.1.0 (`packageManager` field) — do not use npm/yarn
 - **Monorepo orchestration:** Turborepo 1.x (`turbo.json`)
 - **Build:** server/desktop use CommonJS output; web uses Next.js standalone output (Turbopack); shared must build before dependents

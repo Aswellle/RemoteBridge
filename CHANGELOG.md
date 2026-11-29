@@ -93,8 +93,12 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   `next.config.mjs` 中的 webpack `fs/path/os` fallback，改用 Next.js 16 默认的
   Turbopack。Web 仅消费 shared 的浏览器安全导出，构建时不会引入 Node-only 的
   `security` 模块；生产构建、`next start` 与浏览器冒烟（首页/仪表盘）均无客户端错误
-- **主版本升级的后续项**：`better-sqlite3` 12 / Electron 升级、TypeScript 7 原生编译器，以及
-  shared/server/desktop 的 ESLint 10 flat-config 迁移均未纳入本次变更
+- **ESLint 10 迁移**：shared/server/desktop 从 ESLint 8 + `.eslintrc.cjs` 迁移到
+  ESLint 10 flat config（`eslint.config.mjs`），与 web 统一，并新增 `@eslint/js` 依赖。
+  ESLint 10 新增的 `no-useless-assignment` / `preserve-caught-error` 规则暴露并修复
+  5 处问题（共享二进制编解码中的无效赋值、桌面端 sidecar 解析变量与覆盖失败时缺失
+  `cause`）；`tsconfig` lib 增加 `ES2022.Error` 以支持标准 `Error` cause
+- **主版本升级的后续项**：`better-sqlite3` 12 / Electron 升级、TypeScript 7 原生编译器均未纳入本次变更
 - **依赖补丁更新**：`ws` 8.23.1、`fastify` 5.12.8、`axios` 1.21.1、`drizzle-orm` 0.45.4、
   `drizzle-kit` 0.31.11、`tsx` 4.23.15、`sonner` 2.0.8、`happy-dom` 20.14.6、
   `esbuild` 0.28.2、`postcss` 8.5.34、`autoprefixer` 10.7.1、`browserslist` 4.29.6、
