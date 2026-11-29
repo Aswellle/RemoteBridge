@@ -169,9 +169,12 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   `type` cast 原先窄化为 `'text' | 'system' | 'notification'`，而 schema 与 shared
   `Message` 契约都含 `'file'`（`RESP_UPLOAD_ACK` 持久化路径真实写入），cast 对类型
   系统失真；REST 回退路由此前也不校验 `type`，任意字符串可入库。现在四处 cast 统一
-  使用 shared `Message['type']`，POST 按 `MESSAGE_TYPES` 白名单 fail-closed 校验
-  （非法值返回 400 `INVALID_TYPE`）；`message-type-contract.test.ts` 把 Drizzle
-  枚举与 shared 契约编译期锁在一起；两端 schema DDL 增加跨引用注释
+  使用 shared `Message['type']`，POST 按从 shared `MESSAGE_TYPES` 派生的白名单
+  fail-closed 校验（非法值返回 400 `INVALID_TYPE`；REST 语义限制为 `'text'|'system'`，
+  不接受 `'file'`/`'notification'`）；`message-type-contract.test.ts` 通过 Drizzle
+  列元数据在运行时把 schema 枚举与 shared 契约锁在一起（vitest/CI 强制），
+  编译期互相赋值断言由 `pnpm --filter @remotebridge/server typecheck`
+  （`tsconfig.check.json`，覆盖 src + test）在 CI 中执行；两端 schema DDL 增加跨引用注释
 
 - **Host 断线时下载隧道立即失败**：Relay 此前只清理待处理请求，正在经隧道回传的
   下载会一直等到 30 秒空闲超时；现在 Host 断开时按 hostId 统一结束本地隧道与
@@ -1342,10 +1345,14 @@ regressions introduced by the fixes above.
   The real defect was server-side: `routes/messages.ts` narrowed `type` casts to
   `'text' | 'system' | 'notification'` while the schema and shared contract include `'file'`
   (persisted by the `RESP_UPLOAD_ACK` path), and the REST fallback accepted arbitrary type
-  strings. Fixed: casts now use shared `Message['type']`, POST validates against an exported
-  `MESSAGE_TYPES` whitelist (400 `INVALID_TYPE` otherwise), both schema DDLs carry
-  cross-reference comments, and `message-type-contract.test.ts` locks the Drizzle enum to the
-  shared contract. The web-side parallel slice stores (`store/slices/`, `store/message-store.ts`,
+  strings. Fixed: casts now use shared `Message['type']`, the REST fallback validates against
+  a whitelist derived from the shared `MESSAGE_TYPES` constant (400 `INVALID_TYPE` otherwise;
+  semantically restricted to `'text'|'system'` since it always travels as MSG_TEXT), both
+  schema DDLs carry cross-reference comments, and `message-type-contract.test.ts` locks the
+  Drizzle enum to the shared contract — enforced by a runtime `enumValues` assertion (vitest)
+  plus a compile-time mutual-assignability assertion that CI now runs via
+  `pnpm --filter @remotebridge/server typecheck` (`tsconfig.check.json` covers src + test).
+  The web-side parallel slice stores (`store/slices/`, `store/message-store.ts`,
   `store/stores.ts`) remain unused transitional P1-09 splits — see `AGENTS.md` web section.
 - **01b-M2 / 01a-M10** — Drizzle schema in `db/schema.ts` and raw DDL in
   `db/client.ts::initDatabase()` are a dual source of truth. Accepted trade-off per CLAUDE.md

@@ -45,6 +45,7 @@ jobs:
         run: |
           pnpm --filter @remotebridge/shared exec tsc --noEmit
           pnpm --filter @remotebridge/server exec tsc --noEmit
+          pnpm --filter @remotebridge/server typecheck
           pnpm --filter @remotebridge/desktop exec tsc --noEmit
           pnpm --filter @remotebridge/web exec tsc --noEmit
 

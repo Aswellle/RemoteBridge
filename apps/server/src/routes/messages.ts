@@ -5,17 +5,13 @@ import { messages, sessions } from '../db/schema';
 import { eq, and, desc, gt } from 'drizzle-orm';
 import { extractTokenFromRequest, verifyAccessToken } from '../utils/jwt';
 import { sendToClient, sendToHost } from '../ws/relay';
-import { WSMessageType } from '@remotebridge/shared';
+import { WSMessageType, MESSAGE_TYPES } from '@remotebridge/shared';
 import type { ApiResponse, Message } from '@remotebridge/shared';
 
 // ===== 消息路由 =====
-
-/**
- * 消息类型白名单 —— 以 shared `Message['type']` 为唯一来源（含 'file'）。
- * POST /messages/:sessionId 用它做 fail-closed 枚举校验；
- * `test/message-type-contract.test.ts` 会把本表与 Drizzle schema 锁在一起防漂移。
- */
-export const MESSAGE_TYPES: readonly Message['type'][] = ['text', 'system', 'notification', 'file'];
+// 消息类型的唯一运行时来源是 shared 的 `MESSAGE_TYPES`（api-types.ts）：
+// REST 回退用它派生白名单做 fail-closed 枚举校验；
+// `test/message-type-contract.test.ts` 把 Drizzle schema 枚举与 shared 锁在一起防漂移。
 
 export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
   // --- GET /messages/:sessionId ---
@@ -253,8 +249,13 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
       });
     }
 
-    // 消息类型必须在 shared Message['type'] 枚举内（含 'file'），fail-closed
-    if (!MESSAGE_TYPES.includes(type as Message['type'])) {
+    // REST 回退的消息始终以 MSG_TEXT 语义推送/入库 —— 不接受 'file'
+    // （'file' 行只能由 RESP_UPLOAD_ACK 等文件传输路径写入，否则会伪造文件历史记录）。
+    // 白名单从 shared MESSAGE_TYPES 派生（排除 'notification'：REST 无推送载荷语义）。
+    const REST_MESSAGE_TYPES = MESSAGE_TYPES.filter(
+      (t): t is Message['type'] => t !== 'file' && t !== 'notification',
+    );
+    if (!REST_MESSAGE_TYPES.includes(type as Message['type'])) {
       return reply.code(400).send({
         success: false,
         data: null,
