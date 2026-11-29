@@ -99,7 +99,7 @@ function SidebarContent({
                     transition={{ type: 'spring', stiffness: 350, damping: 30 }}
                   />
                 )}
-                <Icon className="w-5 h-5 mr-3 flex-shrink-0" />
+                <Icon className="w-5 h-5 mr-3 shrink-0" />
                 <span className="text-sm font-medium">{item.label}</span>
 
                 {/* 消息未读数 */}
@@ -221,7 +221,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   return (
     <div className="flex h-dvh bg-background text-foreground overflow-hidden">
       {/* Desktop sidebar */}
-      <aside className="hidden lg:flex w-64 bg-card border-r border-border flex-col flex-shrink-0">
+      <aside className="hidden lg:flex w-64 bg-card border-r border-border flex-col shrink-0">
         <SidebarContent
           indicatorId="sidebar-indicator-desktop"
           pathname={pathname}

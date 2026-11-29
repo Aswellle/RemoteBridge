@@ -172,12 +172,12 @@ export default function MessagesPage() {
           onChange={handleFileSelect}
           aria-label="选择要发送的文件"
         />
-        <form onSubmit={handleSend} className="flex space-x-2">
+        <form onSubmit={handleSend} className="flex gap-2">
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             title="发送文件"
-            className="flex-shrink-0 flex items-center justify-center w-12 h-12 bg-card border border-border rounded-lg text-muted-foreground hover:text-primary hover:border-primary/50 transition-colors"
+            className="shrink-0 flex items-center justify-center w-12 h-12 bg-card border border-border rounded-lg text-muted-foreground hover:text-primary hover:border-primary/50 transition-colors"
           >
             <Paperclip className="w-5 h-5" />
           </button>
@@ -187,12 +187,12 @@ export default function MessagesPage() {
             onChange={(e) => setInputValue(e.target.value)}
             placeholder="输入消息…"
             aria-label="消息输入"
-            className="flex-1 px-4 py-3 bg-card border border-border rounded-lg text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+            className="flex-1 px-4 py-3 bg-card border border-border rounded-lg text-foreground placeholder-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
           />
           <button
             type="submit"
             disabled={!inputValue.trim()}
-            className="flex-shrink-0 flex items-center gap-1.5 px-4 sm:px-6 py-3 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-white font-medium rounded-lg transition-colors"
+            className="shrink-0 flex items-center gap-1.5 px-4 sm:px-6 py-3 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-white font-medium rounded-lg transition-colors"
           >
             <ArrowUp className="w-4 h-4" />
             发送
@@ -247,7 +247,7 @@ function MessageBubble({ message }: MessageBubbleProps) {
           }`}
         >
           <div className="flex items-start gap-3">
-            <File className="w-8 h-8 flex-shrink-0 text-primary mt-0.5" />
+            <File className="w-8 h-8 shrink-0 text-primary mt-0.5" />
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium truncate">{fileName}</p>
               {fileSize !== undefined && (
@@ -294,7 +294,7 @@ function MessageBubble({ message }: MessageBubbleProps) {
               )}
               {uploadStatus === 'error' && (
                 <div className="flex items-center gap-1 mt-1 text-xs text-destructive">
-                  <XCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                  <XCircle className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate" title={uploadError}>
                     发送失败{uploadError ? `：${uploadError}` : ''}
                   </span>
@@ -302,7 +302,7 @@ function MessageBubble({ message }: MessageBubbleProps) {
               )}
               {uploadStatus === 'skipped' && (
                 <div className="flex items-center gap-1 mt-1 text-xs text-muted-foreground">
-                  <MinusCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                  <MinusCircle className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate" title={uploadError}>
                     已跳过{uploadError ? `：${uploadError}` : ''}
                   </span>

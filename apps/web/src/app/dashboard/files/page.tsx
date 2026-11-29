@@ -107,7 +107,7 @@ export default function FilesPage() {
         </div>
 
         {/* 右侧: 传输中心 */}
-        <div className="w-full lg:w-96 flex-shrink-0 h-[420px] lg:h-[calc(100vh-12rem)]">
+        <div className="w-full lg:w-96 shrink-0 h-[420px] lg:h-[calc(100vh-12rem)]">
           <TransferCenter />
         </div>
       </div>

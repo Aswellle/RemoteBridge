@@ -50,7 +50,7 @@ export default function DownloadPanel() {
     <div className="bg-card rounded-lg shadow-lg">
       {/* 标题栏 */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center gap-2">
           <Download className="w-4 h-4 text-muted-foreground" />
           <h3 className="font-semibold text-foreground">下载管理</h3>
           {activeCount > 0 && (
@@ -79,7 +79,7 @@ export default function DownloadPanel() {
             <p className="text-xs mt-1 text-muted-foreground">选择文件并点击下载以开始</p>
           </div>
         ) : (
-          <div className="divide-y divide-border">
+          <div className="[&>*+*]:border-t [&>*+*]:border-border">
             {downloads.map((download) => (
               <div
                 key={download.id}
@@ -88,10 +88,10 @@ export default function DownloadPanel() {
               >
                 <div className="flex items-center justify-between mb-1">
                   <div className="flex items-center min-w-0">
-                    <span className="mr-2 flex-shrink-0">{getStatusIcon(download.status)}</span>
+                    <span className="mr-2 shrink-0">{getStatusIcon(download.status)}</span>
                     <span className="text-sm text-foreground truncate">{download.fileName}</span>
                   </div>
-                  <div className="flex items-center space-x-2 flex-shrink-0 ml-2">
+                  <div className="flex items-center gap-2 shrink-0 ml-2">
                     {download.status === 'completed' && (
                       <button
                         onClick={() => handlePreview(download)}

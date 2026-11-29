@@ -104,7 +104,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
 
   if (loading) {
     return (
-      <div className="divide-y divide-border">
+      <div className="[&>*+*]:border-t [&>*+*]:border-border">
         <div className="grid grid-cols-12 gap-4 px-6 py-3 text-sm font-medium text-muted-foreground bg-card/80">
           <div className="col-span-6">名称</div>
           <div className="col-span-2 text-right">大小</div>
@@ -143,7 +143,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
   }
 
   return (
-    <div className="divide-y divide-border" role="list">
+    <div className="[&>*+*]:border-t [&>*+*]:border-border" role="list">
       {/* 搜索 / 类型筛选 / 排序 */}
       <div className="flex flex-col sm:flex-row gap-2 px-4 md:px-6 py-3 bg-card/60">
         <div className="relative flex-1 min-w-0">
@@ -154,14 +154,14 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
             onChange={(e) => changeQuery(e.target.value)}
             placeholder="搜索当前目录"
             aria-label="搜索当前目录"
-            className="w-full pl-8 pr-3 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
+            className="w-full pl-8 pr-3 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
           />
         </div>
         <select
           value={typeFilter}
           onChange={(e) => changeTypeFilter(e.target.value as FileTypeFilter)}
           aria-label="按类型筛选"
-          className="px-2 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
+          className="px-2 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
         >
           <option value="all">全部类型</option>
           <option value="folders">文件夹</option>
@@ -174,7 +174,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
           value={`${sortKey}:${sortDir}`}
           onChange={(e) => changeSort(e.target.value)}
           aria-label="排序方式"
-          className="px-2 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
+          className="px-2 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
         >
           <option value="name:asc">名称 A→Z</option>
           <option value="name:desc">名称 Z→A</option>
@@ -329,7 +329,7 @@ function FileRow({
   };
   return (
     <div
-      className="grid grid-cols-12 gap-4 px-4 md:px-6 py-3 md:py-4 hover:bg-secondary/50 focus-visible:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset cursor-pointer transition-colors items-center min-h-[44px]"
+      className="grid grid-cols-12 gap-4 px-4 md:px-6 py-3 md:py-4 hover:bg-secondary/50 focus-visible:bg-secondary/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset cursor-pointer transition-colors items-center min-h-[44px]"
       onClick={handleClick}
       role="button"
       tabIndex={0}
@@ -347,12 +347,12 @@ function FileRow({
             onKeyDown={(event) => event.stopPropagation()}
             onChange={() => onToggleSelected(entry)}
             aria-label={`选择 ${entry.name}`}
-            className="w-4 h-4 mr-2 flex-shrink-0 accent-primary cursor-pointer disabled:cursor-not-allowed"
+            className="w-4 h-4 mr-2 shrink-0 accent-primary cursor-pointer disabled:cursor-not-allowed"
           />
         ) : (
-          <span className="w-4 mr-2 flex-shrink-0" aria-hidden="true" />
+          <span className="w-4 mr-2 shrink-0" aria-hidden="true" />
         )}
-        <IconComponent className={`w-5 h-5 mr-3 flex-shrink-0 ${iconColor}`} />
+        <IconComponent className={`w-5 h-5 mr-3 shrink-0 ${iconColor}`} />
         <span className={`truncate ${isDir ? 'text-primary hover:underline' : 'text-foreground'}`}>
           {entry.name}
         </span>

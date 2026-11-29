@@ -49,7 +49,7 @@ export function ResumeUploadsPrompt() {
   return (
     <div className="border-b border-border bg-amber-50/60 dark:bg-amber-950/20 px-4 py-3">
       <div className="flex items-start gap-2">
-        <RotateCcw className="w-4 h-4 mt-0.5 text-amber-600 flex-shrink-0" />
+        <RotateCcw className="w-4 h-4 mt-0.5 text-amber-600 shrink-0" />
         <div className="flex-1 min-w-0">
           <p className="text-sm font-medium text-foreground">
             有 {records.length} 个上传等待恢复
@@ -66,7 +66,7 @@ export function ResumeUploadsPrompt() {
                     ({formatFileSize(record.fileSize)})
                   </span>
                 </span>
-                <label className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-border bg-secondary hover:bg-secondary/70 cursor-pointer transition-colors flex-shrink-0">
+                <label className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-border bg-secondary hover:bg-secondary/70 cursor-pointer transition-colors shrink-0">
                   <Upload className="w-3.5 h-3.5" />
                   选择文件继续
                   <input
@@ -81,7 +81,7 @@ export function ResumeUploadsPrompt() {
                 </label>
                 <button
                   onClick={() => handleDismiss(record)}
-                  className="p-1 rounded text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors flex-shrink-0"
+                  className="p-1 rounded text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors shrink-0"
                   title="忽略此记录"
                   aria-label={`忽略 ${record.fileName}`}
                 >
