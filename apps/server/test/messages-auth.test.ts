@@ -137,3 +137,66 @@ describe('GET/POST /messages/:sessionId — 鉴权边界 (P0-1)', () => {
     expect(res.data.error?.code).toBe('SESSION_REVOKED');
   });
 });
+
+describe('POST /messages/:sessionId — 消息类型枚举校验 (01a-M5)', () => {
+  let hostToken = '';
+  let accessToken = '';
+  let sessionId = '';
+
+  beforeAll(async () => {
+    const reg = await request('POST', '/auth/register-host', {
+      name: 'MessagesTypeTestHost',
+      os: 'linux',
+      version: '1.0.0',
+    });
+    hostToken = reg.data.data.token;
+
+    const pinRes = await request(
+      'POST',
+      '/auth/generate-pin',
+      { expiresIn: 300 },
+      { Authorization: `Bearer ${hostToken}` },
+    );
+    const pin = pinRes.data.data.pin;
+
+    const connectRes = await request('POST', '/auth/connect', {
+      pin,
+      clientId: 'messages-type-test-client-' + Date.now(),
+      clientLabel: 'Messages Type Test',
+    });
+    accessToken = extractCookie(connectRes.headers['set-cookie'], 'rb_access');
+    sessionId = connectRes.data.data.sessionId;
+  });
+
+  it('合法 type（text）正常入库并回显', async () => {
+    const res = await request('POST', `/messages/${sessionId}`, { content: 'ok', type: 'text' }, {
+      Authorization: `Bearer ${accessToken}`,
+    });
+    expect(res.status).toBe(201);
+    expect(res.data.data.type).toBe('text');
+  });
+
+  it('拒绝未注册的消息类型（fail-closed，返回 400 INVALID_TYPE）', async () => {
+    const res = await request('POST', `/messages/${sessionId}`, { content: 'x', type: 'javascript' }, {
+      Authorization: `Bearer ${accessToken}`,
+    });
+    expect(res.status).toBe(400);
+    expect(res.data.error?.code).toBe('INVALID_TYPE');
+  });
+
+  it('拒绝大小写变体（TEXT）', async () => {
+    const res = await request('POST', `/messages/${sessionId}`, { content: 'x', type: 'TEXT' }, {
+      Authorization: `Bearer ${accessToken}`,
+    });
+    expect(res.status).toBe(400);
+    expect(res.data.error?.code).toBe('INVALID_TYPE');
+  });
+
+  it('拒绝空字符串 type', async () => {
+    const res = await request('POST', `/messages/${sessionId}`, { content: 'x', type: '' }, {
+      Authorization: `Bearer ${accessToken}`,
+    });
+    expect(res.status).toBe(400);
+    expect(res.data.error?.code).toBe('INVALID_TYPE');
+  });
+});
