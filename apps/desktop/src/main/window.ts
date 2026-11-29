@@ -1,4 +1,5 @@
 import { BrowserWindow, Tray } from 'electron';
+import { pathToFileURL } from 'url';
 import path from 'path';
 import { config } from './config/store';
 
@@ -14,8 +15,11 @@ export function getAppQuitting() { return isQuitting; }
 // ===== 安全响应头 (P1-11) =====
 // 渲染端是本地打包的 React 应用,不需要加载第三方脚本/样式/iframe;
 // connect-src 'self' 足够,因为渲染端只通过 IPC 与主进程通信,不直接发起网络请求。
+// index.html 只有外部 module script（vite 打包产物，无内联脚本），
+// script-src 无需 unsafe-inline；style-src 保留——React 内联样式与
+// Tailwind 注入的 <style> 需要它
 const RENDERER_CSP =
-  "default-src 'self'; script-src 'self' 'unsafe-inline'; " +
+  "default-src 'self'; script-src 'self'; " +
   "style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
   "font-src 'self' data:; connect-src 'self'; object-src 'none'; " +
   "frame-src 'none'; base-uri 'none'; form-action 'none'";
@@ -81,7 +85,11 @@ export function createWindow(): BrowserWindow {
   // renderer/index.html,开发为 electron-vite 的 dev server),阻止渗透进来的
   // 内容把整个窗口导航到外部地址。
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    const allowedPrefix = devServerUrl || `file://${path.join(__dirname, '../renderer/index.html')}`;
+    // Chromium 回调的 url 是 file:///C:/... 正斜杠形式；path.join 在 Windows
+    // 上产生反斜杠，startsWith 永远不匹配（方向安全但自导航全被拒）。
+    // 用 pathToFileURL 生成同源形式的前缀
+    const allowedPrefix =
+      devServerUrl || pathToFileURL(path.join(__dirname, '../renderer/index.html')).href;
     if (!url.startsWith(allowedPrefix)) {
       event.preventDefault();
     }
@@ -132,9 +140,18 @@ export function createWindow(): BrowserWindow {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
   }
 
-  // 保存窗口位置和大小
-  mainWindow.on('resize', saveWindowBounds);
-  mainWindow.on('move', saveWindowBounds);
+  // 保存窗口位置和大小。resize/move 在拖动期间连续触发，每次都同步写
+  // electron-store（JSON 落盘）会造成高频磁盘写；防抖到停止后落盘
+  let saveBoundsTimer: NodeJS.Timeout | null = null;
+  const queueSaveBounds = (): void => {
+    if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+    saveBoundsTimer = setTimeout(() => {
+      saveBoundsTimer = null;
+      saveWindowBounds();
+    }, 300);
+  };
+  mainWindow.on('resize', queueSaveBounds);
+  mainWindow.on('move', queueSaveBounds);
 
   // 最小化时隐藏到托盘（由设置控制）
   mainWindow.on('close', (event) => {

@@ -165,6 +165,12 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **窗口与进程健壮性**：生产 CSP 去掉 `script-src unsafe-inline`（index.html
+  只有外部 module script）；`will-navigate` 白名单前缀此前用 path.join 产生
+  的反斜杠路径与 Chromium 的正斜杠 file URL 永不匹配（自导航全被拒），改用
+  `pathToFileURL` 归一；注册 `uncaughtException` 处理器会抑制 Node 默认退出，
+  非 EPIPE 异常现在打印后以非零码退出而非带病运行；窗口 resize/move 的
+  同步落盘改为 300ms 防抖
 - **路径比较与符号链接权限修复**：PathGuard 的系统黑名单、白名单与递归最长
   匹配此前用大小写敏感的 resolve 比较，Windows 下大小写差异可绕过黑名单
   （realpathSync 只对已存在路径回写真实大小写）；统一走
