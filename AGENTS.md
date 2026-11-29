@@ -18,7 +18,7 @@ All four packages share protocol types from `@remotebridge/shared`.
 |`shared`|`packages/shared`|WS message types, REST API types, path-security utils, file-tunnel codec, JWT/rate-limit config constants, **protocol validators (V2)**, **range validation helpers (V2)**, **transfer engine model + base manager**|
 |`server`|`apps/server`|Fastify relay — auth, routing, file proxy/tunnel, SQLite (Drizzle), security logs, **Transfer Engine registry (V2)**|
 |`desktop`|`apps/desktop`|Electron 29 host — WS client to relay, local Fastify file server, auto-updater, embedded local relay, **per-transfer AbortController (V2)**|
-|`web`|`apps/web`|Next.js 15 App Router client — Zustand store, WS manager, file browser/download UI, **active content isolation (V2)**|
+|`web`|`apps/web`|Next.js 16 App Router client — Zustand store, WS manager, file browser/download UI, **active content isolation (V2)**|
 
 ### Connection flow
 
@@ -274,13 +274,14 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 - **Non-fatal fire-and-forget:** message persistence, audit logs, and toast triggers use `void promise.catch(log)` — persistence failure never blocks relay routing.
 - RESP_FILE_* must never be relayed to clients; binary frames from hosts must never be forwarded raw.
 
-### Web (Next.js 15 + Zustand)
+### Web (Next.js 16 + Zustand)
 
 - State: `useAppStore` (monolith, actively used) + `store/slices/` (split stores: session/file/preview/message/transfer). WS manager is a separate module singleton (`hooks/useWebSocket.ts`). The transfer center (`components/TransferCenter.tsx`) renders `buildTransferRows()` (`lib/transfer-view.ts`) from live `activeDownloads` and upload message status; do not wire it back to the unused top-level `store/transfer-store.ts`, which nothing writes to.
 - Upload UX: file selection opens `components/UploadDialog.tsx`; it loads Host upload directories and same-name prechecks through `lib/upload-negotiation.ts` (request/response promise maps with 5s timeouts), and `lib/upload-plan.ts` decides which files to send/skip. Progress comes from `RESP_UPLOAD_PROGRESS` (host-confirmed bytes), never from local send counters.
 - StrictMode-safe: WS connect must collapse concurrent calls via `connectPromise` dedup.
 - **Preview security (V2):** active content (html/htm/xhtml/svg) must be forced to attachment (`Content-Disposition: attachment; application/octet-stream`), never inline preview. All preview/download responses include `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Preview responses add `Content-Security-Policy: sandbox`.
 - No `middleware.ts` — security headers centralized in `next.config.mjs` via `headers()`.
+- **Lint/build toolchain:** Next.js 16 removed `next lint`; `apps/web` uses ESLint 10 flat config (`eslint.config.mjs`) via `eslint src`. `next.config.mjs` keeps a custom webpack fallback, so dev/build pass `--webpack`; migrating to Turbopack is a separate task. React 18 remains supported in Next 16 but is deprecated upstream (Next 17 requires React 19).
 - **File browser:** `components/FileList.tsx` uses `lib/file-browser-view.ts` (dir-first, natural sort, filters, 200/page) and `lib/file-selection.ts` for multi-select bulk download (files only, max 20, one real `requestDownload` per file). Selection resets on directory change/listing refresh.
 - **PWA:** `src/app/manifest.ts` + `public/icons/*` + `public/sw.js`; the service worker caches only same-origin `/_next/static/` and `/icons/` and must never cache `/api/*`, `/proxy/*`, HTML/RSC or cross-origin responses. Registration is production-only (`lib/pwa.ts`, `components/PwaRegistration.tsx`); `store.disconnect()` clears CacheStorage and aborts active downloads.
 - **Web Share:** only for the file the user explicitly opened in `FilePreview`, capped at `SHARE_MAX_BYTES` (25 MB), excluded for partial previews; `lib/share-file.ts` treats AbortError as cancellation, not failure.
@@ -343,10 +344,12 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 
 ## Runtime / Tooling Preferences
 
-- **Node:** >= 20 (`engines` in root `package.json`)
+- **Node:** `engines` >= 20.9.0; the deployed/CI runtime is **Node 22 LTS** (Docker images, Linux/macOS workflows, `.nvmrc` 22.23.5). Windows desktop jobs stay on Node 20 because the desktop runs on Electron 29's embedded Node 20 and `better-sqlite3` 9.6 has no Node 22 Windows prebuild; upgrading to `better-sqlite3` >= 12.4.1 is the prerequisite for Node 22 on Windows and Node 24/26.
+- **TypeScript:** 6.0.x across the workspace. `tsconfig.base.json` sets `types: ["node"]` (TS 6 no longer auto-includes `@types`); shared/server use `moduleResolution: bundler`; the server app disables declaration emit.
+- **Lint:** web uses ESLint 10 flat config; shared/server/desktop still use ESLint 8 + legacy `.eslintrc.cjs`, planned for a separate flat-config migration.
 - **Package manager:** pnpm 9.1.0 (`packageManager` field) — do not use npm/yarn
 - **Monorepo orchestration:** Turborepo 1.x (`turbo.json`)
-- **Build:** server/desktop use CommonJS output; web uses Next.js standalone output; shared must build before dependents
+- **Build:** server/desktop use CommonJS output; web uses Next.js standalone output (built with `--webpack` until the Turbopack migration); shared must build before dependents
 - **Runtime constraint:** `better-sqlite3` is a native module — must be compiled for the correct ABI (Node for server, Electron for desktop); the cached electron binary lives at `.cache/better_sqlite3.electron.node`
 - **Vite interop:** `electron.vite.config.ts` sets `ignoreDynamicRequires: true` so `bindings()` dynamic `require` survives bundling; `optimizeDeps.include: ['@remotebridge/shared']` prevents ESM/CJS interop crash in dev
 - **Shared CJS/ESM boundary:** every consumer needs special handling — server via workspace+CJS tsc, web via `transpilePackages`+webpack fallbacks, desktop via `optimizeDeps`+explicit `dist` alias. This is the most fragile part of the build.

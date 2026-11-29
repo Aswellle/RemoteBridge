@@ -77,6 +77,17 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Changed
 
+- **运行时与工具链主版本升级**：Node 运行时对齐到 22 LTS（Docker、Linux/macOS CI 与
+  `.nvmrc`）；Windows 桌面任务保持 Node 20（Electron 29 内置 Node 20，且
+  `better-sqlite3` 9.6 无 Node 22 Windows 预编译产物）。TypeScript 升级到 6.0.3，
+  shared/server 改用 `moduleResolution: bundler`，显式声明 `types: ["node"]`。
+  Next.js 升级到 16.4.6：`next lint` 移除后改用 ESLint 10 flat config + `eslint src`，
+  构建暂时保留 `--webpack`；React 18 仍可用但已被 Next 16 标记为弃用。
+  GitHub Actions 主版本（checkout 7、setup-node 7、pnpm/action-setup 6、codeql-action 4）
+  统一更新并保持 SHA 固定
+- **主版本升级的后续项**：React 19（Next 17 的前置要求）、Turbopack 配置迁移、
+  `better-sqlite3` 12 / Electron 升级、TypeScript 7 原生编译器，以及
+  shared/server/desktop 的 ESLint 10 flat-config 迁移均未纳入本次变更
 - **依赖补丁更新**：`ws` 8.23.1、`fastify` 5.12.8、`axios` 1.21.1、`drizzle-orm` 0.45.4、
   `drizzle-kit` 0.31.11、`tsx` 4.23.15、`sonner` 2.0.8、`happy-dom` 20.14.6、
   `esbuild` 0.28.2、`postcss` 8.5.34、`autoprefixer` 10.7.1、`browserslist` 4.29.6、
