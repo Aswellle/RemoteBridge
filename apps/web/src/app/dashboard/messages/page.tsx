@@ -8,7 +8,7 @@ import UploadDialog from '@/components/UploadDialog';
 import type { UploadPlan } from '@/lib/upload-plan';
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
-import { formatRelativeTime, formatFileSize } from '@remotebridge/shared';
+import { formatRelativeTime, formatFileSize, type MessageType } from '@remotebridge/shared';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { logger } from '@/lib/logger';
 
@@ -209,7 +209,7 @@ interface MessageBubbleProps {
     id: string;
     content: string;
     direction: 'host_to_client' | 'client_to_host';
-    type: 'text' | 'system' | 'notification' | 'file';
+    type: MessageType;
     timestamp: number;
     uploadId?: string;
     fileName?: string;

@@ -165,6 +165,14 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **消息类型联合接入 shared 唯一来源并补齐桌面端 file 消息渲染**：Web 三个 store
+  （`app-store`、`slices/message-store`、旧 `message-store`）与消息页气泡的内联
+  `'text' | 'system' | 'notification' | 'file'` 联合统一改为导入 shared `MessageType`，
+  消除各自复制导致的漂移面；桌面端消息中心 `MessageRecord.type` 原先缺 `'file'`
+  （上传确认写入的 file 历史被当作普通文本气泡展示），现在从 shared 导入完整联合，
+  DB 行与 WS 事件的 `type` 按 `MESSAGE_TYPES` 白名单收敛（未知值回落 `'text'`），
+  并为 file 消息增加文件图标 + 文件名的专用气泡；store 测试补充 file 类型条目用例
+
 - **消息 REST 回退的类型收窄与枚举校验（01a-M5 收口）**：`routes/messages.ts` 四处
   `type` cast 原先窄化为 `'text' | 'system' | 'notification'`，而 schema 与 shared
   `Message` 契约都含 `'file'`（`RESP_UPLOAD_ACK` 持久化路径真实写入），cast 对类型

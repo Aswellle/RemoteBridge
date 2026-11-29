@@ -8,6 +8,7 @@ import {
   UploadCategory,
   UploadConflictPolicy,
   MAX_UPLOAD_FILE_BYTES,
+  MessageType,
 } from '@remotebridge/shared';
 import api from '@/lib/api';
 import { logger } from '@/lib/logger';
@@ -143,7 +144,7 @@ export interface AppState {
     id: string;
     content: string;
     direction: 'host_to_client' | 'client_to_host';
-    type: 'text' | 'system' | 'notification' | 'file';
+    type: MessageType;
     timestamp: number;
     // 文件传输专用字段（type === 'file'）
     uploadId?: string;
@@ -1043,7 +1044,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         id: string;
         content: string;
         direction: 'host_to_client' | 'client_to_host';
-        type: 'text' | 'system' | 'notification' | 'file';
+        type: MessageType;
         createdAt: number;
       }>;
 
