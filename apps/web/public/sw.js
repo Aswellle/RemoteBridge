@@ -66,6 +66,8 @@ self.addEventListener('fetch', (event) => {
 });
 
 self.addEventListener('message', (event) => {
+  // 只接受同源页面的指令：跨源 iframe / 其他标签页不得触发缓存清理
+  if (event.origin !== self.location.origin) return;
   if (event.data && event.data.type === 'CLEAR_CACHES') {
     event.waitUntil(caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key)))));
   }

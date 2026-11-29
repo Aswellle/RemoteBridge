@@ -165,6 +165,8 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **Service Worker 指令 origin 校验**：`sw.js` 的 message 事件此前不校验来源，
+  跨源页面可触发 `CLEAR_CACHES`。现在仅同源页面的指令生效
 - **桌面端入站 WS 消息校验**：`ws-client` 此前 `JSON.parse` 后未校验 envelope 即分发，
   未知类型与非法载荷直接进入处理器。现在入站消息统一过 shared `validateMessage`
   （类型白名单、时间戳、载荷校验器），不合规消息拒绝并记录日志
