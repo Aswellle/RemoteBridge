@@ -165,6 +165,12 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **preload 订阅精确替换**：`onX` 封装此前先 `removeAllListeners` 再注册，
+  同一频道的第二个订阅者会静默顶掉第一个；现在按频道精确替换上一个
+  订阅（语义不变）并返回取消函数，渲染层可显式退订
+- **safeStorage 回退不再静默**：加密不可用（Linux 无 keychain 等）时
+  hostSecret/hostToken/JWT 密钥以明文 JSON 落盘此前无任何提示，现在
+  每次回退写 warning 日志
 - **本地 Relay 换端口等待旧进程退出**：`relay-local:set-config` 此前 SIGTERM
   后立即重启，旧进程尚未退出时端口探测大概率判 occupied，设置页换端口
   稳定失败需手动重试；现在等待旧进程 exit（最长 3 秒）后再启动新实例

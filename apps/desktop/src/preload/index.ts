@@ -1,5 +1,22 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
+// 每个推送频道同一时刻只保留一个订阅者（与旧 removeAllListeners 语义一致），
+// 但返回精确移除自身的取消函数——新订阅者不再静默顶掉旧订阅者且留下孤儿监听
+const channelUnsubscribers = new Map<string, () => void>();
+function subscribeChannel(channel: string, handler: (data: any) => void): () => void {
+  channelUnsubscribers.get(channel)?.();
+  const listener = (_evt: Electron.IpcRendererEvent, data: any) => handler(data);
+  ipcRenderer.on(channel, listener);
+  const unsubscribe = (): void => {
+    ipcRenderer.removeListener(channel, listener);
+    if (channelUnsubscribers.get(channel) === unsubscribe) {
+      channelUnsubscribers.delete(channel);
+    }
+  };
+  channelUnsubscribers.set(channel, unsubscribe);
+  return unsubscribe;
+}
+
 // ===== 暴露给渲染进程的 API =====
 contextBridge.exposeInMainWorld('electronAPI', {
   // === 系统信息 ===
@@ -67,10 +84,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),
   downloadUpdate: () => ipcRenderer.invoke('updater:download'),
   installUpdate: () => ipcRenderer.invoke('updater:install'),
-  onUpdateStatus: (callback: (status: unknown) => void) => {
-    ipcRenderer.removeAllListeners('event:update-status');
-    ipcRenderer.on('event:update-status', (_, status) => callback(status));
-  },
+  onUpdateStatus: (callback: (status: unknown) => void) =>
+    subscribeChannel('event:update-status', (status: unknown) => callback(status)),
 
   // === 外部链接（系统浏览器打开） ===
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),
@@ -79,38 +94,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openPath: (target: string) => ipcRenderer.invoke('shell:open-path', target),
 
   // === 事件监听（push 通道） ===
-  onConnectionStatus: (callback: (data: unknown) => void) => {
-    ipcRenderer.removeAllListeners('event:connection-status');
-    ipcRenderer.on('event:connection-status', (_, data) => callback(data));
-  },
-  onClientJoined: (callback: () => void) => {
-    ipcRenderer.removeAllListeners('event:client-joined');
-    ipcRenderer.on('event:client-joined', () => callback());
-  },
-  onClientLeft: (callback: () => void) => {
-    ipcRenderer.removeAllListeners('event:client-left');
-    ipcRenderer.on('event:client-left', () => callback());
-  },
-  onNewMessage: (callback: (data: unknown) => void) => {
-    ipcRenderer.removeAllListeners('event:new-message');
-    ipcRenderer.on('event:new-message', (_, data) => callback(data));
-  },
-  onSessionRevoked: (callback: (data: unknown) => void) => {
-    ipcRenderer.removeAllListeners('event:session-revoked');
-    ipcRenderer.on('event:session-revoked', (_, data) => callback(data));
-  },
-  onFileReceived: (callback: (data: { fileName: string; savedPath: string }) => void) => {
-    ipcRenderer.removeAllListeners('event:file-received');
-    ipcRenderer.on('event:file-received', (_, data) => callback(data));
-  },
-  onLocalRelayStatus: (callback: (data: unknown) => void) => {
-    ipcRenderer.removeAllListeners('event:local-relay-status');
-    ipcRenderer.on('event:local-relay-status', (_, data) => callback(data));
-  },
-  onLocalRelayLog: (callback: (line: string) => void) => {
-    ipcRenderer.removeAllListeners('event:local-relay-log');
-    ipcRenderer.on('event:local-relay-log', (_, line) => callback(line));
-  },
+  onConnectionStatus: (callback: (data: unknown) => void) =>
+    subscribeChannel('event:connection-status', (data: unknown) => callback(data)),
+  onClientJoined: (callback: (data: any) => void) =>
+    subscribeChannel('event:client-joined', (data: any) => callback(data)),
+  onClientLeft: (callback: (data: any) => void) =>
+    subscribeChannel('event:client-left', (data: any) => callback(data)),
+  onNewMessage: (callback: (data: any) => void) =>
+    subscribeChannel('event:new-message', (data: any) => callback(data)),
+  onSessionRevoked: (callback: (data: unknown) => void) =>
+    subscribeChannel('event:session-revoked', (data: unknown) => callback(data)),
+  onFileReceived: (callback: (data: { fileName: string; savedPath: string }) => void) =>
+    subscribeChannel('event:file-received', (data: { fileName: string; savedPath: string }) => callback(data)),
+  onLocalRelayStatus: (callback: (data: unknown) => void) =>
+    subscribeChannel('event:local-relay-status', (data: unknown) => callback(data)),
+  onLocalRelayLog: (callback: (line: string) => void) =>
+    subscribeChannel('event:local-relay-log', (line: string) => callback(line)),
 
   // === 清理事件监听器（SL3：限白名单频道，防止渲染层静默安全通知频道） ===
   removeAllListeners: (channel: string) => {
@@ -244,17 +243,17 @@ export interface ElectronAPI {
   checkForUpdates: () => Promise<{ success: boolean; status?: UpdateStatus; error?: string }>;
   downloadUpdate: () => Promise<{ success: boolean; error?: string }>;
   installUpdate: () => Promise<void>;
-  onUpdateStatus: (callback: (status: UpdateStatus) => void) => void;
+  onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
   openExternal: (url: string) => Promise<{ success: boolean; error?: string }>;
   openPath: (target: string) => Promise<{ success: boolean; error?: string }>;
-  onConnectionStatus: (callback: (data: { status: string; error?: string }) => void) => void;
-  onClientJoined: (callback: (data: any) => void) => void;
-  onClientLeft: (callback: (data: any) => void) => void;
-  onNewMessage: (callback: (data: any) => void) => void;
-  onSessionRevoked: (callback: (data: any) => void) => void;
-  onFileReceived: (callback: (data: { fileName: string; savedPath: string }) => void) => void;
-  onLocalRelayStatus: (callback: (data: { status: string; error: string }) => void) => void;
-  onLocalRelayLog: (callback: (line: string) => void) => void;
+  onConnectionStatus: (callback: (data: { status: string; error?: string }) => void) => () => void;
+  onClientJoined: (callback: (data: any) => void) => () => void;
+  onClientLeft: (callback: (data: any) => void) => () => void;
+  onNewMessage: (callback: (data: any) => void) => () => void;
+  onSessionRevoked: (callback: (data: any) => void) => () => void;
+  onFileReceived: (callback: (data: { fileName: string; savedPath: string }) => void) => () => void;
+  onLocalRelayStatus: (callback: (data: { status: string; error: string }) => void) => () => void;
+  onLocalRelayLog: (callback: (line: string) => void) => () => void;
   removeAllListeners: (channel: string) => void;
 }
 

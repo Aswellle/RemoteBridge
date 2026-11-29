@@ -1,5 +1,6 @@
 import Store from 'electron-store';
 import { Rectangle, safeStorage } from 'electron';
+import log from '../logger';
 import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
@@ -65,6 +66,9 @@ function encryptField(value: string): string {
     const encrypted = safeStorage.encryptString(value);
     return ENCRYPTED_PREFIX + encrypted.toString('base64');
   }
+  // 回退明文：Linux 无 keychain 等环境下 hostSecret/hostToken/JWT 密钥会
+  // 以明文 JSON 落盘。必须让用户可见，不能静默降级
+  log.warn('safeStorage 不可用，敏感配置将以明文写入磁盘（建议配置系统密钥环）');
   return value;
 }
 
