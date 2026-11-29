@@ -165,6 +165,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **下载地址 scheme 白名单**：`anchorDownload` 将 WS 响应携带的 `downloadUrl` 直接赋给
+  `a.href`，`javascript:` 等任意 scheme 可被执行。现在解析 URL 后仅放行 `http(s)` 与
+  本地 `blob:`，非法或不可解析地址拒绝并标记下载失败（含负向测试）
+
 - **消息类型联合接入 shared 唯一来源并补齐桌面端 file 消息渲染**：Web 三个 store
   （`app-store`、`slices/message-store`、旧 `message-store`）与消息页气泡的内联
   `'text' | 'system' | 'notification' | 'file'` 联合统一改为导入 shared `MessageType`，

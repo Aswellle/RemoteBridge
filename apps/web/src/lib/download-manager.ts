@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import type { RespDownloadReadyPayload, RespDownloadErrorPayload } from '@remotebridge/shared';
 import { useAppStore } from '@/store/app-store';
 import { RELAY_API_URL as RELAY_API_BASE } from './env';
+import { logger } from './logger';
 
 /**
  * 下载响应的全局唯一处理器，由 useWebSocket 的共享消息循环调用。
@@ -129,7 +130,10 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
   if (!isHostLocalUrl) {
     // 直连可达的 URL（同机部署等场景）：交给浏览器原生下载，无法在此做完整性校验
     store.updateDownload(download.id, { downloadUrl: payload.downloadUrl });
-    anchorDownload(payload.downloadUrl, fileName);
+    if (!anchorDownload(payload.downloadUrl, fileName)) {
+      failDownload(download.id, '服务器返回的下载地址不是合法的 http(s) 链接');
+      return;
+    }
     useAppStore.getState().updateDownload(download.id, {
       status: 'completed',
       progress: 100,
@@ -360,9 +364,22 @@ function saveBlob(blob: Blob, fileName: string): void {
   setTimeout(() => URL.revokeObjectURL(blobUrl), 300000);
 }
 
-function anchorDownload(url: string, fileName: string): void {
+function anchorDownload(url: string, fileName: string): boolean {
+  // url 可能来自 WS 响应（RESP_DOWNLOAD_READY.downloadUrl）。a.href 会原样执行
+  // javascript: 等任意 scheme，这里 fail-closed 只放行 http(s) 与本地 blob:
+  let parsed: URL;
+  try {
+    parsed = new URL(url, window.location.href);
+  } catch {
+    logger.error('忽略无法解析的下载地址');
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:' && parsed.protocol !== 'blob:') {
+    logger.error('拒绝非 http(s)/blob 的下载地址', { protocol: parsed.protocol });
+    return false;
+  }
   const a = document.createElement('a');
-  a.href = url;
+  a.href = parsed.href;
   a.download = fileName;
   a.style.display = 'none';
   document.body.appendChild(a);
@@ -370,4 +387,5 @@ function anchorDownload(url: string, fileName: string): void {
   setTimeout(() => {
     document.body.removeChild(a);
   }, 1000);
+  return true;
 }
