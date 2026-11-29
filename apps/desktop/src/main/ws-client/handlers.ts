@@ -55,6 +55,14 @@ interface UploadTransferV2 {
   completed: boolean;
 }
 const uploadTransfers = new Map<string, UploadTransferV2>();
+// 从查重通过到 uploadTransfers.set 之间隔着多个 await（resolveUploadDir/mkdir/
+// sidecar 写入），并发到达的同 uploadId UPLOAD_START 都能通过查重并相互覆盖，
+// 前者的 writeStream/超时 timer 成为孤儿。此集合在查重后同步占位，set 成功或
+// 初始化失败后移除，把查重与登记之间的窗口闭合为同步区间。
+const pendingUploadStarts = new Set<string>();
+// 每个 transfer 的二进制分块处理链（见 onBinary 注册处）：writeUploadChunk 在
+// 背压 drain 时最长等待 5s，并发处理会让后续帧被当作乱序全部丢弃
+const chunkQueues = new Map<string, Promise<void>>();
 
 // uploadId 由客户端提供：只允许 URL/UUID 风格字符，避免路径拼接与日志注入
 function isValidUploadId(uploadId: unknown): uploadId is string {
@@ -1270,6 +1278,7 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
     // Guard: reject duplicate uploadId（进行中、暂停中或刚完成的任务都不能被复用）
     if (
       uploadTransfers.has(uploadId) ||
+      pendingUploadStarts.has(uploadId) ||
       pausedUploads.has(uploadId) ||
       recentUploadResults.has(uploadId)
     ) {
@@ -1300,6 +1309,9 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
       return;
     }
 
+    // 同步占位后进入异步初始化；无论成功（uploadTransfers 接管）或失败
+    // （skip / INIT_ERROR），都由 finally 移除占位
+    pendingUploadStarts.add(uploadId);
     try {
       const saveDir = await resolveUploadDir(category, targetCategory);
 
@@ -1386,11 +1398,37 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
         type: WSMessageType.RESP_UPLOAD_ERROR,
         payload: { uploadId, code: 'INIT_ERROR', message: err.message || '初始化上传失败', clientId, sessionId },
       });
+    } finally {
+      pendingUploadStarts.delete(uploadId);
     }
   });
 
   // --- V2 UPLOAD_CHUNK (binary frame): write chunk to temp file ---
-  client.onBinary(async (data: Buffer) => {
+  // 返回本帧的队列 promise：ws 侧忽略返回值；测试与未来调用方可 await
+  // 等待本帧处理完成
+  client.onBinary((data: Buffer): Promise<void> | undefined => {
+    let frameTransferId: string;
+    try {
+      frameTransferId = decodeUploadChunkFrame(data).transferId;
+    } catch (err: any) {
+      // 帧解码失败无法归属 transfer，独立记录（与原行为一致）
+      log.error('处理上传二进制帧失败:', err);
+      return undefined;
+    }
+    const prev = chunkQueues.get(frameTransferId) ?? Promise.resolve();
+    const next = prev
+      .then(() => processUploadChunkFrame(data))
+      .catch((err: any) => log.error('处理上传二进制帧失败:', err));
+    chunkQueues.set(frameTransferId, next);
+    void next.finally(() => {
+      if (chunkQueues.get(frameTransferId) === next) {
+        chunkQueues.delete(frameTransferId);
+      }
+    });
+    return next;
+  });
+
+  const processUploadChunkFrame = async (data: Buffer): Promise<void> => {
     try {
       const frame = decodeUploadChunkFrame(data);
       const { transferId, seq, eof, data: chunkData } = frame;
@@ -1446,7 +1484,7 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
     } catch (err: any) {
       log.error('处理上传二进制帧失败:', err);
     }
-  });
+  };
 
   // --- V2 UPLOAD_END: finalize streaming upload ---
   client.on(WSMessageType.UPLOAD_END, async (rawPayload: UploadEndPayload) => {
@@ -1531,94 +1569,106 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
       return;
     }
 
-    let diskBytes: number;
+    // 同步占位（与 UPLOAD_START 同理）：续传的查重到 uploadTransfers.set 之间
+    // 隔着 stat/重建摘要/重开写入流等多个 await，并发 CMD_UPLOAD_RESUME 会双双
+    // 通过检查并以两个 append 流写同一临时文件
+    if (pendingUploadStarts.has(uploadId)) {
+      reply({ error: '上传任务正在恢复中' });
+      return;
+    }
+    pendingUploadStarts.add(uploadId);
     try {
-      diskBytes = (await stat(paused.tempPath)).size;
-    } catch {
-      await discardPausedUpload(uploadId);
-      reply({ error: '临时文件已不存在，无法续传' });
-      return;
-    }
-    if (diskBytes !== paused.actualBytes) {
-      await discardPausedUpload(uploadId);
-      reply({ error: '临时文件状态不一致，无法续传' });
-      return;
-    }
-
-    // 暂停期间 hasher 状态已丢失：重新读取已落盘字节，保证最终摘要覆盖整份文件
-    let hasher: Hash | null = null;
-    if (paused.integrityDigest) {
-      hasher = createHash('sha256');
+      let diskBytes: number;
       try {
-        await new Promise<void>((resolve, reject) => {
-          const stream = createReadStream(paused.tempPath);
-          stream.on('data', (chunk) => hasher!.update(chunk as Buffer));
-          stream.on('error', reject);
-          stream.on('end', resolve);
-        });
-      } catch (err) {
-        log.error(`续传前重建摘要失败 uploadId=${uploadId}:`, err);
+        diskBytes = (await stat(paused.tempPath)).size;
+      } catch {
         await discardPausedUpload(uploadId);
-        reply({ error: '读取临时文件失败，无法续传' });
+        reply({ error: '临时文件已不存在，无法续传' });
         return;
       }
-    }
-
-    let writeStream: WriteStream;
-    try {
-      writeStream = createWriteStream(paused.tempPath, { flags: 'a', mode: 0o600 });
-    } catch {
-      await discardPausedUpload(uploadId);
-      reply({ error: '重新打开临时文件失败，无法续传' });
-      return;
-    }
-
-    clearTimeout(paused.timer);
-    pausedUploads.delete(uploadId);
-
-    const timer = setTimeout(() => {
-      const current = uploadTransfers.get(uploadId);
-      if (current && !current.completed) {
-        log.warn('文件上传超时，丢弃 uploadId:', uploadId);
-        abortUploadTransfer(uploadId, 'TIMEOUT', '上传超时').catch(() => {});
+      if (diskBytes !== paused.actualBytes) {
+        await discardPausedUpload(uploadId);
+        reply({ error: '临时文件状态不一致，无法续传' });
+        return;
       }
-    }, 5 * 60 * 1000);
 
-    uploadTransfers.set(uploadId, {
-      uploadId,
-      tempPath: paused.tempPath,
-      saveDir: paused.saveDir,
-      writeStream,
-      fileName: paused.fileName,
-      mimeType: paused.mimeType,
-      category: paused.category,
-      targetCategory: paused.targetCategory,
-      conflictPolicy: paused.conflictPolicy,
-      totalSize: paused.totalSize,
-      actualBytes: paused.actualBytes,
-      seq: paused.seq,
-      lastProgressAt: 0,
-      integrityDigest: paused.integrityDigest,
-      hasher,
-      resumable: true,
-      sidecarPath: paused.sidecarPath,
-      clientId: paused.clientId,
-      sessionId: paused.sessionId,
-      timer,
-      completed: false,
-    });
+      // 暂停期间 hasher 状态已丢失：重新读取已落盘字节，保证最终摘要覆盖整份文件
+      let hasher: Hash | null = null;
+      if (paused.integrityDigest) {
+        hasher = createHash('sha256');
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const stream = createReadStream(paused.tempPath);
+            stream.on('data', (chunk) => hasher!.update(chunk as Buffer));
+            stream.on('error', reject);
+            stream.on('end', resolve);
+          });
+        } catch (err) {
+          log.error(`续传前重建摘要失败 uploadId=${uploadId}:`, err);
+          await discardPausedUpload(uploadId);
+          reply({ error: '读取临时文件失败，无法续传' });
+          return;
+        }
+      }
 
-    writeStream.on('error', (err) => {
-      log.error(`续传写入流错误 uploadId=${uploadId}:`, err);
-      void abortUploadTransfer(uploadId, uploadErrorCode(err), uploadErrorMessage(err, '写入临时文件失败'));
-    });
+      let writeStream: WriteStream;
+      try {
+        writeStream = createWriteStream(paused.tempPath, { flags: 'a', mode: 0o600 });
+      } catch {
+        await discardPausedUpload(uploadId);
+        reply({ error: '重新打开临时文件失败，无法续传' });
+        return;
+      }
 
-    log.info(`上传续传: ${uploadId} 从 ${paused.actualBytes}/${paused.totalSize} 字节继续，seq=${paused.seq}`);
-    reply({
-      receivedBytes: paused.actualBytes,
-      nextSeq: paused.seq,
-      totalSize: paused.totalSize,
-    });
+      clearTimeout(paused.timer);
+      pausedUploads.delete(uploadId);
+
+      const timer = setTimeout(() => {
+        const current = uploadTransfers.get(uploadId);
+        if (current && !current.completed) {
+          log.warn('文件上传超时，丢弃 uploadId:', uploadId);
+          abortUploadTransfer(uploadId, 'TIMEOUT', '上传超时').catch(() => {});
+        }
+      }, 5 * 60 * 1000);
+
+      uploadTransfers.set(uploadId, {
+        uploadId,
+        tempPath: paused.tempPath,
+        saveDir: paused.saveDir,
+        writeStream,
+        fileName: paused.fileName,
+        mimeType: paused.mimeType,
+        category: paused.category,
+        targetCategory: paused.targetCategory,
+        conflictPolicy: paused.conflictPolicy,
+        totalSize: paused.totalSize,
+        actualBytes: paused.actualBytes,
+        seq: paused.seq,
+        lastProgressAt: 0,
+        integrityDigest: paused.integrityDigest,
+        hasher,
+        resumable: true,
+        sidecarPath: paused.sidecarPath,
+        clientId: paused.clientId,
+        sessionId: paused.sessionId,
+        timer,
+        completed: false,
+      });
+
+      writeStream.on('error', (err) => {
+        log.error(`续传写入流错误 uploadId=${uploadId}:`, err);
+        void abortUploadTransfer(uploadId, uploadErrorCode(err), uploadErrorMessage(err, '写入临时文件失败'));
+      });
+
+      log.info(`上传续传: ${uploadId} 从 ${paused.actualBytes}/${paused.totalSize} 字节继续，seq=${paused.seq}`);
+      reply({
+        receivedBytes: paused.actualBytes,
+        nextSeq: paused.seq,
+        totalSize: paused.totalSize,
+      });
+    } finally {
+      pendingUploadStarts.delete(uploadId);
+    }
   });
 
   // --- MSG_SYSTEM: 系统消息 ---
@@ -1654,6 +1704,8 @@ export function resetUploadTransfersForTests(): void {
     transfer.writeStream?.destroy();
   }
   uploadTransfers.clear();
+  pendingUploadStarts.clear();
+  chunkQueues.clear();
   for (const paused of pausedUploads.values()) {
     clearTimeout(paused.timer);
   }

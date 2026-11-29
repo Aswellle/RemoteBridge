@@ -165,6 +165,12 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **上传初始化与分块并发修复**：UPLOAD_START/CMD_UPLOAD_RESUME 的查重通过到
+  任务登记之间隔着多个 await，并发同 uploadId 的两条消息都会通过检查并相互
+  覆盖（前者的写入流与超时计时器成为孤儿）；现在查重后同步占位、初始化结束
+  无论成败都移除，把窗口闭合为同步区间。二进制分块此前并发处理，写入流在
+  背压 drain 等待期间 transfer.seq 未前移，后续分块全部被当乱序丢弃（慢盘 +
+  快网络下上传挂死至超时）；现在每个 transfer 用 promise 链串行处理分块
 - **可访问性关键修复**：桌面端全局焦点环引用不存在的 `--ring` 变量导致整条声明
   失效（Tab 导航无任何焦点指示），改用主题令牌 `--accent-ring`；安全日志表头
   缺「时间」列导致表头与数据列整体错位；Web 上传恢复入口的文件输入由
