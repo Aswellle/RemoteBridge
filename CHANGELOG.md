@@ -165,6 +165,15 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **Web 上传状态机修复**：下载项 fileName 此前用 `split('/').pop() ||
+  split('\')` 提取——反斜杠路径第一个 pop 恒真，Windows 路径显示为完整
+  路径；改按 `/` 与 `\` 统一拆分。messages 数组的 500 条截断此前可丢掉
+  未完成上传的占位消息（上传状态机按 uploadId 在其中查找状态），在传大
+  文件会被聊天量「顶掉」中止；截断时保留未完成上传的占位。发送缓冲等待
+  返回后不复查消息状态会把 HOST_OFFLINE 的暂停继续发一块、并把暂停误报
+  为「发送中断」超时错误；等待后复查并让暂停优先。退出会话清理后到达的
+  迟到回调此前会把 File 引用塞回重试表滞留内存（UI 不可见），清理期间
+  置位标志使其成为 no-op
 - **SQLite 语句缓存**：desktop 本地库的操作此前每次调用都重新编译 SQL
   （热路径如 file-server 每请求读 allowed_directories）；按静态 SQL 字面量
   缓存编译后的语句
