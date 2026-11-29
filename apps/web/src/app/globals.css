@@ -1,8 +1,68 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+
+/* shared 包中的 EVENT_TYPE_COLORS 等类名不在 web 源码目录内，v4 的自动
+   source detection 不保证扫描工作区外目录，这里显式声明（路径相对本文件）。 */
+@source '../../../../packages/shared/src';
+
+@theme inline {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-success: hsl(var(--success));
+  --color-warning: hsl(var(--warning));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+
+  /* 保持 v3 tailwind.config.ts 的圆角映射：lg/md/sm 基于 --radius 派生，
+     否则 v4 默认圆角会与 v3 的视觉层级不同。 */
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "Segoe UI Variable", "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    "Noto Sans", "Liberation Sans", "PingFang SC", "Microsoft YaHei",
+    "Hiragino Sans GB", "WenQuanYi Micro Hei", sans-serif,
+    "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
+  --font-mono: "SF Mono", "JetBrains Mono", "Fira Code", "Cascadia Code",
+    ui-monospace, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Courier New", monospace;
+}
 
 @layer base {
+  /* 保留 v3 Preflight 的默认边框色/占位符色/按钮光标：
+     v4 分别改为 currentColor、50% currentColor 和默认光标。当前界面大部分
+     边框/占位符已显式指定颜色，这里只兜底未指定处，避免迁移造成无解释差异。 */
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: #e5e7eb; /* v3 colors.gray.200 */
+  }
+
+  button,
+  [role='button'] {
+    cursor: pointer;
+  }
+
+  ::placeholder {
+    color: #9ca3af; /* v3 colors.gray.400 */
+    opacity: 1;
+  }
+
   :root {
     --background: 222 47% 7%;      /* gray-950 */
     --foreground: 210 40% 96%;     /* gray-100 */
@@ -77,10 +137,8 @@ body {
 
 
 /* 显式系统字体工具类（用于品牌 Logo 等需固定字体的场景） */
-@layer utilities {
-  .font-system {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
-  }
+@utility font-system {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
 }
 
 /* 自定义滚动条 */
