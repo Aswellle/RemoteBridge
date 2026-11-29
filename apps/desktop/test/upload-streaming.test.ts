@@ -74,7 +74,7 @@ const TEST_FILE_SIZE = 600 * 1024; // 600KB — spans multiple 256KB chunks
 
 describe('V2 Upload Binary Streaming (P1-01)', () => {
   beforeAll(() => {
-    setupMessageHandlers(null);
+    setupMessageHandlers(() => null);
   });
 
   beforeEach(() => {
@@ -84,7 +84,7 @@ describe('V2 Upload Binary Streaming (P1-01)', () => {
     binaryHandlers = [];
     resetUploadTransfersForTests();
     // Re-register handlers after reset
-    setupMessageHandlers(null);
+    setupMessageHandlers(() => null);
   });
 
   afterAll(async () => {

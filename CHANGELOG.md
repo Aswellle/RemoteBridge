@@ -165,6 +165,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **WS 处理器改用窗口 getter**：`setupMessageHandlers` 此前捕获窗口实例，
+  窗口销毁重建（macOS activate 路径可达）后长生命周期的 WS 事件处理器
+  对已销毁实例调用 `webContents.send` 抛 "Object has been destroyed"，
+  事件丢失且未捕获异常；改为传入 getter（与 auth/dirs 模块一致）
 - **preload 订阅精确替换**：`onX` 封装此前先 `removeAllListeners` 再注册，
   同一频道的第二个订阅者会静默顶掉第一个；现在按频道精确替换上一个
   订阅（语义不变）并返回取消函数，渲染层可显式退订

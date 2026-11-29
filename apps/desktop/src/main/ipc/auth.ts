@@ -76,7 +76,7 @@ function connectRelay(
   });
 
   // 设置消息处理器
-  setupMessageHandlers(getMainWindow());
+  setupMessageHandlers(getMainWindow);
 
   // 设置目录操作处理器
   setupDirWsHandlers(getMainWindow());

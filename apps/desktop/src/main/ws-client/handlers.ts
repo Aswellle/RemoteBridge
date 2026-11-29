@@ -1034,7 +1034,10 @@ async function uploadFinalize(uploadId: string): Promise<void> {
 }
 
 // ===== 设置消息处理器 =====
-export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
+export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null): void {
+  // 以 getter 取窗口而非捕获实例：窗口销毁重建（macOS activate 等）后，
+  // 长生命周期的 WS 处理器持有的旧实例已 destroyed，send 会抛
+  // "Object has been destroyed" 且事件丢失
   const client = getRelayClient();
   if (!client) return;
   // --- CLIENT_JOINED: 新客户端加入 ---
@@ -1059,7 +1062,7 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
     }
 
     // 通知渲染进程
-    mainWindow?.webContents.send('event:client-joined', payload);
+    getMainWindow()?.webContents.send('event:client-joined', payload);
   });
   // --- CLIENT_LEFT: 客户端离开 ---
   client.on(WSMessageType.CLIENT_LEFT, (payload: ClientLeftPayload) => {
@@ -1075,7 +1078,7 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
         (transfer) => transfer.clientId === payload.clientId && transfer.resumable,
       );
     }
-    mainWindow?.webContents.send('event:client-left', payload);
+    getMainWindow()?.webContents.send('event:client-left', payload);
   });
 
   // --- MSG_TEXT: 文本消息 ---
@@ -1098,7 +1101,7 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
     }
 
     // 通知渲染进程
-    mainWindow?.webContents.send('event:new-message', payload);
+    getMainWindow()?.webContents.send('event:new-message', payload);
   });
 
   // --- 上传目标目录列表：只暴露 Host 自己配置的分类目录 ---
@@ -1677,7 +1680,7 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
   // --- MSG_SYSTEM: 系统消息 ---
   client.on(WSMessageType.MSG_SYSTEM, (payload: MsgSystemPayload) => {
     log.debug('系统消息:', payload);
-    mainWindow?.webContents.send('event:new-message', {
+    getMainWindow()?.webContents.send('event:new-message', {
       ...payload,
       timestamp: Date.now(),
     });
@@ -1696,7 +1699,7 @@ export function setupMessageHandlers(mainWindow: BrowserWindow | null): void {
         (paused) => paused.sessionId === payload.sessionId,
       ).catch((err) => log.error('清理暂停上传失败:', err));
     }
-    mainWindow?.webContents.send('event:session-revoked', payload);
+    getMainWindow()?.webContents.send('event:session-revoked', payload);
   });
 }
 

@@ -65,7 +65,7 @@ async function dispatchBinary(frame: Buffer) {
 
 beforeAll(() => {
   testUploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-handlers-test-'));
-  setupMessageHandlers(null);
+  setupMessageHandlers(() => null);
 });
 
 afterAll(async () => {
@@ -87,7 +87,7 @@ beforeEach(() => {
   jsonHandlers = new Map();
   binaryHandlers = [];
   resetUploadTransfersForTests();
-  setupMessageHandlers(null);
+  setupMessageHandlers(() => null);
 });
 
 describe('V2 Upload Binary Streaming — security & correctness (TST-H2)', () => {
