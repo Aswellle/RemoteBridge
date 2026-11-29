@@ -129,7 +129,7 @@ export default function SecurityPage() {
           <select
             value={filterEventType}
             onChange={(e) => setFilterEventType(e.target.value)}
-            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-sm"
+            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-base sm:text-sm"
           >
             <option value="">全部</option>
             {Object.entries(EVENT_TYPE_LABELS).map(([value, label]) => (
@@ -145,7 +145,7 @@ export default function SecurityPage() {
             value={filterClientId}
             onChange={(e) => setFilterClientId(e.target.value)}
             placeholder="筛选客户端"
-            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-sm w-48"
+            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-base sm:text-sm w-48"
           />
         </div>
         <button
@@ -155,7 +155,7 @@ export default function SecurityPage() {
           刷新
         </button>
 
-        <span className="text-sm text-muted-foreground ml-auto">
+        <span className="text-sm text-muted-foreground ml-auto tabular-nums">
           共 {total} 条记录
         </span>
       </div>
@@ -228,7 +228,7 @@ export default function SecurityPage() {
       {/* 分页控件 */}
       {totalPages > 1 && (
         <div className="flex items-center justify-between mt-4">
-          <span className="text-sm text-muted-foreground">
+          <span className="text-sm text-muted-foreground tabular-nums">
             第 {page} / {totalPages} 页
           </span>
           <div className="flex items-center gap-2">

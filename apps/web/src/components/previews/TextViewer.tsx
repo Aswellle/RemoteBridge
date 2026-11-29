@@ -147,7 +147,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
               {Array.from({ length: lineCount }, (_, i) => (
                 <div
                   key={i + 1}
-                  className="text-muted-foreground leading-6"
+                  className="text-muted-foreground"
                   style={{ fontSize: `${fontSize}px`, fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace' }}
                 >
                   {i + 1}
@@ -166,7 +166,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
               tabSize: 2,
             }}
           >
-            <code className="text-foreground leading-6">{content}</code>
+            <code className="text-foreground" style={{ lineHeight: 1.6 }}>{content}</code>
           </pre>
         </div>
       </div>

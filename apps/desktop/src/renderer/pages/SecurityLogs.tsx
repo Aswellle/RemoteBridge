@@ -159,7 +159,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="whitespace-nowrap text-sm text-muted-foreground">
+          <span className="whitespace-nowrap text-sm text-muted-foreground tabular-nums">
             共 {total} 条记录
           </span>
           <Button variant="secondary" onClick={() => fetchLogs(1)}>
@@ -255,7 +255,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
       {/* 分页控件 */}
       {totalPages > 1 && (
         <div className="flex items-center justify-between mt-4">
-          <span className="text-sm text-muted-foreground">
+          <span className="text-sm text-muted-foreground tabular-nums">
             第 {page} / {totalPages} 页
           </span>
           <div className="flex items-center gap-2">

@@ -154,14 +154,14 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
             onChange={(e) => changeQuery(e.target.value)}
             placeholder="搜索当前目录"
             aria-label="搜索当前目录"
-            className="w-full pl-8 pr-3 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
+            className="w-full pl-8 pr-3 py-1.5 text-base sm:text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
           />
         </div>
         <select
           value={typeFilter}
           onChange={(e) => changeTypeFilter(e.target.value as FileTypeFilter)}
           aria-label="按类型筛选"
-          className="px-2 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
+          className="px-2 py-1.5 text-base sm:text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
         >
           <option value="all">全部类型</option>
           <option value="folders">文件夹</option>
@@ -174,7 +174,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
           value={`${sortKey}:${sortDir}`}
           onChange={(e) => changeSort(e.target.value)}
           aria-label="排序方式"
-          className="px-2 py-1.5 text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
+          className="px-2 py-1.5 text-base sm:text-sm bg-background border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring"
         >
           <option value="name:asc">名称 A→Z</option>
           <option value="name:desc">名称 Z→A</option>
@@ -253,7 +253,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
 
           {paged.totalPages > 1 && (
             <div className="flex items-center justify-between px-4 md:px-6 py-3 text-sm text-muted-foreground">
-              <span>共 {visibleEntries.length} 项 · 第 {paged.page + 1}/{paged.totalPages} 页</span>
+              <span className="tabular-nums">共 {visibleEntries.length} 项 · 第 {paged.page + 1}/{paged.totalPages} 页</span>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setPage(paged.page - 1)}

@@ -530,7 +530,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
               {lineNumbers && (
                 <div className="shrink-0 text-right select-none border-r border-border bg-card/30 py-4 pr-3">
                   {lines.map((_, i) => (
-                    <div key={i} className="text-muted-foreground leading-6" style={{ fontSize: `${fontSize}px`, fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace' }}>
+                    <div key={i} className="text-muted-foreground" style={{ lineHeight: 1.6, fontSize: `${fontSize}px`, fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace' }}>
                       {i + 1}
                     </div>
                   ))}
@@ -549,7 +549,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
               >
                 <code>
                   {lines.map((line, i) => (
-                    <div key={i} className="leading-6">
+                    <div key={i}>
                       {buildSegments(line).map((seg, j) =>
                         seg.hi ? (
                           <mark key={j} className="dv-hl">

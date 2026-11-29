@@ -241,9 +241,9 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
               </div>
               <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
                 <span>
-                  {formatFileSize(transfer.transferredBytes)} / {formatFileSize(transfer.fileSize)}
+                  <span className="tabular-nums">{formatFileSize(transfer.transferredBytes)} / {formatFileSize(transfer.fileSize)}</span>
                 </span>
-                <span className="flex items-center gap-2">
+                <span className="flex items-center gap-2 tabular-nums">
                   {isPaused && <span className="text-amber-600">等待重连</span>}
                   {transfer.speed > 0 && <span>{formatSpeed(transfer.speed)}</span>}
                   {transfer.eta > 0 && transfer.eta < 3600 && (
