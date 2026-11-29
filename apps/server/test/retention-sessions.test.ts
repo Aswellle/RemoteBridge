@@ -33,8 +33,9 @@ describe('runRetentionCleanup — sessions 清理', () => {
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-retention-'));
     process.env.RB_DATA_DIR = tmpDir;
-    // db/client 在 import 时按 RB_DATA_DIR 打开库并执行 DDL
-    await import('../src/db/client');
+    const client = await import('../src/db/client');
+    // db/client 打开库但不随 import 建 DDL（由 main/index.ts 显式调用）
+    client.initDatabase();
     db = new Database(path.join(tmpDir, 'remotebridge.db'));
     // sessions.host_id 对 hosts 有外键约束
     db.prepare(
