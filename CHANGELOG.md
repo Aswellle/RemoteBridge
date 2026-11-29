@@ -106,7 +106,9 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   main/preload/renderer，避免陈旧的 `dist/win-unpacked` 被打入 app.asar；shared 已
   完全打包，改为 devDependency。12.11.1 通过 `prebuild-install` 提供 Windows Node 22
   预编译产物；13.x 缺少 install 脚本会触发隐式 node-gyp，暂不采用
-- **主版本升级的后续项**：TypeScript 7 原生编译器、Turborepo 2、Vitest 5、Tailwind CSS 4 / tailwind-merge 3 尚未升级
+- **Turborepo 2**：`turbo` 1.13 → 2.11.13，`turbo.json` 的 `pipeline` 改为 `tasks`；
+  四包 `build`/`lint` 通过
+- **主版本升级的后续项**：TypeScript 7 原生编译器、Vitest 5、Tailwind CSS 4 / tailwind-merge 3 尚未升级
 - **依赖补丁更新**：`ws` 8.23.1、`fastify` 5.12.8、`axios` 1.21.1、`drizzle-orm` 0.45.4、
   `drizzle-kit` 0.31.11、`tsx` 4.23.15、`sonner` 2.0.8、`happy-dom` 20.14.6、
   `esbuild` 0.28.2、`postcss` 8.5.34、`autoprefixer` 10.7.1、`browserslist` 4.29.6、
