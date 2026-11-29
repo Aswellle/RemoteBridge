@@ -170,7 +170,7 @@ function NavButton({
       <span className="mr-3 shrink-0">{icon}</span>
       <span className="text-sm font-medium">{label}</span>
       {badge !== undefined && badge > 0 && (
-        <span className="ml-auto bg-destructive text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
+        <span className="ml-auto bg-destructive text-white text-xs font-bold rounded-full min-w-5 px-1 h-5 flex items-center justify-center">
           {badge > 99 ? '99+' : badge}
         </span>
       )}
@@ -1005,7 +1005,7 @@ export default function App() {
                 {directories.map((dir: any) => (
                   <div
                     key={dir.id}
-                    className="bg-surface-raised rounded-lg p-4 flex items-center justify-between hover:bg-surface-hover transition-colors"
+                    className="bg-surface-raised rounded-lg p-4 flex items-center justify-between"
                   >
                     <div className="flex items-center gap-4 min-w-0 flex-1">
                       {/* 目录图标 */}

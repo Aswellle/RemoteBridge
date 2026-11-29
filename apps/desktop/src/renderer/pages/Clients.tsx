@@ -312,7 +312,7 @@ export default function ClientsPage() {
               description="文件访问操作会自动记录到此处"
             />
           ) : (
-            <div className="overflow-hidden rounded-lg">
+            <div className="overflow-x-auto rounded-lg">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-[color-mix(in_srgb,currentColor_8%,transparent)] text-left text-muted-foreground">
@@ -338,7 +338,7 @@ export default function ClientsPage() {
                     return (
                       <tr
                         key={log.id}
-                        className="border-b border-[color-mix(in_srgb,currentColor_8%,transparent)] transition-colors hover:bg-surface-hover"
+                        className="border-b border-[color-mix(in_srgb,currentColor_8%,transparent)]"
                       >
                         <td className="px-4 py-2.5 text-muted-foreground">
                           {formatTime(log.created_at)}

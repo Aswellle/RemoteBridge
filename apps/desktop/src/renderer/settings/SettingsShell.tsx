@@ -360,12 +360,8 @@ export default function SettingsShell() {
               lrStatus={lrStatus}
               lrPort={lrPort}
               configUrlPointsToLocal={configUrlPointsToLocal}
-              hasDraft={hasConnectionDraft}
-              isSaving={isSaving}
               saveStatus={saveStatus}
               statusMessage={statusMessage}
-              onSave={handleSaveConnection}
-              onDiscard={handleDiscardConnection}
               onFillLocal={handleFillLocalRelayUrls}
             />
           )}

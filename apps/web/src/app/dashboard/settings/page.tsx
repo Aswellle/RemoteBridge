@@ -60,7 +60,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="p-6 max-w-2xl">
+    <div className="px-4 sm:px-6 lg:px-8 py-6 max-w-2xl">
       <h1 className="text-2xl font-semibold text-foreground mb-6 flex items-center gap-2">
         <SettingsIcon className="w-6 h-6 text-muted-foreground" />
         设置

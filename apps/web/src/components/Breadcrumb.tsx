@@ -37,7 +37,7 @@ export default function Breadcrumb({ items, onNavigate }: BreadcrumbProps) {
             // 可点击的上级目录
             <button
               onClick={() => onNavigate(item.path)}
-              className="text-primary hover:text-primary/80 hover:underline transition-colors"
+              className="inline-flex min-h-[24px] items-center text-primary hover:text-primary/80 hover:underline transition-colors"
             >
               {item.name}
             </button>

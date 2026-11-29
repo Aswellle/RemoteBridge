@@ -66,7 +66,7 @@ export default function DashboardPage() {
   // 未连接时显示提示
   if (connectionStatus !== 'connected') {
     return (
-      <div className="p-8">
+      <div className="px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         <Skeleton className="h-8 w-40 mb-6" />
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 mb-8">
           {[0, 1, 2, 3].map((i) => (
@@ -95,7 +95,7 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="p-8">
+    <div className="px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
       <h2 className="text-2xl font-semibold mb-6">连接概览</h2>
 
       {/* 统计卡片 */}

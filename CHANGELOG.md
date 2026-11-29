@@ -165,6 +165,15 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **布局修复（web + desktop）**：移动端汉堡按钮此前覆盖各页页首标题
+  （固定定位未与内容让位协商），主内容区加 `pt-14 lg:pt-0`；四套页面容器
+  内边距统一为 `px-4 sm:px-6 lg:px-8 py-6 sm:py-8`；传输中心高度 100vh →
+  100dvh（移动端地址栏伸缩时取消/重试按钮可能被裁剪）；桌面端 Clients
+  表格改横向滚动（overflow-hidden 会裁掉行内操作按钮）；连接页删除与
+  sticky footer 重复的内联保存按钮组（双套主按钮同屏）；目录行与活动
+  日志行去掉非交互容器的 hover 高亮（假示能）；未读徽标 99+ 溢出改
+  min-w + padding；文件列表相邻控件间距 8 → 12px；面包屑命中区补到
+  ≥24px
 - **zustand 整店订阅改按字段选择器**：8 个页面/组件此前 `useAppStore()`
   无 selector 整店订阅——下载进度每 200ms 一次更新会让仪表盘布局树、
   消息页 500 条气泡列表等全部组件整体重渲染，传输活跃时页面持续空转；

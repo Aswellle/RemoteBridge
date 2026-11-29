@@ -145,7 +145,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
   return (
     <div className="[&>*+*]:border-t [&>*+*]:border-border" role="list">
       {/* 搜索 / 类型筛选 / 排序 */}
-      <div className="flex flex-col sm:flex-row gap-2 px-4 md:px-6 py-3 bg-card/60">
+      <div className="flex flex-col sm:flex-row gap-3 px-4 md:px-6 py-3 bg-card/60">
         <div className="relative flex-1 min-w-0">
           <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
