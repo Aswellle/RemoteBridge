@@ -65,6 +65,7 @@ const LIMITS = {
   path: 4096,
   name: 255,
   url: 8192,
+  /** 消息正文上限：WS 路径由 MSG_TEXT 校验器执行，REST 回退路径需单独引用 */
   text: 32 * 1024,
   errorMessage: 1024,
   errorCode: 64,
@@ -75,6 +76,9 @@ const LIMITS = {
   httpDate: 64,
   futureSkewMs: 24 * 60 * 60 * 1000,
 } as const;
+
+/** 消息正文长度上限（与 MSG_TEXT schema 一致），REST 回退路由校验用 */
+export const MAX_MESSAGE_TEXT_LENGTH = LIMITS.text;
 
 // ===== helpers =====
 

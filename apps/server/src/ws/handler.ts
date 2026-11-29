@@ -33,6 +33,24 @@ import {
   setConnMeta,
 } from './connection-registry';
 import { resolvePendingRequest, rejectPendingRequestsForHost, rejectAllPendingRequests } from './pending-requests';
+
+// ===== 每连接消息写入限速（固定窗口） =====
+// 认证后的连接可高频灌 32KB 消息：90 天保留期内 messages 表无界增长，
+// 且逐条 fire-and-forget 写库占用 IO。超限的消息整体拒绝（不落库、不中继）
+const MSG_WRITE_WINDOW_MS = 60_000;
+const MSG_WRITE_MAX_PER_WINDOW = 60;
+const msgWriteWindows = new WeakMap<object, { count: number; windowStart: number }>();
+
+function checkMessageWriteRate(socket: object): boolean {
+  const now = Date.now();
+  const state = msgWriteWindows.get(socket);
+  if (!state || now - state.windowStart >= MSG_WRITE_WINDOW_MS) {
+    msgWriteWindows.set(socket, { count: 1, windowStart: now });
+    return true;
+  }
+  state.count += 1;
+  return state.count <= MSG_WRITE_MAX_PER_WINDOW;
+}
 import {
   trackPendingResource,
   takePendingResource,
@@ -403,6 +421,15 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
       const sessionId = meta.sessionId || message.sessionId || '';
 
       if (sessionId && payload.content) {
+        // 每连接限速：认证后的连接可高频灌消息，90 天保留期内表无界增长
+        if (!checkMessageWriteRate(socket)) {
+          sendWSMessage(socket, {
+            type: WSMessageType.ERROR,
+            payload: { code: 'RATE_LIMITED', message: '消息发送过于频繁，请稍后再试' },
+            timestamp: Date.now(),
+          });
+          return;
+        }
         void db.insert(messages).values({
           id: payload.messageId || message.id || randomUUID(),
           sessionId,

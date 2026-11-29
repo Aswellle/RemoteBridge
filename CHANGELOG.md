@@ -165,6 +165,18 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **WS 消息写入限速**：认证后的连接此前可高频灌 32KB 消息，90 天保留期内
+  messages 表无界增长且逐条写库占用 IO。现在按连接做固定窗口限速
+  （60 条/分钟），超限返回 ERROR（RATE_LIMITED），不落库不中继；REST 回退
+  发送路径的内容长度与 WS 的 MSG_TEXT 校验器对齐（32KB），不再受 1MB
+  bodyLimit 放行超大消息
+- **访问日志凭证脱敏**：WS 鉴权兼容保留的 `?token=<JWT>&ticket=...` 查询串
+  会随 req.url 进入 access log（Host token 有效期 90 天）；pino 序列化器
+  现在把查询串中的 token/ticket 参数替换为 ***
+- **sessions 保留清理**：保留任务此前只清 messages/security_logs，每次 PIN
+  连接新增的 session 行（含并发 409 的孤儿行）无限膨胀；现在已撤销或已过期
+  超过 90 天保留期的会话分批清理，hosts 表为注册身份不在清理范围，
+  新增保留清理回归测试
 - **响应结算绑定发起 Host**：`RESP_FILE_CHUNK`/`RESP_FILE_ERROR` 隧道帧
   （JSON 与二进制两条路径）与 `RESP_*` 待处理请求的结算此前只按
   transferId/requestId 匹配，不校验消息发送方；恶意 Host 可凭随机 ID 消费

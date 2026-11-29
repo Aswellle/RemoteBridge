@@ -41,6 +41,17 @@ const APP_VERSION = loadVersion();
 const app = Fastify({
   logger: {
     level: process.env.LOG_LEVEL ?? 'info',
+    // WS 鉴权兼容保留 ?token=<JWT>&ticket=... 查询串（90 天有效期的 Host token
+    // 会随 req.url 进入 access log）；redact 不可条件化，改写序列化器在记录前
+    // 把查询串中的 token/ticket 参数替换为 ***
+    serializers: {
+      req: (raw: { method?: string; url?: string; remoteAddress?: string }) => {
+        const url = typeof raw.url === 'string'
+          ? raw.url.replace(/([?&])(token|ticket)=([^&]*)/g, '$1$2=***')
+          : raw.url;
+        return { method: raw.method, url, remoteAddress: raw.remoteAddress };
+      },
+    },
   },
   // 部署在 Caddy 反向代理之后：信任 X-Forwarded-For，确保限流按真实客户端 IP 计数
   trustProxy: true,
