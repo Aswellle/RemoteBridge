@@ -999,6 +999,9 @@ async function uploadFinalize(uploadId: string): Promise<void> {
     // Ensure map entry is removed on failure; 若提交阶段数据仍完整保留在临时文件，
     // 不要删除它（preserveTemp），否则覆盖失败会同时丢掉旧文件与新数据
     uploadTransfers.delete(uploadId);
+    // closeUploadWriteStream 超时抛错时流仍开着：Windows 上句柄未释放会使
+    // 下面的 unlink 失败、临时文件滞留；先销毁流再清理
+    transfer.writeStream?.destroy();
     if (err?.preserveTemp) {
       log.error(`上传提交失败，临时文件保留以便恢复: ${transfer.tempPath}`);
     } else {

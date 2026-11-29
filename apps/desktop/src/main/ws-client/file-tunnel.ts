@@ -219,6 +219,18 @@ export function setupFileTunnelHandler(): void {
         if (isEof) break;
       }
 
+      // 文件比声明短（传输中被截断等）：流已耗尽但 eof 帧未发出，对端会一直
+      // 等待剩余分块直至超时——发 RESP_FILE_ERROR 让代理侧立即失败
+      // （二进制 codec 没有 error 位，JSON 错误消息是既有的错误通道）
+      if (sentBytes < rangeLength) {
+        log.warn(`文件隧道流提前结束: transferId=${transferId}, sent=${sentBytes}/${rangeLength}`);
+        client.send({
+          type: WSMessageType.RESP_FILE_ERROR,
+          payload: { transferId, code: 'TRUNCATED', message: `文件在传输中被截断（已发送 ${sentBytes}/${rangeLength} 字节）` },
+          timestamp: Date.now(),
+        });
+      }
+
       // Cleanup abort listener and controller
       abortController.signal.removeEventListener('abort', onAbort);
       cleanup();

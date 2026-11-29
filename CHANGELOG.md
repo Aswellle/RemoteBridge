@@ -165,6 +165,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **上传与隧道收尾健壮性**：uploadFinalize 提交失败的 catch 路径此前只
+  delete+unlink——closeUploadWriteStream 超时抛错后流仍开着，Windows 上
+  句柄未释放导致 unlink 失败、临时文件滞留，现在先销毁写入流再清理；
+  文件隧道流提前结束（文件传输中被截断）时此前不发 eof 帧，对端等待
+  剩余分块直至超时，现在发 RESP_FILE_ERROR（TRUNCATED）让代理侧立即失败
 - **窗口与进程健壮性**：生产 CSP 去掉 `script-src unsafe-inline`（index.html
   只有外部 module script）；`will-navigate` 白名单前缀此前用 path.join 产生
   的反斜杠路径与 Chromium 的正斜杠 file URL 永不匹配（自导航全被拒），改用
