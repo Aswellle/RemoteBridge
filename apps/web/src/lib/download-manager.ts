@@ -12,7 +12,7 @@ import { logger } from './logger';
  * RESP_DOWNLOAD_* 必须且只能在这里消费：多处监听会导致同一响应触发多次下载，
  * 且 Host 返回的 downloadUrl 是它本机文件服务器的 127.0.0.1 地址，
  * 任何绕过代理改写直接使用该地址的路径在远程访问时都会失败。
- * 链路：store.requestDownload 发请求 → 这里消费响应并回写进度 → DownloadPanel 纯展示。
+ * 链路：store.requestDownload 发请求 → 这里消费响应并回写进度 → TransferCenter 展示。
  */
 
 // ===== 下载中止控制器 =====
@@ -56,7 +56,7 @@ function clearResumeState(downloadId: string): void {
   resumeStates.delete(downloadId);
 }
 
-/** 中止指定下载（由 DownloadPanel/预览组件在卸载时调用）。已完成的下载为 no-op。 */
+/** 中止指定下载（由预览组件在卸载时调用）。已完成的下载为 no-op。 */
 export function cancelDownload(downloadId: string): void {
   const ctrl = downloadControllers.get(downloadId);
   const download = useAppStore.getState().activeDownloads.find((d) => d.id === downloadId);

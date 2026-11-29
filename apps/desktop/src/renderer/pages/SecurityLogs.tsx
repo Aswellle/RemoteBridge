@@ -16,9 +16,6 @@ const EVENT_TYPE_TONES: Record<string, BadgeTone> = {
   ACCESS: 'info',
 };
 
-const eventTypeTone = (eventType: string): BadgeTone =>
-  EVENT_TYPE_TONES[eventType] ?? 'neutral';
-
 // ===== 安全日志条目类型 =====
 interface SecurityLogEntry {
   id: string;

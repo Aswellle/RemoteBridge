@@ -12,7 +12,7 @@
  * 重构而打乱执行顺序，否则会出现"token 为空"之类难以定位真实原因的级联失败。
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, afterAll } from 'vitest';
 import http from 'http';
 import WebSocket from 'ws';
 

@@ -66,7 +66,6 @@ vi.mock('../src/main/config/store', () => ({
   },
 }));
 
-var httpHandlers = new Map<string, (...args: any[]) => any>();
 vi.mock('http', () => {
   const get = (url: string, opts: any, cb: (res: any) => void) => {
     const handlers = new Map<string, (...args: any[]) => void>();

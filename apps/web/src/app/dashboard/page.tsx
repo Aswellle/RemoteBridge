@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useShallow } from 'zustand/react/shallow';
 import { useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Wifi, Monitor, MessageSquare, Download, FolderOpen, ShieldCheck, ArrowUp, ArrowDown, Info, LinkIcon, FileText } from 'lucide-react';
+import { Wifi, Monitor, MessageSquare, Download, FolderOpen, ShieldCheck, ArrowUp, ArrowDown, Info } from 'lucide-react';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';

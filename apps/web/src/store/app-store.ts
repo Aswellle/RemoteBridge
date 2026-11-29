@@ -33,15 +33,6 @@ export interface SendFileOptions {
   conflictPolicy?: UploadConflictPolicy;
 }
 
-function uint8ToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const len = bytes.byteLength;
-  for (let i = 0; i < len; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
-
 // ===== Host history entry =====
 export interface HostHistoryEntry {
   hostId: string;
@@ -205,7 +196,6 @@ export interface AppState {
   requestDownload: (filePath: string) => void;
   /** 以原 downloadId 作为 requestId 重新申请下载授权，用于断点续传 */
   requestDownloadResume: (downloadId: string) => boolean;
-  requestPreview: (filePath: string) => void;
   loadMessageHistory: (sessionId: string, page?: number) => Promise<void>;
 }
 
@@ -1048,35 +1038,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
 
-  // 请求文件预览
-  requestPreview: (filePath) => {
-    const { wsInstance, sessionId } = get();
-    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return;
-
-    const requestId = crypto.randomUUID();
-
-    const message: WSMessage = {
-      id: crypto.randomUUID(),
-      type: WSMessageType.CMD_REQUEST_PREVIEW,
-      payload: {
-        filePath,
-        requestId,
-      },
-      timestamp: Date.now(),
-      sessionId: sessionId || undefined,
-    };
-
-    wsInstance.send(JSON.stringify(message));
-  },
-
   // 加载消息历史
-  loadMessageHistory: async (sessionId, page = 1) => {
+  // sessionId 保留在签名中（调用方按会话语义传入），实际按 cookie 的 JWT
+  // 跨会话聚合，参数本身不参与查询
+  loadMessageHistory: async (_sessionId) => {
     try {
       if (!get().sessionId) return;
 
       // 跨会话聚合：服务端用 cookie 里的 JWT（clientId+hostId）查所有未吊销会话的消息
       const response = await api.get('/messages/client/history', {
-        params: { page, limit: 50 },
+        // 固定取第一页 50 条：此前 page 参数所有调用方恒为 1（死参数）
+        params: { page: 1, limit: 50 },
         // withCredentials 已在 axios 实例上全局启用，cookie 自动携带
       });
 

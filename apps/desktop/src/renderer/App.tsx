@@ -18,7 +18,6 @@ import {
   Download,
   X,
   Loader2,
-  Server,
 } from 'lucide-react';
 import { ElectronAPI, SettingsData, UpdateStatus } from '../preload/index';
 import { applyTheme } from './theme';
@@ -204,7 +203,6 @@ export default function App() {
     nodeVersion?: string;
   } | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<'idle' | 'connecting' | 'connected' | 'error'>('idle');
-  const [pin, setPin] = useState('');
   const [generatedPin, setGeneratedPin] = useState('');
   const [directories, setDirectories] = useState<any[]>([]);
   const [clients, setClients] = useState<any[]>([]);
@@ -409,7 +407,7 @@ export default function App() {
           },
         );
       }
-    } catch (err) {
+    } catch {
       setConnectionStatus('error');
       showToast(
         'error',
