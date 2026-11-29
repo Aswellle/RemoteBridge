@@ -165,6 +165,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **zustand 整店订阅改按字段选择器**：8 个页面/组件此前 `useAppStore()`
+  无 selector 整店订阅——下载进度每 200ms 一次更新会让仪表盘布局树、
+  消息页 500 条气泡列表等全部组件整体重渲染，传输活跃时页面持续空转；
+  现按字段 shallow 选择器订阅
 - **useWebSocket 收尾修复**：`close(1000)` 此前一律不重连——Relay 优雅重启
   后客户端永远停在 disconnected（页面各处 connect() 仅在 connected 时
   触发，实为 no-op），用户主动断开已由 stopped 标志覆盖，移除该豁免；

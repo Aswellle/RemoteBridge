@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -185,7 +186,14 @@ function SidebarContent({
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { connectionStatus, sessionId, disconnect, unreadCount } = useAppStore();
+  const { connectionStatus, sessionId, disconnect, unreadCount } = useAppStore(
+    useShallow((s) => ({
+      connectionStatus: s.connectionStatus,
+      sessionId: s.sessionId,
+      disconnect: s.disconnect,
+      unreadCount: s.unreadCount,
+    })),
+  );
   const { connect: wsConnect, disconnect: wsDisconnect } = useWebSocket();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 

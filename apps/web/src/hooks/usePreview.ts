@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { WSMessageType, type RespPreviewReadyPayload, type RespPreviewErrorPayload, type FileCategory } from '@remotebridge/shared';
 import { useAppStore } from '@/store/app-store';
 import { RELAY_API_URL as RELAY_API_BASE } from '@/lib/env';
@@ -46,7 +47,9 @@ const INITIAL_STATE: PreviewState = {
 
 // ===== usePreview Hook =====
 export function usePreview() {
-  const { wsInstance, sessionId } = useAppStore();
+  const { wsInstance, sessionId } = useAppStore(
+    useShallow((s) => ({ wsInstance: s.wsInstance, sessionId: s.sessionId })),
+  );
   const [previewState, setPreviewState] = useState<PreviewState>(INITIAL_STATE);
 
   const currentRequestIdRef = useRef<string | null>(null);

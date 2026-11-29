@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { Shield, Monitor, Loader2, Clock, ChevronRight, History } from 'lucide-react';
@@ -11,7 +12,9 @@ import { initTheme } from '@/lib/theme';
 
 export default function HomePage() {
   const router = useRouter();
-  const { connect, connectionStatus, sessionId } = useAppStore();
+  const { connect, connectionStatus, sessionId } = useAppStore(
+    useShallow((s) => ({ connect: s.connect, connectionStatus: s.connectionStatus, sessionId: s.sessionId })),
+  );
   const [pin, setPin] = useState('');
   const [clientLabel, setClientLabel] = useState('我的设备');
   const [hostHistory, setHostHistory] = useState<HostHistoryEntry[]>([]);

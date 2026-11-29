@@ -29,7 +29,7 @@ interface PagedResult {
 }
 
 export default function SecurityPage() {
-  const { connectionStatus } = useAppStore();
+  const connectionStatus = useAppStore((s) => s.connectionStatus);
   const [logs, setLogs] = useState<SecurityLogEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
