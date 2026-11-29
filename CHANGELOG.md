@@ -165,6 +165,8 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **drizzle 配置语法修正**：`drizzle.config.ts` 内容为纯 JSON（作为 TS 模块非法），
+  改为 `defineConfig` 标准写法，`drizzle-kit check` 验证加载正常
 - **DocViewer Markdown 渲染安全修复**：`escapeHtml` 补齐引号转义（属性注入面）；
   `safeUrl` 修复协议放行逻辑缺陷（此前所有含 scheme 的 http/https/mailto URL 均被
   误判为 `#`，远程图片与外链完全失效），URL 属性插值前对引号百分号编码；源码内嵌的
