@@ -165,6 +165,13 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **useWebSocket 收尾修复**：`close(1000)` 此前一律不重连——Relay 优雅重启
+  后客户端永远停在 disconnected（页面各处 connect() 仅在 connected 时
+  触发，实为 no-op），用户主动断开已由 stopped 标志覆盖，移除该豁免；
+  迟到的 RESP_UPLOAD_ERROR 不得翻转已完成/已跳过/已失败的终态；
+  RESP_DIR_LIST 的 entries 非数组时回落空数组（异常响应此前直接进 store，
+  FileList 的 .map 会白屏）；预览代理 URL 的 sessionId 与 preview-stream
+  一致做 encodeURIComponent
 - **Web 上传状态机修复**：下载项 fileName 此前用 `split('/').pop() ||
   split('\')` 提取——反斜杠路径第一个 pop 恒真，Windows 路径显示为完整
   路径；改按 `/` 与 `\` 统一拆分。messages 数组的 500 条截断此前可丢掉

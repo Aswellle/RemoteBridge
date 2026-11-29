@@ -116,7 +116,8 @@ export function usePreview() {
               return;
             }
 
-            const proxyUrl = `${RELAY_API_BASE}/proxy/preview/${sessionId}?filePath=${encodeURIComponent(filePath)}`;
+            // sessionId 编码与 preview-stream.ts 保持一致（当前为 UUID，防格式变化）
+            const proxyUrl = `${RELAY_API_BASE}/proxy/preview/${sessionId ? encodeURIComponent(sessionId) : ''}?filePath=${encodeURIComponent(filePath)}`;
 
             // P1-08: 大文件分段预览 — 超过阈值时使用 Range 头获取部分内容
             const isLargeFile = (payload.fileSize || 0) > PREVIEW_SIZE_THRESHOLD;
