@@ -165,6 +165,9 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **SQLite 语句缓存**：desktop 本地库的操作此前每次调用都重新编译 SQL
+  （热路径如 file-server 每请求读 allowed_directories）；按静态 SQL 字面量
+  缓存编译后的语句
 - **暂停上传池按客户端配额**：暂停任务不计入上传并发配额，单客户端此前
   可用大量暂停任务占满全局 10 个名额、挤掉其他客户端的重启恢复；现在
   单客户端最多占 5 个，启动恢复扫描与断连暂停两处都执行该限制
