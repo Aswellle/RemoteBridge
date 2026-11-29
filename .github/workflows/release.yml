@@ -71,10 +71,13 @@ jobs:
         include:
           - os: windows-latest
             eb_flag: --win
+            node: 20   # better-sqlite3 9.6 没有 Node 22 的 Windows 预编译产物
           - os: macos-latest   # Apple Silicon (arm64)；macos-13 Intel runner 供给严重不足
             eb_flag: --mac
+            node: 22
           - os: ubuntu-latest
             eb_flag: --linux
+            node: 22
 
     steps:
       - name: Checkout
@@ -86,7 +89,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: ${{ matrix.node }}
           cache: 'pnpm'
 
       - name: Install dependencies
