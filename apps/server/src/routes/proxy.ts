@@ -87,6 +87,9 @@ async function tunnelFromHost(
   const raw = reply.raw;
   return new Promise((resolve) => {
     let headersSent = false;
+    // Host 声明的响应字节数；Host 未声明 totalSize 时为 null（chunked 响应）
+    let declaredLength: number | null = null;
+    let writtenBytes = 0;
     let finished = false;
     let rangeValidated = false;
     const finish = () => {
@@ -128,11 +131,20 @@ async function tunnelFromHost(
             const contentLength = rangeEnd - rangeStart + 1;
             const headers: Record<string, string | number> = {
               'Content-Type': extraHeaders['Content-Type'] || chunk.contentType || 'application/octet-stream',
-              'Content-Length': totalSize === 0 ? 0 : contentLength,
               'Accept-Ranges': 'bytes',
               ...corsHdrs,
               ...extraHeaders,
             };
+            // Host 未声明 totalSize 时不能按 0 长度声明 Content-Length——
+            // 后续真实字节会触发 ERR_HTTP_CONTENT_LENGTH_MISMATCH；改用
+            // chunked 响应（不声明长度）
+            if (chunk.totalSize !== undefined && chunk.totalSize > 0) {
+              declaredLength = contentLength;
+              headers['Content-Length'] = contentLength;
+            } else if (totalSize === 0) {
+              declaredLength = 0;
+              headers['Content-Length'] = 0;
+            }
             // 客户端续传时用 If-Range 回传这些校验器；下一次请求也要能读到
             if (validators.etag) headers['ETag'] = validators.etag;
             if (validators.lastModified) headers['Last-Modified'] = validators.lastModified;
@@ -144,7 +156,21 @@ async function tunnelFromHost(
 
           if (chunk.data.length > 0) {
             if (finished || raw.destroyed) return;
+            // 声明长度与实际写入不一致时 fail-fast：Node 对超写会抛
+            // ERR_HTTP_CONTENT_LENGTH_MISMATCH 破坏响应，少写则让客户端
+            // 无限等待；主动断开让下载端按截断响应处理（可续传重试）
+            if (declaredLength !== null && writtenBytes + chunk.data.length > declaredLength) {
+              reply.log.error(
+                { transferId, declaredLength, writtenBytes: writtenBytes + chunk.data.length },
+                'Host 响应字节数超过声明长度，终止响应',
+              );
+              cancelFileTransfer(transferId, 'proxy_closed');
+              raw.destroy();
+              finish();
+              return;
+            }
             const ok = raw.write(chunk.data);
+            writtenBytes += chunk.data.length;
             if (!ok) {
               // 客户端可能在等待 drain 期间断开：close/error 也必须结束等待，
               // 否则 onChunk 永远不返回，传输槽位与 Promise 会泄漏
@@ -153,6 +179,16 @@ async function tunnelFromHost(
             }
           }
           if (chunk.eof) {
+            if (declaredLength !== null && writtenBytes !== declaredLength) {
+              reply.log.error(
+                { transferId, declaredLength, writtenBytes },
+                'Host 响应字节数与声明长度不一致，终止响应',
+              );
+              cancelFileTransfer(transferId, 'proxy_closed');
+              raw.destroy();
+              finish();
+              return;
+            }
             raw.end();
             finish();
           }

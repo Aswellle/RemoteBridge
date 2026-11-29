@@ -165,6 +165,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **代理响应长度一致性保障**：Host 首帧省略 totalSize 时 Relay 此前按 0 声明
+  Content-Length，随后写入真实字节触发 ERR_HTTP_CONTENT_LENGTH_MISMATCH；
+  现在未声明时改用 chunked 响应。实际写入字节数与声明不一致（超写/少写）
+  时 fail-fast 主动断开，让下载端按截断响应走续传重试而不是无限等待
 - **WS 消息写入限速**：认证后的连接此前可高频灌 32KB 消息，90 天保留期内
   messages 表无界增长且逐条写库占用 IO。现在按连接做固定窗口限速
   （60 条/分钟），超限返回 ERROR（RATE_LIMITED），不落库不中继；REST 回退
