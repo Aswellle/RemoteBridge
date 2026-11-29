@@ -165,6 +165,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **DocViewer Markdown 渲染安全修复**：`escapeHtml` 补齐引号转义（属性注入面）；
+  `safeUrl` 修复协议放行逻辑缺陷（此前所有含 scheme 的 http/https/mailto URL 均被
+  误判为 `#`，远程图片与外链完全失效），URL 属性插值前对引号百分号编码；源码内嵌的
+  原始控制字节（正则 trim 范围与渲染哨兵）改为显式转义序列；移除未使用变量。
+  新增 `doc-viewer-markdown.test.ts` 锁定协议白名单与属性转义行为
 - **Service Worker 指令 origin 校验**：`sw.js` 的 message 事件此前不校验来源，
   跨源页面可触发 `CLEAR_CACHES`。现在仅同源页面的指令生效
 - **桌面端入站 WS 消息校验**：`ws-client` 此前 `JSON.parse` 后未校验 envelope 即分发，
