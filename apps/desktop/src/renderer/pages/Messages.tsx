@@ -332,7 +332,7 @@ export default function MessagesPage() {
               type="text"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
-              placeholder={selectedClient ? '输入消息...' : '请先选择一个客户端'}
+              placeholder={selectedClient ? '输入消息…' : '请先选择一个客户端'}
               disabled={!selectedClient}
             />
             <Button
@@ -382,7 +382,7 @@ function MessageBubble({
     return (
       <div className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
         <div
-          className={`max-w-[70%] px-4 py-2.5 rounded-2xl ${
+          className={`max-w-[70%] px-4 py-2.5 rounded-xl ${
             isMe
               ? 'bg-accent-solid text-primary-foreground rounded-br-md'
               : 'bg-surface-raised text-foreground rounded-bl-md'
@@ -412,7 +412,7 @@ function MessageBubble({
   return (
     <div className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
       <div
-        className={`max-w-[70%] px-4 py-2.5 rounded-2xl ${
+        className={`max-w-[70%] px-4 py-2.5 rounded-xl ${
           isMe
             ? 'bg-accent-solid text-primary-foreground rounded-br-md'
             : 'bg-surface-raised text-foreground rounded-bl-md'

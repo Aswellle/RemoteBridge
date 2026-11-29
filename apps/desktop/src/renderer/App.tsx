@@ -133,7 +133,7 @@ function UpdateBanner({
 // ===== Skeleton 组件 =====
 function Skeleton({ className = '' }: { className?: string }) {
   return (
-    <div className={`animate-pulse bg-secondary rounded ${className}`} />
+    <div className={`animate-pulse bg-secondary rounded-xs ${className}`} />
   );
 }
 
@@ -897,7 +897,7 @@ export default function App() {
                     )}
 
                     {generatedPin && (
-                      <div ref={pinDisplayRef} className="mt-5 rounded-xl overflow-hidden border border-success/40 bg-success/5">
+                      <div ref={pinDisplayRef} className="mt-5 rounded-sm overflow-hidden border border-success/40 bg-success/5">
                         {/* 状态栏 */}
                         <div className="flex items-center justify-between px-4 py-2.5 bg-success/10 border-b border-success/20">
                           <div className="flex items-center gap-1.5 text-success text-xs font-semibold tracking-wide">
@@ -1018,7 +1018,7 @@ export default function App() {
                               type="text"
                               value={aliasValue}
                               onChange={(e) => setAliasValue(e.target.value)}
-                              placeholder="输入别名..."
+                              placeholder="输入别名…"
                               className="h-8 px-2.5 bg-surface-subtle border border-transparent rounded-sm text-xs w-48 focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
                               autoFocus
                               onKeyDown={(e) => {
@@ -1097,7 +1097,7 @@ export default function App() {
       {showFirstLaunchModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs"
           onClick={(e) => { if (e.target === e.currentTarget) handleCloseFirstLaunchModal(false); }}>
-          <div ref={firstLaunchDialogRef} role="dialog" aria-modal="true" aria-labelledby="first-launch-title" className="bg-card rounded-2xl shadow-2xl border border-border p-8 w-full max-w-md mx-4">
+          <div ref={firstLaunchDialogRef} role="dialog" aria-modal="true" aria-labelledby="first-launch-title" className="bg-card rounded-xl shadow-2xl border border-border p-8 w-full max-w-md mx-4">
             <h2 id="first-launch-title" className="text-xl font-bold mb-1">欢迎使用 RemoteBridge</h2>
             <p className="text-sm text-muted-foreground mb-6">
               正在为您自动启动本地中继服务器，完成后即可生成连接码供网页端使用。

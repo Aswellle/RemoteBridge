@@ -198,10 +198,10 @@ export default function HomePage() {
               <button
                 type="submit"
                 disabled={connectionStatus === 'connecting' || pin.length !== 8}
-                className="w-full py-3 bg-primary hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-colors flex items-center justify-center"
+                className="w-full py-3 bg-primary hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-[background-color,transform] active:scale-[0.96] flex items-center justify-center"
               >
                 {connectionStatus === 'connecting' ? (
-                  <><Loader2 className="animate-spin -ml-1 mr-2 h-5 w-5" />连接中...</>
+                  <><Loader2 className="animate-spin -ml-1 mr-2 h-5 w-5" />连接中…</>
                 ) : '连接'}
               </button>
             </form>

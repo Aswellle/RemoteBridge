@@ -409,7 +409,7 @@ export default function SettingsShell() {
             <div className="flex items-center gap-2">
               <Button variant="ghost" onClick={handleDiscardConnection}>丢弃</Button>
               <Button variant="primary" onClick={handleSaveConnection} disabled={isSaving}>
-                {isSaving ? '保存中...' : '保存'}
+                {isSaving ? '保存中…' : '保存'}
               </Button>
             </div>
           </div>

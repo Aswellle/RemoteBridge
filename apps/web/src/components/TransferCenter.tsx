@@ -292,8 +292,9 @@ function formatSpeed(bytesPerSecond: number): string {
   return `${Math.round(bytesPerSecond)} B/s`;
 }
 
+// 与 DownloadPanel 的中文表述一致（s/m/h 英文缩写与全站中文单位混用）
 function formatEta(seconds: number): string {
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
-  return `${Math.round(seconds / 3600)}h`;
+  if (seconds < 60) return `${Math.round(seconds)}秒`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)}分`;
+  return `${Math.round(seconds / 3600)}时`;
 }

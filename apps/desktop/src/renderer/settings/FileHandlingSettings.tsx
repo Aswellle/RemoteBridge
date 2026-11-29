@@ -114,7 +114,7 @@ export function FileHandlingSettings({
       {/* 操作 */}
       <div className="mt-4 flex items-center gap-3">
         <Button variant="primary" onClick={onSave} disabled={isSaving}>
-          {isSaving ? '保存中...' : '保存路径'}
+          {isSaving ? '保存中…' : '保存路径'}
         </Button>
         {saveStatus === 'success' && (
           <span className="flex items-center gap-1 text-sm text-success">已保存</span>

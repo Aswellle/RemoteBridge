@@ -165,6 +165,16 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **文案与视觉细节**：空目录文案此前承诺了不存在的拖放交互（全库无
+  onDrop），改为「在主机端添加后刷新」；主题切换按钮文案此前显示当前态
+  （深色时显示「深色模式」，易被当作动作提示），改为描述目标状态
+  「切换到浅色/深色模式」；断开确认按钮由泛化的「确认」改为重复后果
+  「断开并返回连接页」；桌面客户端活动日志的英文枚举（LIST_DIR/DOWNLOAD）
+  改为中文（与安全日志的中文事件标签词汇一致）；两端省略号统一为「…」、
+  传输中心剩余时间单位由 s/m/h 改为秒/分（与下载面板一致）；预览器翻页
+  用旋转的 ChevronUp 伪装左右箭头，改为 ChevronLeft/Right；视频控件隐藏
+  时仍可 Tab 聚焦，改 invisible；桌面气泡/首启模态/骨架屏走圆角令牌，
+  PIN 面板改同心小圆角；landing 连接按钮补按压 scale(0.96)
 - **可访问性修复**：移动端导航抽屉此前只有遮罩点击可关（键盘用户打开后
   焦点在背景漫游、Escape 无响应），补焦点移入/归还、Escape 关闭、
   aria-modal/aria-expanded/aria-controls 与中文可访问名；两处导航与设置

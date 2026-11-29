@@ -241,7 +241,7 @@ export default function ClientsPage() {
           {isLoading ? (
             <div className="flex items-center justify-center py-16">
               <Loader2 className="animate-spin mr-3 size-7 text-accent-solid" />
-              <span className="text-muted-foreground">加载中...</span>
+              <span className="text-muted-foreground">加载中…</span>
             </div>
           ) : clients.length === 0 ? (
             <EmptyState
@@ -335,6 +335,17 @@ export default function ClientsPage() {
                             : log.action === 'DELETE'
                               ? 'delete'
                               : 'neutral';
+                    // 英文枚举不直接展示给用户（SecurityLogs 已用中文事件标签，
+                    // 两处词汇需一致）
+                    const ACTION_LABELS: Record<string, string> = {
+                      LIST_DIR: '列目录',
+                      DOWNLOAD: '下载',
+                      UPLOAD: '上传',
+                      DELETE: '删除',
+                      PREVIEW: '预览',
+                      FETCH: '读取',
+                    };
+                    const actionLabel = ACTION_LABELS[log.action] ?? log.action;
                     return (
                       <tr
                         key={log.id}
@@ -347,7 +358,7 @@ export default function ClientsPage() {
                           {log.client_id.slice(0, 12)}
                         </td>
                         <td className="px-4 py-2.5">
-                          <Badge tone={actionTone}>{log.action}</Badge>
+                          <Badge tone={actionTone}>{actionLabel}</Badge>
                         </td>
                         <td className="max-w-xs truncate px-4 py-2.5 font-mono text-xs">
                           {log.path || '-'}

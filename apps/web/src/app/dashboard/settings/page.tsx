@@ -157,13 +157,13 @@ export default function SettingsPage() {
             >
               {theme === 'dark' ? (
                 <>
-                  <Moon className="w-4 h-4" />
-                  深色模式
+                  <Sun className="w-4 h-4" />
+                  切换到浅色模式
                 </>
               ) : (
                 <>
-                  <Sun className="w-4 h-4" />
-                  浅色模式
+                  <Moon className="w-4 h-4" />
+                  切换到深色模式
                 </>
               )}
             </button>

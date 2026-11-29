@@ -103,7 +103,7 @@ export default function FilesPage() {
             {isLoadingDir ? (
               <div className="flex items-center justify-center py-12">
                 <Loader2 className="animate-spin h-8 w-8 text-primary mr-3" />
-                <span className="text-muted-foreground">加载中...</span>
+                <span className="text-muted-foreground">加载中…</span>
               </div>
             ) : (
               <FileList

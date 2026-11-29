@@ -200,7 +200,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
         {loading ? (
           <div className="flex items-center justify-center py-12">
             <Loader2 className="mr-3 size-6 animate-spin text-accent-solid" />
-            <span className="text-muted-foreground">加载中...</span>
+            <span className="text-muted-foreground">加载中…</span>
           </div>
         ) : logs.length === 0 ? (
           <EmptyState

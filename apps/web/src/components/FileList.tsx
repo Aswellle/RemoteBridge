@@ -137,7 +137,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
       <div className="text-center py-12 text-muted-foreground">
         <FolderOpen className="w-10 h-10 mx-auto mb-2 text-muted-foreground" />
         <p>此目录为空</p>
-        <p className="text-sm mt-1 text-muted-foreground">将文件拖放到此目录或从主机端添加</p>
+        <p className="text-sm mt-1 text-muted-foreground">在主机端向共享目录添加文件后刷新此处</p>
       </div>
     );
   }

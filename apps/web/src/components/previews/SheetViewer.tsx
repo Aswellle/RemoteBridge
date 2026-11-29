@@ -4,6 +4,8 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Search,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
   ChevronDown,
   ChevronsLeft,
   ChevronsRight,
@@ -423,14 +425,14 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
               disabled={page === 1}
               className="p-1 rounded hover:bg-muted disabled:opacity-30 disabled:pointer-events-none"
             >
-              <ChevronUp className="w-4 h-4 rotate-[-90deg]" />
+              <ChevronLeft className="w-4 h-4" />
             </button>
             <button
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               disabled={page === totalPages}
               className="p-1 rounded hover:bg-muted disabled:opacity-30 disabled:pointer-events-none"
             >
-              <ChevronUp className="w-4 h-4 rotate-90" />
+              <ChevronRight className="w-4 h-4" />
             </button>
             <button
               onClick={() => setPage(totalPages)}

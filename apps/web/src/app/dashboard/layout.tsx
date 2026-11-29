@@ -164,7 +164,7 @@ function SidebarContent({
                 onClick={onReturnToConnect}
                 className="flex-1 px-2 py-1.5 text-xs rounded-lg bg-primary hover:bg-primary/90 text-white transition-colors"
               >
-                确认
+                断开并返回连接页
               </button>
             </div>
           </div>

@@ -175,7 +175,7 @@ export default function SecurityPage() {
         {loading ? (
           <div className="flex items-center justify-center py-12">
             <Loader2 className="animate-spin h-8 w-8 text-primary mr-3" />
-            <span className="text-muted-foreground">加载中...</span>
+            <span className="text-muted-foreground">加载中…</span>
           </div>
         ) : logs.length === 0 ? (
           <div className="text-center text-muted-foreground py-12">
