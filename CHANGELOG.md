@@ -165,6 +165,12 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **metrics 端点鉴权**：`/api/v1/metrics/transfers` 此前无任何鉴权，未认证者可
+  轮询获取活动传输的文件名、sessionId 与 clientId；现在要求 Host JWT
+- **目录变更广播修复**：Host 连接的连接元数据没有 hostId 字段（仅 client 连接
+  有），`HOST_DIRS_UPDATED` 广播以 `meta.hostId` 判断恒为假，桌面端目录变更通知
+  被静默丢弃、Web 端目录列表不再自动刷新；改按 `meta.type === 'host'` 判断并
+  补 e2e 回归测试
 - **桌面端 IPC 参数校验收紧**：`shell:open-external` 此前把渲染层任意字符串直接交给
   `shell.openExternal`（file:// 等任意 scheme 会被系统处理程序执行），现在仅放行
   http(s)；`shell:open-path` 不再对任意路径先建目录后打开，只允许打开当前生效的

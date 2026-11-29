@@ -11,6 +11,7 @@ import websocket from '@fastify/websocket';
 import rateLimit from '@fastify/rate-limit';
 import { initDatabase, startRetentionJob, getHealthStats } from './db/client';
 import { validateJwtSecrets } from './utils/secrets';
+import { extractTokenFromHeader, verifyHostToken } from './utils/jwt';
 import { authRoutes } from './routes/auth';
 import { hostsRoutes } from './routes/hosts';
 import { messagesRoutes } from './routes/messages';
@@ -103,7 +104,27 @@ async function registerRoutes() {
   });
 
   // Transfer metrics endpoint (P2-04: Observability)
-  app.get('/api/v1/metrics/transfers', async () => {
+  // 需 Host JWT：fileName/sessionId/clientId 属用户数据，不能对未认证者开放
+  app.get('/api/v1/metrics/transfers', async (request, reply) => {
+    const token = extractTokenFromHeader(request.headers.authorization);
+    if (!token) {
+      return reply.code(401).send({
+        success: false,
+        data: null,
+        error: { code: 'UNAUTHORIZED', message: '缺少认证令牌' },
+        timestamp: Date.now(),
+      });
+    }
+    try {
+      verifyHostToken(token);
+    } catch {
+      return reply.code(401).send({
+        success: false,
+        data: null,
+        error: { code: 'INVALID_TOKEN', message: '认证令牌无效或已过期' },
+        timestamp: Date.now(),
+      });
+    }
     const active = transferRegistry.getActive();
     return {
       active_count: active.length,
