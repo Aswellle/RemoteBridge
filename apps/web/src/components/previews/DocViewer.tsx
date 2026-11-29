@@ -432,11 +432,11 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
           </TblBtn>
 
           <div className="w-px h-5 bg-border mx-1" />
-          <button type="button" title="缩小字体" onClick={zoomOut} className="p-1.5 rounded-md text-foreground/80 hover:bg-secondary">
+          <button type="button" title="缩小字体" aria-label="缩小字体" onClick={zoomOut} className="p-1.5 rounded-md text-foreground/80 hover:bg-secondary">
             <ZoomOut className="w-4 h-4" />
           </button>
           <span className="text-xs text-muted-foreground w-8 text-center">{fontSize}px</span>
-          <button type="button" title="放大字体" onClick={zoomIn} className="p-1.5 rounded-md text-foreground/80 hover:bg-secondary">
+          <button type="button" title="放大字体" aria-label="放大字体" onClick={zoomIn} className="p-1.5 rounded-md text-foreground/80 hover:bg-secondary">
             <ZoomIn className="w-4 h-4" />
           </button>
         </div>
@@ -470,7 +470,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
           <button type="button" title="下一个" onClick={() => goSearch(1)} className="p-1.5 rounded-md hover:bg-secondary text-foreground/80">
             <ChevronDown className="w-4 h-4" />
           </button>
-          <button type="button" title="关闭" onClick={closeSearch} className="p-1.5 rounded-md hover:bg-secondary text-foreground/80">
+          <button type="button" title="关闭" aria-label="关闭搜索" onClick={closeSearch} className="p-1.5 rounded-md hover:bg-secondary text-foreground/80">
             <X className="w-4 h-4" />
           </button>
         </div>

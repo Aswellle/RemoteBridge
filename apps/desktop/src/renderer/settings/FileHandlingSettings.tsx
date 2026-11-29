@@ -62,7 +62,10 @@ export function FileHandlingSettings({
               <div key={cat}>
                 {idx > 0 && <Divider className="my-1" />}
                 <div className="flex items-center gap-3">
-                  <label className="flex w-20 shrink-0 items-center gap-1.5 text-sm text-muted-foreground">
+                  <label
+                    htmlFor={`upload-path-${cat}`}
+                    className="flex w-20 shrink-0 items-center gap-1.5 text-sm text-muted-foreground"
+                  >
                     {CATEGORY_LABELS[cat]}
                     {isDefault && (
                       <span
@@ -74,6 +77,7 @@ export function FileHandlingSettings({
                     )}
                   </label>
                   <Input
+                    id={`upload-path-${cat}`}
                     value={value}
                     onChange={(e) => onPathsChange({ ...paths, [cat]: e.target.value })}
                     placeholder={defaults?.[cat] ?? '（使用默认路径）'}

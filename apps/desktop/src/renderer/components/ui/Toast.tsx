@@ -92,8 +92,12 @@ function ToastItem({ toast, onClose }: { toast: ToastMessage; onClose: () => voi
           </button>
         )}
       </div>
-      <button onClick={onClose} className="shrink-0 text-muted-foreground hover:text-foreground">
-        <X className="size-4" />
+      <button
+        onClick={onClose}
+        aria-label="关闭通知"
+        className="shrink-0 p-1 -m-1 rounded text-muted-foreground hover:text-foreground"
+      >
+        <X className="size-4" aria-hidden="true" />
       </button>
     </div>
   );

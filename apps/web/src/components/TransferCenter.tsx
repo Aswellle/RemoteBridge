@@ -123,6 +123,7 @@ export default function TransferCenter() {
           <button
             key={tab.key}
             onClick={() => setActiveTab(tab.key)}
+            aria-pressed={activeTab === tab.key}
             className={`px-3 py-1 text-xs rounded-full transition-colors whitespace-nowrap ${
               activeTab === tab.key
                 ? 'bg-primary text-white'
@@ -210,6 +211,7 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
                   onClick={onCancel}
                   className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-destructive transition-colors"
                   title="取消"
+                  aria-label={`取消 ${transfer.fileName} 的传输`}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -220,6 +222,7 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
                   onClick={onRetry}
                   className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-primary transition-colors"
                   title="重试"
+                  aria-label={`重试 ${transfer.fileName} 的传输`}
                 >
                   <RotateCcw className="w-4 h-4" />
                 </button>
@@ -233,7 +236,14 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
           {/* Progress bar */}
           {isActive && (
             <div className="mt-2">
-              <div className="h-1.5 bg-secondary rounded-full overflow-hidden">
+              <div
+                className="h-1.5 bg-secondary rounded-full overflow-hidden"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={transfer.progress}
+                aria-label={`${transfer.fileName} 传输进度`}
+              >
                 <div
                   className={`h-full rounded-full transition-[width,background-color] duration-300 ${isPaused ? 'bg-amber-500' : 'bg-primary'}`}
                   style={{ width: `${transfer.progress}%` }}

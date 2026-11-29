@@ -129,11 +129,11 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
           </select>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={handleZoomOut} className="p-1 hover:bg-secondary rounded" title="缩小字体">
+          <button onClick={handleZoomOut} className="p-1 hover:bg-secondary rounded" title="缩小字体" aria-label="缩小字体">
             <ZoomOut className="w-4 h-4" />
           </button>
           <span className="text-xs text-muted-foreground">{fontSize}px</span>
-          <button onClick={handleZoomIn} className="p-1 hover:bg-secondary rounded" title="放大字体">
+          <button onClick={handleZoomIn} className="p-1 hover:bg-secondary rounded" title="放大字体" aria-label="放大字体">
             <ZoomIn className="w-4 h-4" />
           </button>
         </div>

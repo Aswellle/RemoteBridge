@@ -166,8 +166,9 @@ export default function HomePage() {
             <form onSubmit={handleSubmit} className="space-y-5">
               {/* PIN 输入框 */}
               <div>
-                <label className="block text-sm font-medium text-foreground mb-2">连接码</label>
+                <label htmlFor="pin-input" className="block text-sm font-medium text-foreground mb-2">连接码</label>
                 <input
+                  id="pin-input"
                   type="text"
                   value={formatPin(pin)}
                   onChange={handlePinChange}
@@ -182,8 +183,9 @@ export default function HomePage() {
 
               {/* 设备标签 */}
               <div>
-                <label className="block text-sm font-medium text-foreground mb-2">本设备名称</label>
+                <label htmlFor="client-label-input" className="block text-sm font-medium text-foreground mb-2">本设备名称</label>
                 <input
+                  id="client-label-input"
                   type="text"
                   value={clientLabel}
                   onChange={(e) => setClientLabel(e.target.value)}

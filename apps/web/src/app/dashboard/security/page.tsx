@@ -125,8 +125,9 @@ export default function SecurityPage() {
       {/* 筛选栏 */}
     <div className="bg-card rounded-lg p-5 mb-6 flex flex-wrap gap-4 items-center">
         <div>
-          <label className="text-sm text-muted-foreground mr-2">事件类型:</label>
+          <label htmlFor="filter-event-type" className="text-sm text-muted-foreground mr-2">事件类型：</label>
           <select
+            id="filter-event-type"
             value={filterEventType}
             onChange={(e) => setFilterEventType(e.target.value)}
             className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-base sm:text-sm"
@@ -139,8 +140,9 @@ export default function SecurityPage() {
         </div>
 
         <div>
-          <label className="text-sm text-muted-foreground mr-2">客户端 ID:</label>
+          <label htmlFor="filter-client-id" className="text-sm text-muted-foreground mr-2">客户端 ID：</label>
           <input
+            id="filter-client-id"
             type="text"
             value={filterClientId}
             onChange={(e) => setFilterClientId(e.target.value)}

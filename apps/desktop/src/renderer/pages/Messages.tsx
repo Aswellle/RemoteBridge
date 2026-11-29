@@ -241,7 +241,7 @@ export default function MessagesPage() {
       {/* 客户端列表侧边栏 */}
       <aside className="w-56 bg-surface-subtle shrink-0 overflow-y-auto">
         <div className="px-4 py-3">
-          <h3 className="text-sm font-semibold text-foreground">会话列表</h3>
+          <p className="text-sm font-semibold text-foreground">会话列表</p>
         </div>
         {onlineClients.length === 0 ? (
           <div className="px-4 py-6 text-center text-muted-foreground text-sm">

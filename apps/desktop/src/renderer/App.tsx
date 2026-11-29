@@ -154,8 +154,6 @@ function NavButton({
   return (
     <button
       onClick={onClick}
-      role="tab"
-      aria-selected={active}
       aria-current={active ? 'page' : undefined}
       className={`relative flex items-center w-full px-4 py-3 transition-colors ${
         active
@@ -576,7 +574,7 @@ export default function App() {
         </div>
 
         {/* 导航 */}
-        <nav className="flex-1 mt-2" aria-label="主导航" role="tablist">
+        <nav className="flex-1 mt-2" aria-label="主导航">
           {isLoading ? (
             // 导航骨架屏
             <div className="space-y-2 px-4 py-2">
@@ -702,7 +700,7 @@ export default function App() {
                   <div className="grid gap-x-10 gap-y-6 md:grid-cols-2">
                   {/* ── 连接 ── */}
                   <section>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
                       连接
                     </h3>
                     <DataList className="mt-3">
@@ -770,7 +768,7 @@ export default function App() {
 
                   {/* ── 客户端 ── */}
                   <section>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
                       客户端
                     </h3>
                     <DataList className="mt-3">
@@ -788,7 +786,7 @@ export default function App() {
 
                   {/* ── 版本 ── */}
                   <section>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
                       版本
                     </h3>
                     <DataList className="mt-3">
@@ -815,7 +813,7 @@ export default function App() {
 
                   {/* ── 本机 ── */}
                   <section>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
                       本机
                     </h3>
                     <DataList className="mt-3">
@@ -902,7 +900,7 @@ export default function App() {
                       <div ref={pinDisplayRef} className="mt-5 rounded-xl overflow-hidden border border-success/40 bg-success/5">
                         {/* 状态栏 */}
                         <div className="flex items-center justify-between px-4 py-2.5 bg-success/10 border-b border-success/20">
-                          <div className="flex items-center gap-1.5 text-success text-xs font-semibold uppercase tracking-wide">
+                          <div className="flex items-center gap-1.5 text-success text-xs font-semibold tracking-wide">
                             <span className="w-1.5 h-1.5 rounded-full bg-success inline-block animate-pulse" />
                             连接码已就绪
                           </div>

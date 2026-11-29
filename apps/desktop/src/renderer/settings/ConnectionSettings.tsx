@@ -52,8 +52,9 @@ export function ConnectionSettings({
       <Section title="Relay 服务器">
         <div className="space-y-3">
           <div>
-            <label className="mb-1 block text-xs text-muted-foreground">服务器地址</label>
+            <label htmlFor="relay-url" className="mb-1 block text-xs text-muted-foreground">服务器地址</label>
             <Input
+              id="relay-url"
               value={relayUrl}
               onChange={(e) => onRelayUrlChange(e.target.value)}
               placeholder="wss://example.com/ws"
@@ -61,8 +62,9 @@ export function ConnectionSettings({
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs text-muted-foreground">API 端点</label>
+            <label htmlFor="relay-api-url" className="mb-1 block text-xs text-muted-foreground">API 端点</label>
             <Input
+              id="relay-api-url"
               value={relayApiUrl}
               onChange={(e) => onRelayApiUrlChange(e.target.value)}
               placeholder="https://example.com/api/v1"

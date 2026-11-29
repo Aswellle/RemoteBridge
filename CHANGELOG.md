@@ -165,6 +165,18 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **可访问性修复**：移动端导航抽屉此前只有遮罩点击可关（键盘用户打开后
+  焦点在背景漫游、Escape 无响应），补焦点移入/归还、Escape 关闭、
+  aria-modal/aria-expanded/aria-controls 与中文可访问名；两处导航与设置
+  侧栏的 `role="tablist"`/`role="tab"` 是空壳（无 tabpanel、无 roving
+  tabindex、方向键无响应），按「坏 ARIA 不如无 ARIA」改为导航语义
+  （aria-current="page"）；主题选择器改 radiogroup/radio + aria-checked；
+  预览器与传输中心图标按钮补 aria-label（title 不是可靠可访问名）；
+  传输中心过滤按钮补 aria-pressed、进度条补 progressbar 语义；landing
+  与安全日志筛选的 label 补 htmlFor/id；Toast 关闭按钮补可访问名并将
+  命中区提到 ≥24px；Messages 侧栏标题造成 h1→h3→h2 倒挂，降为非标题；
+  StatusDot 无 label 时的播报改中文状态词；SheetViewer 焦点环 1px → 2px
+  （全站基准）；中文标签上无意义的 uppercase 移除
 - **主题切换与配色一致性**：两端 `dark:` 变体此前未绑定应用的主题机制
   （跟随 OS 媒体查询，而主题由 `.light` 类切换）：应用选浅色 + 系统深色时
   深色样式落在浅底上；补 `@custom-variant dark (&:where(:not(.light) *))`

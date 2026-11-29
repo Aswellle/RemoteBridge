@@ -93,8 +93,9 @@ export function LocalRelaySettings({
       <Section title="配置">
         <div className="space-y-3">
           <div className="flex items-center gap-3">
-            <label className="w-12 shrink-0 text-xs text-muted-foreground">端口</label>
+            <label htmlFor="local-relay-port" className="w-12 shrink-0 text-xs text-muted-foreground">端口</label>
             <input
+              id="local-relay-port"
               type="number"
               min={1024}
               max={65535}
