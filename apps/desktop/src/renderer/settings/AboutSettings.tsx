@@ -95,8 +95,14 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
     else if (res.status) setStatus(res.status);
     setChecking(false);
   };
-  const handleOpenGitHub = () => window.electronAPI.openExternal(GITHUB_REPO_URL);
-  const handleOpenChangelog = () => window.electronAPI.openExternal(CHANGELOG_URL);
+  const handleOpenGitHub = async () => {
+    const res = await window.electronAPI.openExternal(GITHUB_REPO_URL);
+    if (!res?.success) setCheckError(res?.error || '无法打开外部链接');
+  };
+  const handleOpenChangelog = async () => {
+    const res = await window.electronAPI.openExternal(CHANGELOG_URL);
+    if (!res?.success) setCheckError(res?.error || '无法打开外部链接');
+  };
 
   const currentVersion = sysInfo?.appVersion || '1.0.0';
 

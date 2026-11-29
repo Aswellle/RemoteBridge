@@ -35,7 +35,7 @@ vi.mock('electron', () => ({
       openPathCalls.push(target);
       return openPathResult;
     },
-    openExternal: vi.fn(),
+    openExternal: vi.fn(async () => {}),
   },
   nativeImage: {
     createFromPath: (p: string) => {
@@ -53,6 +53,13 @@ vi.mock('fs', () => {
     promises: {
       mkdir: async (target: string) => {
         mkdirCalls.push(target);
+      },
+      stat: async (target: string) => {
+        // 模拟：以 ".nonexistent" 结尾的路径不存在，".file" 结尾的是普通文件
+        if (target.endsWith('.nonexistent')) {
+          throw new Error('ENOENT');
+        }
+        return { isDirectory: () => !target.endsWith('.file') };
       },
     },
     existsSync: () => dirExists,
@@ -168,5 +175,101 @@ describe('upload path display + open folder IPC', () => {
     // 第二次直接命中缓存（读取+缩放只发生一次）
     expect(second).toBe(first);
     expect(createFromPathCalls).toHaveLength(1);
+  });
+
+  // ── shell:open-external：渲染层不可信，只放行 http(s) ──
+  it('opens http(s) external links', async () => {
+    const { shell } = await import('electron');
+
+    const res = await ipcHandlers.get('shell:open-external')!(null, 'https://github.com/Aswellle/RemoteBridge');
+
+    expect(res.success).toBe(true);
+    expect(vi.mocked(shell.openExternal)).toHaveBeenCalledWith('https://github.com/Aswellle/RemoteBridge');
+  });
+
+  it('rejects file:// and javascript: external links without opening anything', async () => {
+    const { shell } = await import('electron');
+
+    const fileRes = await ipcHandlers.get('shell:open-external')!(null, 'file:///C:/x/evil.exe');
+    const jsRes = await ipcHandlers.get('shell:open-external')!(null, 'javascript:alert(1)');
+
+    expect(fileRes.success).toBe(false);
+    expect(jsRes.success).toBe(false);
+    expect(vi.mocked(shell.openExternal)).not.toHaveBeenCalled();
+  });
+
+  // ── shell:open-path：只允许打开当前生效的上传目录 ──
+  it('rejects opening a path outside the configured upload directories', async () => {
+    const res = await ipcHandlers.get('shell:open-path')!(null, 'C:/Windows/System32');
+
+    expect(res.success).toBe(false);
+    expect(mkdirCalls).toEqual([]);
+    expect(openPathCalls).toEqual([]);
+  });
+
+  it('accepts a custom stored upload directory', async () => {
+    storedPaths = {
+      images: 'E:/My Pictures',
+      videos: 'E:/My Videos',
+      documents: 'E:/Docs',
+      archives: 'E:/Zips',
+      markdown: 'E:/Notes',
+    };
+
+    const res = await ipcHandlers.get('shell:open-path')!(null, 'E:/Docs');
+
+    expect(res.success).toBe(true);
+    expect(openPathCalls).toEqual(['E:/Docs']);
+  });
+
+  // ── upload:set-paths：五类键必须是存在的非系统目录 ──
+  it('accepts a valid set of upload paths', async () => {
+    const valid = {
+      images: 'D:/RemoteBridge-Files/images',
+      videos: 'D:/RemoteBridge-Files/videos',
+      documents: 'D:/RemoteBridge-Files/documents',
+      archives: 'D:/RemoteBridge-Files/archives',
+      markdown: 'D:/RemoteBridge-Files/markdown',
+    };
+
+    const res = await ipcHandlers.get('upload:set-paths')!(null, valid);
+
+    expect(res.success).toBe(true);
+    expect(storedPaths).toEqual(valid);
+  });
+
+  it('rejects relative or empty paths', async () => {
+    const relative = await ipcHandlers.get('upload:set-paths')!(null, {
+      images: 'relative/path', videos: 'D:/v', documents: 'D:/d', archives: 'D:/a', markdown: 'D:/m',
+    });
+    const empty = await ipcHandlers.get('upload:set-paths')!(null, {
+      images: '', videos: 'D:/v', documents: 'D:/d', archives: 'D:/a', markdown: 'D:/m',
+    });
+
+    expect(relative.success).toBe(false);
+    expect(empty.success).toBe(false);
+    expect(storedPaths).toBeNull();
+  });
+
+  it('rejects a system protected directory', async () => {
+    const res = await ipcHandlers.get('upload:set-paths')!(null, {
+      images: 'C:/Windows', videos: 'D:/v', documents: 'D:/d', archives: 'D:/a', markdown: 'D:/m',
+    });
+
+    expect(res.success).toBe(false);
+    expect(storedPaths).toBeNull();
+  });
+
+  it('rejects nonexistent or non-directory paths', async () => {
+    const missing = await ipcHandlers.get('upload:set-paths')!(null, {
+      images: 'D:/x.nonexistent', videos: 'D:/v', documents: 'D:/d', archives: 'D:/a', markdown: 'D:/m',
+    });
+    const notDir = await ipcHandlers.get('upload:set-paths')!(null, {
+      images: 'D:/x.file', videos: 'D:/v', documents: 'D:/d', archives: 'D:/a', markdown: 'D:/m',
+    });
+
+    expect(missing.success).toBe(false);
+    expect(notDir.success).toBe(false);
+    expect(storedPaths).toBeNull();
   });
 });

@@ -245,7 +245,7 @@ export interface ElectronAPI {
   downloadUpdate: () => Promise<{ success: boolean; error?: string }>;
   installUpdate: () => Promise<void>;
   onUpdateStatus: (callback: (status: UpdateStatus) => void) => void;
-  openExternal: (url: string) => Promise<void>;
+  openExternal: (url: string) => Promise<{ success: boolean; error?: string }>;
   openPath: (target: string) => Promise<{ success: boolean; error?: string }>;
   onConnectionStatus: (callback: (data: { status: string; error?: string }) => void) => void;
   onClientJoined: (callback: (data: any) => void) => void;

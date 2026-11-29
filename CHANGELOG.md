@@ -165,6 +165,13 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **桌面端 IPC 参数校验收紧**：`shell:open-external` 此前把渲染层任意字符串直接交给
+  `shell.openExternal`（file:// 等任意 scheme 会被系统处理程序执行），现在仅放行
+  http(s)；`shell:open-path` 不再对任意路径先建目录后打开，只允许打开当前生效的
+  上传目录（配置值或平台默认值）；`upload:set-paths` 增加绝对路径、系统保护目录、
+  存在性与目录类型校验（对比 `dirs:add` 的既有校验补齐同类防线）。preload 的
+  `openExternal` 返回值接入「关于」页失败提示。IPC 回归测试新增 8 个用例
+
 - **drizzle 配置语法修正**：`drizzle.config.ts` 内容为纯 JSON（作为 TS 模块非法），
   改为 `defineConfig` 标准写法，`drizzle-kit check` 验证加载正常
 - **DocViewer Markdown 渲染安全修复**：`escapeHtml` 补齐引号转义（属性注入面）；
