@@ -31,7 +31,7 @@ export function StatusDot({ status, label, className = '' }: StatusDotProps) {
     >
       <span
         className={
-          'inline-block size-1.5 flex-shrink-0 rounded-full ' + statusClasses[status]
+          'inline-block size-1.5 shrink-0 rounded-full ' + statusClasses[status]
         }
       />
       {label && <span className="text-xs text-muted-foreground">{label}</span>}

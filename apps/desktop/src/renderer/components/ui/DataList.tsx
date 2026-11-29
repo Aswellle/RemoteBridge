@@ -39,11 +39,11 @@ export interface DataRowProps {
 export function DataRow({ label, value, hint, mono = false, numeric = false, title }: DataRowProps) {
   return (
     <div className="flex items-baseline justify-between gap-4">
-      <dt className="flex-shrink-0 text-xs text-muted-foreground">{label}</dt>
+      <dt className="shrink-0 text-xs text-muted-foreground">{label}</dt>
       <dd className="min-w-0 text-right">
         <span
           className={
-            'block truncate text-sm font-medium text-foreground ' +
+            'block truncate text-sm leading-5 font-medium text-foreground ' +
             (mono ? 'font-mono text-[13px] ' : '') +
             (numeric ? 'tabular-nums' : '')
           }

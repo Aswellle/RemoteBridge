@@ -148,7 +148,7 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
           </div>
 
           {/* 右侧：操作区 */}
-          <div className="flex flex-shrink-0 items-center gap-3">
+          <div className="flex shrink-0 items-center gap-3">
             {/* 发现新版本 —— 显眼下载按钮 */}
             {status.state === 'available' && (
               <Button variant="primary" size="lg" onClick={handleDownload} className="gap-2 px-6">
@@ -211,7 +211,7 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
             role="status"
             className="mt-4 flex items-start gap-2 rounded-sm bg-surface-danger/10 px-3 py-2.5 text-danger-text"
           >
-            <AlertCircle className="mt-0.5 size-4 flex-shrink-0" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <p
               className="min-w-0 flex-1 text-xs leading-relaxed break-words"
               title={checkError}

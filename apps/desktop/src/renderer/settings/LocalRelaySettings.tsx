@@ -83,7 +83,7 @@ export function LocalRelaySettings({
 
         {status === 'error' && error && (
           <div className="mt-3 flex items-start gap-2 rounded-sm bg-surface-danger/10 px-3 py-2 text-sm text-destructive">
-            <AlertCircle className="mt-0.5 size-4 flex-shrink-0" />
+            <AlertCircle className="mt-0.5 size-4 shrink-0" />
             <span>{error}</span>
           </div>
         )}
@@ -93,7 +93,7 @@ export function LocalRelaySettings({
       <Section title="配置">
         <div className="space-y-3">
           <div className="flex items-center gap-3">
-            <label className="w-12 flex-shrink-0 text-xs text-muted-foreground">端口</label>
+            <label className="w-12 shrink-0 text-xs text-muted-foreground">端口</label>
             <input
               type="number"
               min={1024}
@@ -101,7 +101,7 @@ export function LocalRelaySettings({
               value={port}
               onChange={(e) => onPortChange(Number(e.target.value))}
               onBlur={onPortSave}
-              className="h-9 w-24 rounded-sm border border-transparent bg-surface-subtle px-3 font-mono text-sm focus:border-accent-border/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+              className="h-9 w-24 rounded-sm border border-transparent bg-surface-subtle px-3 font-mono text-sm focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
             />
             <span className="text-xs text-muted-foreground">修改后重启生效</span>
           </div>

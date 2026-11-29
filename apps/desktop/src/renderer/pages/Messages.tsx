@@ -228,7 +228,7 @@ export default function MessagesPage() {
   return (
     <div className="flex h-full">
       {/* 客户端列表侧边栏 */}
-      <aside className="w-56 bg-surface-subtle flex-shrink-0 overflow-y-auto">
+      <aside className="w-56 bg-surface-subtle shrink-0 overflow-y-auto">
         <div className="px-4 py-3">
           <h3 className="text-sm font-semibold text-foreground">会话列表</h3>
         </div>

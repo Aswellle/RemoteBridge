@@ -307,7 +307,7 @@ export default function SettingsShell() {
   if (isLoading) {
     return (
       <div className="flex h-full">
-        <aside className="w-56 flex-shrink-0 p-4">
+        <aside className="w-56 shrink-0 p-4">
           <div className="space-y-2">
             {[...Array(6)].map((_, i) => (
               <div key={i} className="h-10 animate-pulse rounded-sm bg-surface-subtle" />

@@ -24,7 +24,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
         'placeholder:text-muted-foreground ' +
         'border border-transparent ' +
         'transition-colors duration-120 ' +
-        'focus:border-accent-border/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring ' +
+        'focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring ' +
         'disabled:cursor-not-allowed disabled:border-border/40 disabled:bg-surface-subtle disabled:text-muted-foreground ' +
         className
       }

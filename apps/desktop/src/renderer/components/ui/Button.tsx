@@ -26,7 +26,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 const base =
   'inline-flex items-center justify-center gap-1.5 font-medium whitespace-nowrap ' +
   'rounded-sm transition-colors duration-120 ' +
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas ' +
+  'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas ' +
   // 禁用态不再整体降透明度：opacity-40 会让标签实测低至 1.32:1（亮色，primary），
   // 文字几乎不可读。改为各变体显式给出禁用时的 surface + 文字色（见下方 disabled:*）。
   'disabled:pointer-events-none ' +

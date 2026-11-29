@@ -34,7 +34,7 @@ export function SettingRow({
     >
       <div className="flex min-w-0 items-center gap-3">
         {icon && (
-          <span className="flex-shrink-0 text-muted-foreground/70 [&>svg]:size-[18px]">
+          <span className="shrink-0 text-muted-foreground/70 [&>svg]:size-[18px]">
             {icon}
           </span>
         )}
@@ -47,7 +47,7 @@ export function SettingRow({
           )}
         </div>
       </div>
-      <div className="flex-shrink-0">{control}</div>
+      <div className="shrink-0">{control}</div>
     </div>
   );
 }

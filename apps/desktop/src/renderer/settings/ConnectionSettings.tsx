@@ -94,7 +94,7 @@ export function ConnectionSettings({
       {/* 本地 Relay 指向提示 */}
       {configUrlPointsToLocal && (
         <div className="mt-3 flex items-start gap-2 rounded-sm bg-surface-warning/10 px-3 py-2 text-xs text-warning">
-          <Plug className="mt-0.5 size-3.5 flex-shrink-0" />
+          <Plug className="mt-0.5 size-3.5 shrink-0" />
           <span>
             上方 Relay 地址指向本机 :{lrPort}，但本地 Relay 尚未启动。
             <button

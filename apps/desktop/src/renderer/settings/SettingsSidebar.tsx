@@ -28,7 +28,7 @@ export interface SettingsSidebarProps {
 export function SettingsSidebar({ active, onChange }: SettingsSidebarProps) {
   return (
     <aside
-      className="w-56 flex-shrink-0 flex flex-col gap-0.5 py-4"
+      className="w-56 shrink-0 flex flex-col gap-0.5 py-4"
       aria-label="设置导航"
       role="tablist"
     >
