@@ -82,7 +82,7 @@ export function LocalRelaySettings({
         </div>
 
         {status === 'error' && error && (
-          <div className="mt-3 flex items-start gap-2 rounded-sm bg-surface-danger/10 px-3 py-2 text-sm text-destructive">
+          <div className="mt-3 flex items-start gap-2 rounded-sm bg-surface-danger/10 px-3 py-2 text-sm text-danger-text">
             <AlertCircle className="mt-0.5 size-4 shrink-0" />
             <span>{error}</span>
           </div>

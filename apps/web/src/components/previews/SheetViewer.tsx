@@ -321,7 +321,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
 
       {/* ============ Capped Warning ============ */}
       {isCapped && (
-        <div className="px-4 py-2 text-xs text-yellow-300 bg-yellow-500/10 border-b border-yellow-500/20 shrink-0">
+        <div className="px-4 py-2 text-xs text-warning bg-warning/10 border-b border-warning/20 shrink-0">
           <AlertTriangle className="w-3.5 h-3.5 inline mr-1 -mt-0.5" />
           文件较大，仅加载前 {RENDER_ROW_LIMIT.toLocaleString()} 行数据（共 {totalParsed.toLocaleString()} 行）。搜索和排序仅作用于已加载的数据。
         </div>

@@ -165,6 +165,17 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **主题切换与配色一致性**：两端 `dark:` 变体此前未绑定应用的主题机制
+  （跟随 OS 媒体查询，而主题由 `.light` 类切换）：应用选浅色 + 系统深色时
+  深色样式落在浅底上；补 `@custom-variant dark (&:where(:not(.light) *))`
+  使 dark: 全局跟随应用主题，同时把三处 `dark:` 直写色改为语义 warning
+  令牌。主题切换时给 `<html>` 加 `theme-switching` 抑制全站过渡（避免所有
+  transition-colors 同时补间的"扫过"动画，双 rAF 后移除）。桌面端：活动
+  日志 Badge 的原生调色板 12px 文本 2.4-4.2:1 → 亮色 700 档/dark 400 档；
+  Toast 错误边框 `border-danger`（该令牌不存在，类被静默丢弃）→
+  `border-destructive`；错误文字统一 `text-danger-text`（destructive 落在
+  card 与 10% 红底上仅 ≈3.7-4.0:1）；file 气泡自己发送侧图标/副标题在
+  accent 底上 ≈1.5:1 → 亮色前景
 - **布局修复（web + desktop）**：移动端汉堡按钮此前覆盖各页页首标题
   （固定定位未与内容让位协商），主内容区加 `pt-14 lg:pt-0`；四套页面容器
   内边距统一为 `px-4 sm:px-6 lg:px-8 py-6 sm:py-8`；传输中心高度 100vh →

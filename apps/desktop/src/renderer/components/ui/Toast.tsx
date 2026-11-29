@@ -68,7 +68,7 @@ function ToastItem({ toast, onClose }: { toast: ToastMessage; onClose: () => voi
     info: { box: 'bg-surface-raised border-accent-border/20', icon: <Info className="size-4 text-accent-text" /> },
     success: { box: 'bg-surface-raised border-success/20', icon: <CheckCircle2 className="size-4 text-success" /> },
     warning: { box: 'bg-surface-raised border-warning/20', icon: <AlertTriangle className="size-4 text-warning" /> },
-    error: { box: 'bg-surface-raised border-danger/20', icon: <AlertTriangle className="size-4 text-destructive" /> },
+    error: { box: 'bg-surface-raised border-destructive/20', icon: <AlertTriangle className="size-4 text-destructive" /> },
   };
   const v = variantStyles[toast.variant];
 

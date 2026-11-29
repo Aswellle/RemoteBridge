@@ -1,5 +1,10 @@
 @import 'tailwindcss';
 
+/* dark: 变体跟随应用主题而非 OS 媒体查询：主题由 <html> 的 .light 类切换
+   （dark 为 :root 默认），不绑定时 dark: 只在系统深色时生效，与用户在
+   应用内选择的主题脱节（应用浅色 + 系统深色 → 深色样式落在浅底上） */
+@custom-variant dark (&:where(:not(.light) *));
+
 /* shared 包中的 EVENT_TYPE_COLORS 等类名不在 web 源码目录内，v4 的自动
    source detection 不保证扫描工作区外目录，这里显式声明（路径相对本文件）。 */
 @source '../../../../packages/shared/src';
@@ -159,3 +164,13 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: hsl(var(--muted-foreground));
 }
+
+/* ===== 主题切换过渡抑制 ===== */
+/* 切换瞬间全站 transition-colors 同时补间会出现大面积颜色"扫过"，
+   由 theme.ts 加 theme-switching 类，双 rAF 后移除 */
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
+

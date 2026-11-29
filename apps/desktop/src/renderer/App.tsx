@@ -892,7 +892,7 @@ export default function App() {
                     </button>
 
                     {pinError && (
-                      <div className="mt-3 flex items-center gap-2 text-sm text-destructive">
+                      <div className="mt-3 flex items-center gap-2 text-sm text-danger-text">
                         <AlertCircle className="w-4 h-4 shrink-0" />
                         <span>{pinError}</span>
                       </div>
@@ -907,7 +907,7 @@ export default function App() {
                             连接码已就绪
                           </div>
                           {pinTimeLeft !== null && (
-                            <span className={`text-xs font-mono tabular-nums ${pinTimeLeft <= 60 ? 'text-destructive font-semibold' : 'text-muted-foreground'}`}>
+                            <span className={`text-xs font-mono tabular-nums ${pinTimeLeft <= 60 ? 'text-danger-text font-semibold' : 'text-muted-foreground'}`}>
                               {pinTimeLeft <= 60
                                 ? `即将失效 ${pinTimeLeft}s`
                                 : `${Math.floor(pinTimeLeft / 60)}:${String(pinTimeLeft % 60).padStart(2, '0')} 后失效`}
@@ -956,7 +956,7 @@ export default function App() {
                 {directories.length > 0 && (
                   <button
                     onClick={handleClearAllDirectories}
-                    className="flex items-center gap-2 px-4 py-2.5 border border-destructive/50 hover:border-destructive/70 hover:bg-surface-danger/15 text-destructive rounded-lg transition-colors text-sm font-medium active:scale-[0.96]"
+                    className="flex items-center gap-2 px-4 py-2.5 border border-destructive/50 hover:border-destructive/70 hover:bg-surface-danger/15 text-danger-text rounded-lg transition-colors text-sm font-medium active:scale-[0.96]"
                   >
                     {Icons.trash}
                     清空目录
@@ -1123,8 +1123,8 @@ export default function App() {
               )}
               {lrStatus === 'error' && (
                 <>
-                  <AlertCircle className="w-5 h-5 text-destructive shrink-0" />
-                  <span className="text-sm text-destructive">启动遇到问题，可在设置中手动启动</span>
+                  <AlertCircle className="w-5 h-5 text-danger-text shrink-0" />
+                  <span className="text-sm text-danger-text">启动遇到问题，可在设置中手动启动</span>
                 </>
               )}
             </div>

@@ -104,7 +104,7 @@ export function ConnectionSettings({
         <p className="mt-3 text-sm text-success">{statusMessage || '已保存'}</p>
       )}
       {saveStatus === 'error' && (
-        <p className="mt-3 text-sm text-destructive">{statusMessage || '保存失败'}</p>
+        <p className="mt-3 text-sm text-danger-text">{statusMessage || '保存失败'}</p>
       )}
 
       {/* 保存/丢弃由 SettingsShell 的 sticky footer 承载，避免双套主按钮同屏 */}

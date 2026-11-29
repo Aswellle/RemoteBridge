@@ -392,10 +392,13 @@ function MessageBubble({
             <p className="text-xs text-muted-foreground mb-1">{message.senderLabel}</p>
           )}
           <div className="flex items-center gap-2 min-w-0">
-            <File className="size-5 shrink-0 text-accent-text" aria-hidden="true" />
+            <File
+              className={`size-5 shrink-0 ${isMe ? 'text-primary-foreground' : 'text-accent-text'}`}
+              aria-hidden="true"
+            />
             <div className="min-w-0">
               <p className="text-sm font-medium truncate">{message.content}</p>
-              <p className="text-xs text-muted-foreground">文件传输</p>
+              <p className={`text-xs ${isMe ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>文件传输</p>
             </div>
           </div>
           <p className={`text-xs mt-1 ${isMe ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>
