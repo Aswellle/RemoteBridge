@@ -47,6 +47,9 @@ export const CORS_OPTIONS: FastifyCorsOptions = {
     return cb(new Error('Not allowed by CORS'), false);
   },
   credentials: true,
+  // @fastify/cors v11 默认只允许 CORS-safelisted 方法（GET/HEAD/POST）；
+  // 显式固定完整方法集，避免浏览器端 DELETE/PUT/PATCH 预检失败。
+  methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE'],
   exposedHeaders: EXPOSED_HEADERS,
 };
 
