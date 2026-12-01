@@ -12,6 +12,7 @@ import {
   takePendingResource,
   trackPendingResource,
 } from '../src/ws/pending-resources';
+import { resourceRegistry } from '../src/routes/resource-registry';
 
 beforeEach(() => {
   clearPendingResources();
@@ -66,6 +67,26 @@ describe('pending resource tracking', () => {
     vi.setSystemTime(1_000 + PENDING_RESOURCE_TTL_MS);
     expect(sweepPendingResources()).toBe(1);
     expect(pendingResourceCount()).toBe(0);
+  });
+
+  it('invalidates the grant when a pending entry expires or is dropped', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+
+    const sweptId = resourceRegistry.create('/data/swept.txt', 'session-1', 'host-1', 'client-1', 'download');
+    expect(sweptId).toBeTruthy();
+    trackPendingResource('req-swept', sweptId as string, 'session-1', 'client-1');
+
+    const droppedId = resourceRegistry.create('/data/dropped.txt', 'session-1', 'host-1', 'client-1', 'download');
+    expect(droppedId).toBeTruthy();
+    trackPendingResource('req-dropped', droppedId as string, 'session-1', 'client-1');
+
+    expect(dropPendingResource('req-dropped')).toBe(true);
+    expect(resourceRegistry.resolve(droppedId as string)).toBeUndefined();
+
+    vi.setSystemTime(1_000 + PENDING_RESOURCE_TTL_MS);
+    expect(sweepPendingResources()).toBe(1);
+    expect(resourceRegistry.resolve(sweptId as string)).toBeUndefined();
   });
 
   it('keeps the map bounded by evicting the oldest entry', () => {

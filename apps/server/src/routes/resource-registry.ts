@@ -114,6 +114,11 @@ export class ResourceRegistry {
     return record;
   }
 
+  /** Remove one grant by id. Returns true when a grant existed. */
+  invalidate(resourceId: string): boolean {
+    return this.resources.delete(resourceId);
+  }
+
   /** Invalidate all grants belonging to a revoked session. Returns number removed. */
   invalidateSession(sessionId: string): number {
     let count = 0;

@@ -84,6 +84,8 @@ export function setupWebSocket(app: FastifyInstance): void {
 
     // 清理没有等到 Host 响应的资源授权，避免 Map 长期保留
     sweepPendingResources(now);
+    // 没有新授权时也要清掉过期句柄，避免 Registry 长期保留无人可用的记录
+    resourceRegistry.cleanup();
 
     // 检查所有 Host 连接（超时只 close，由 close 事件统一清理房间，避免重复/竞态删除）
     forEachHost((hostId, ws) => {
@@ -559,6 +561,7 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
             p.clientId = pendingGrant.clientId;
             p.sessionId = pendingGrant.sessionId;
           } else if (pendingGrant) {
+            resourceRegistry.invalidate(pendingGrant.resourceId);
             logger.warn(
               { requestId: p.requestId, clientId: p.clientId, sessionId: responseSessionId },
               '下载/预览响应与待处理资源授权不匹配，已丢弃资源句柄',
@@ -573,6 +576,8 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
         if (p.requestId) {
           const pendingGrant = takePendingResource(p.requestId);
           if (pendingGrant) {
+            // 请求失败后句柄不可能再被兑换，立即回收而不是等 TTL
+            resourceRegistry.invalidate(pendingGrant.resourceId);
             // 错误响应同样需要路由回发起请求的 Client
             p.clientId = pendingGrant.clientId;
             p.sessionId = pendingGrant.sessionId;
