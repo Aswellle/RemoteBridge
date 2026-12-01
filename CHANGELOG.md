@@ -10,6 +10,21 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **Host token 轮换版本与撤销**：`hosts` 新增 `token_version` / `token_rotated_at`，
+  Host JWT 携带 `ver`；轮换时原子递增版本，旧版本只在 60 秒宽限窗口内可用，
+  更早版本在所有 Host 鉴权入口（REST、WS、资源代理）被拒绝
+- **WS 连接与消息频率上限**：按 IP（默认 50）、全局（2000）、单 Host 客户端（64）
+  限制连接数；同一 Host/Client 重连时主动关闭旧 socket；每连接 JSON 消息使用
+  1200/分钟、突发 200 的令牌桶，畸形消息也在解析前限速
+- **CSRF 来源校验**：带 `rb_access` / `rb_refresh` cookie 的 POST/PUT/PATCH/DELETE
+  若携带 Origin/Referer，必须匹配 CORS allowlist，否则返回 `CSRF_ORIGIN_REJECTED`
+- **预览解码上限**：图片按文件头解析像素，超过 100MP 拒绝创建预览 URL；视频在
+  `loadedmetadata` 后检查尺寸与时长（100MP / 24h），超限释放解码器并提示下载
+- **目录收藏与最近访问**：文件页按 Host 隔离保存收藏目录与最近访问（localStorage），
+  支持一键跳转；收藏上限 20、最近访问上限 10
+- **备份与发布完整性**：新增 `scripts/backup-db.sh` / `scripts/restore-db.sh`
+  （停止 Relay、WAL checkpoint、可选 AES-256 加密、恢复需显式确认）；
+  Release workflow 为每个平台生成并上传 `SHA256SUMS-<runner>.txt`
 - **Host 重启后恢复上传**：可续传上传在临时文件旁写入 0600 的 sidecar 元数据；Host
   启动时扫描配置的上传目录，恢复 TTL 内仍有效的暂停任务（实际字节以临时文件大小为准，
   seq 重新对齐）。Web 收到 `HOST_OFFLINE` 时暂停发送，`HOST_ONLINE` 后自动查询续传位置。
