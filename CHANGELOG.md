@@ -17,7 +17,7 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 - **页面刷新后恢复上传**：上传元数据（uploadId、文件名/大小、摘要、目标目录与冲突策略）
   保存在当前标签页的 `sessionStorage`；刷新后仪表盘顶部列出未完成上传，用户重新选择
   同一文件即可让 Host 从已接收位置继续，忽略记录不会影响 Host 的临时文件 TTL。
-  Host 进程重启后仍不支持恢复
+  Host 进程重启后由 sidecar 元数据恢复暂停任务（见上一条）
 - **传输中心重试**：失败的下载可直接重新发起授权；失败的上传会在内存中保留 File
   引用 10 分钟（最多 10 个），显示重试按钮并用原有目录/冲突策略重新上传。用户取消、
   退出会话或页面刷新后不保留
@@ -25,7 +25,7 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   暂停上传并保留临时文件 10 分钟（最多 10 个，同时释放并发槽位），客户端重连后通过
   `CMD_UPLOAD_RESUME` / `RESP_UPLOAD_RESUME` 从 Host 已写入的字节处继续；Host 在续传前
   重读临时文件重建 SHA-256，最终仍校验整份文件。取消或会话吊销立即删除暂停文件；
-  页面刷新（File 对象丢失）与 Host 进程重启不支持续传
+  页面刷新后重新选择同一文件即可续传，Host 进程重启后由 sidecar 恢复暂停任务
 - **上传完整性校验**：Web 端在发送前按 256KB 分块计算整份文件 SHA-256（shared 新增
   纯 TS 增量实现，不额外缓冲整份文件），通过 `UPLOAD_START.integrity` 声明；Host
   按实际写入顺序累计摘要，在关闭临时文件之后、任何 rename 之前比对，不匹配时删除
