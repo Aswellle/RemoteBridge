@@ -34,6 +34,8 @@ import {
   setConnMeta,
 } from './connection-registry';
 import { resolvePendingRequest, rejectPendingRequestsForHost, rejectAllPendingRequests } from './pending-requests';
+import { connectionLimiter, type ConnectionLease } from './connection-limits';
+import { MessageTokenBucket } from './message-rate-limit';
 
 // ===== 每连接消息写入限速（固定窗口） =====
 // 认证后的连接可高频灌 32KB 消息：90 天保留期内 messages 表无界增长，
@@ -51,6 +53,17 @@ function checkMessageWriteRate(socket: object): boolean {
   }
   state.count += 1;
   return state.count <= MSG_WRITE_MAX_PER_WINDOW;
+}
+
+// 每连接 JSON 消息令牌桶：与聊天落库限速独立，覆盖目录浏览、上传控制等所有控制消息
+const messageBuckets = new WeakMap<object, MessageTokenBucket>();
+function checkMessageRate(socket: object): boolean {
+  let bucket = messageBuckets.get(socket);
+  if (!bucket) {
+    bucket = new MessageTokenBucket();
+    messageBuckets.set(socket, bucket);
+  }
+  return bucket.take();
 }
 import {
   trackPendingResource,
@@ -113,6 +126,14 @@ export function setupWebSocket(app: FastifyInstance): void {
 
   // WebSocket 端点
   app.get('/ws', { websocket: true }, (socket, req) => {
+    // 认证前先分配 IP 连接名额：未认证连接同样会占用 socket/内存
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const ipLease = connectionLimiter.acquire(clientIp);
+    if (!ipLease) {
+      socket.close(4008, 'Connection limit exceeded');
+      return;
+    }
+    socket.once('close', () => ipLease.release());
 
     const url = new URL(req.url, `http://${req.headers.host}`);
     const queryToken = url.searchParams.get('token');
@@ -185,11 +206,31 @@ export function setupWebSocket(app: FastifyInstance): void {
       socket.close(4001, 'Missing or invalid parameters');
       return;
     }
+
+    // 单 Host 客户端数量上限（Host 自身连接不计入）
+    if (meta.type === 'client' && meta.hostId) {
+      const hostSlot: ConnectionLease | null = connectionLimiter.acquireHostSlot(meta.hostId);
+      if (!hostSlot) {
+        socket.close(4008, 'Host client limit exceeded');
+        return;
+      }
+      socket.once('close', () => hostSlot.release());
+    }
+
+    // 同一 Host/Client 重连时，先注册新 socket 再关闭旧 socket：
+    // 旧 close 事件看到映射已指向新连接会提前返回，不会触发 Host 离线清理。
+    const previousSocket = meta.type === 'host'
+      ? getHostSocket(meta.id)
+      : getClientSocket(meta.id);
+
     setConnMeta(socket, meta);
 
     // 注册到房间管理（meta.id = payload.sub 或 ticketData.clientId，两条路径均已填充）
     if (type === 'host') {
       registerHost(meta.id, socket);
+      if (previousSocket && previousSocket !== socket) {
+        previousSocket.close(4002, 'Replaced by new connection');
+      }
       app.log.info(`Host ${meta.id} 已连接`);
 
       // Host（重）上线：Host 掉线时 close 事件清空了房间映射，
@@ -214,6 +255,9 @@ export function setupWebSocket(app: FastifyInstance): void {
         return;
       }
       registerClient(meta.id, socket, meta.hostId, clientVersion);
+      if (previousSocket && previousSocket !== socket) {
+        previousSocket.close(4002, 'Replaced by new connection');
+      }
       app.log.info(`Client ${meta.id} 已连接`);
       // 异步部分：取 clientLabel 并通知 Host
       validateClientSession(socket, meta, app);
@@ -384,6 +428,13 @@ async function validateClientSession(
 
 // ===== 消息处理 =====
 async function handleMessage(socket: WebSocket, message: WSMessage, meta: ConnectionMeta): Promise<void> {
+  // 心跳帧不占令牌，避免网络抖动时误杀连接；其余 JSON 控制消息统一限速
+  if (message.type !== WSMessageType.PING && message.type !== WSMessageType.PONG && !checkMessageRate(socket)) {
+    logger.warn({ connectionType: meta.type, connectionId: meta.id }, 'WebSocket 消息频率超限，关闭连接');
+    socket.close(4008, 'Message rate limit exceeded');
+    return;
+  }
+
   switch (message.type) {
     case WSMessageType.PONG: {
       // 更新最后响应时间
