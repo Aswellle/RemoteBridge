@@ -123,6 +123,16 @@ jobs:
           # 需要签名时在 Settings → Secrets 配置后再添加回此处。
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
+      - name: Generate SHA-256 checksums
+        working-directory: apps/desktop
+        run: node ../../scripts/release-checksums.mjs release ${{ matrix.os }}
+
+      - name: Upload checksums
+        working-directory: apps/desktop
+        run: gh release upload "${{ github.ref_name }}" release/SHA256SUMS-*.txt --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   # 所有平台构建成功后，才将 Draft Release 正式发布。
   # 任一平台失败时保持 draft，避免发布缺少安装包的版本。
   finalize:
