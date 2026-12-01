@@ -99,26 +99,7 @@ jobs:
       - name: Build shared package
         run: pnpm --filter @remotebridge/shared build
 
-      # Linux 需要 native 编译工具链
-      - name: Install build tools (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y python3 make g++
-
-      # 各平台均需编译适合本平台 + Electron 版本的 native 二进制（.cache/ 不提交到 git）
-      - name: Rebuild better-sqlite3 for Electron
-        working-directory: apps/desktop
-        shell: bash
-        run: |
-          npx @electron/rebuild@^4 -f -w better-sqlite3
-          node -e "
-          const f=require('fs'),p=require('path');
-          const src=p.resolve('node_modules/better-sqlite3/build/Release/better_sqlite3.node');
-          const dst=p.resolve('../../.cache/better_sqlite3.electron.node');
-          f.mkdirSync(p.dirname(dst),{recursive:true});
-          f.copyFileSync(src,dst);
-          console.log('Copied',f.statSync(dst).size,'bytes to',dst);
-          "
-
+      # better-sqlite3 v13 ships N-API prebuilds; no Electron rebuild or .cache copy is needed.
       # 构建 Relay 服务器（bundle-relay.mjs 需要 apps/server/dist/）
       - name: Build relay server
         run: pnpm --filter @remotebridge/server build
