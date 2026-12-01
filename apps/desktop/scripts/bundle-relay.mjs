@@ -6,7 +6,7 @@
 import { build } from 'esbuild';
 import { cpSync, copyFileSync, mkdirSync, existsSync, writeFileSync, readFileSync, readdirSync } from 'fs';
 import { createRequire } from 'module';
-import { resolve, join, sep, dirname } from 'path';
+import { resolve, join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -41,38 +41,38 @@ await build({
 });
 console.log('  ✓ bundle.js');
 
-// Copy better-sqlite3 JS files only (no native binary, no nested node_modules).
+// Copy better-sqlite3 JS + the prebuilt N-API binary for this build host.
+// v13 bundles prebuilds directly (no `bindings` / `file-uri-to-path` helper).
 // Resolve through pnpm so version bumps do not leave a stale hard-coded store path.
 const bsq3PkgPath = requireFromScript.resolve('better-sqlite3/package.json');
 const bsq3Src = dirname(bsq3PkgPath);
 const { version: bsq3Version } = JSON.parse(readFileSync(bsq3PkgPath, 'utf-8'));
-const bsq3Require = createRequire(bsq3PkgPath);
 const bsq3Dst = join(outDir, 'node_modules/better-sqlite3');
-mkdirSync(bsq3Dst, { recursive: true });
-cpSync(bsq3Src, bsq3Dst, {
-  recursive: true,
-  filter: (src) => {
-    const rel = src.slice(bsq3Src.length);
-    if (rel.startsWith(`${sep}build`) || rel.includes('.node')) return false;
-    if (rel.length > 0 && rel.startsWith(`${sep}node_modules`)) return false;
-    return true;
-  },
-});
+mkdirSync(join(bsq3Dst, 'prebuilds'), { recursive: true });
+cpSync(join(bsq3Src, 'lib'), join(bsq3Dst, 'lib'), { recursive: true });
+// lib/binding.js falls back to prebuilds/<platform>-<arch>.node. Copy the
+// current host's binary (plus the musl variant on Linux); packaging runs on
+// the target OS, so this is the binary the bundled relay will load.
+const prebuildTargets = process.platform === 'linux'
+  ? [`linux-${process.arch}.node`, `linuxmusl-${process.arch}.node`]
+  : [`${process.platform}-${process.arch}.node`];
+let copiedPrebuilds = 0;
+for (const target of prebuildTargets) {
+  const src = join(bsq3Src, 'prebuilds', target);
+  if (existsSync(src)) {
+    copyFileSync(src, join(bsq3Dst, 'prebuilds', target));
+    copiedPrebuilds++;
+    console.log(`  ✓ node_modules/better-sqlite3/prebuilds/${target}`);
+  }
+}
+if (copiedPrebuilds === 0) {
+  throw new Error(`No better-sqlite3 prebuild for ${process.platform}-${process.arch}`);
+}
 // Minimal package.json (the real one references build/ which we omit)
 writeFileSync(join(bsq3Dst, 'package.json'), JSON.stringify(
   { name: 'better-sqlite3', version: bsq3Version, main: 'lib/index.js' }, null, 2
 ));
-console.log(`  ✓ node_modules/better-sqlite3 (JS only, v${bsq3Version})`);
-
-// Copy bindings (pure JS, better-sqlite3's native-loading helper)
-const bindingsSrc = dirname(bsq3Require.resolve('bindings/package.json'));
-cpSync(bindingsSrc, join(outDir, 'node_modules/bindings'), { recursive: true });
-console.log('  ✓ node_modules/bindings');
-
-// Copy file-uri-to-path (bindings dependency)
-const futpSrc = dirname(bsq3Require.resolve('file-uri-to-path/package.json'));
-cpSync(futpSrc, join(outDir, 'node_modules/file-uri-to-path'), { recursive: true });
-console.log('  ✓ node_modules/file-uri-to-path');
+console.log(`  ✓ node_modules/better-sqlite3 (lib + prebuild, v${bsq3Version})`);
 
 // Copy @node-rs/bcrypt (main package) and its platform-specific binary package.
 // binding.js does require('@node-rs/bcrypt-{platform}') at runtime; both packages

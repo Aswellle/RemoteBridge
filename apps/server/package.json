@@ -20,7 +20,7 @@
     "@fastify/websocket": "^11.3.7",
     "@node-rs/bcrypt": "^1.10.7",
     "@remotebridge/shared": "workspace:*",
-    "better-sqlite3": "^12.11.1",
+    "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.8",
     "jsonwebtoken": "^9.0.2",
