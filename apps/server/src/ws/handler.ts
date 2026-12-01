@@ -293,6 +293,13 @@ export function setupWebSocket(app: FastifyInstance): void {
         return;
       }
 
+      // 在 JSON.parse 之前限速，覆盖畸形消息/伪造 type 的洪泛
+      if (!checkMessageRate(socket)) {
+        logger.warn({ connectionType: meta.type, connectionId: meta.id }, 'WebSocket 消息频率超限，关闭连接');
+        socket.close(4008, 'Message rate limit exceeded');
+        return;
+      }
+
       try {
         const raw = JSON.parse(data.toString());
         const message = validateMessage(raw, meta.type);
@@ -428,13 +435,6 @@ async function validateClientSession(
 
 // ===== 消息处理 =====
 async function handleMessage(socket: WebSocket, message: WSMessage, meta: ConnectionMeta): Promise<void> {
-  // 心跳帧不占令牌，避免网络抖动时误杀连接；其余 JSON 控制消息统一限速
-  if (message.type !== WSMessageType.PING && message.type !== WSMessageType.PONG && !checkMessageRate(socket)) {
-    logger.warn({ connectionType: meta.type, connectionId: meta.id }, 'WebSocket 消息频率超限，关闭连接');
-    socket.close(4008, 'Message rate limit exceeded');
-    return;
-  }
-
   switch (message.type) {
     case WSMessageType.PONG: {
       // 更新最后响应时间
