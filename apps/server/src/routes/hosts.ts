@@ -2,7 +2,8 @@ import { FastifyInstance } from 'fastify';
 import { db } from '../db/client';
 import { hosts, sessions } from '../db/schema';
 import { eq, and, isNull } from 'drizzle-orm';
-import { extractTokenFromHeader, verifyAccessToken, verifyHostToken } from '../utils/jwt';
+import { extractTokenFromHeader, verifyAccessToken } from '../utils/jwt';
+import { verifyHostTokenActive } from '../utils/host-token-check';
 import { isHostOnline, isClientOnline, getClientVersion } from '../ws/connection-registry';
 import type { ApiResponse, HostInfo, ClientInfo } from '@remotebridge/shared';
 
@@ -28,6 +29,7 @@ export async function hostsRoutes(fastify: FastifyInstance): Promise<void> {
       if (payload.type === 'client') {
         scopedHostId = payload.hostId;
       } else if (payload.type === 'host') {
+        verifyHostTokenActive(token);
         scopedHostId = payload.sub;
       } else {
         throw new Error('Invalid token type');
@@ -103,7 +105,7 @@ export async function hostsRoutes(fastify: FastifyInstance): Promise<void> {
 
     let hostId: string;
     try {
-      const payload = verifyHostToken(token);
+      const payload = verifyHostTokenActive(token);
       hostId = payload.sub;
     } catch {
       return reply.code(401).send({

@@ -14,6 +14,8 @@ const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'remotebridge-refre
 export interface HostTokenPayload {
   sub: string;      // hostId
   type: 'host';
+  /** Host token 轮换版本；旧 token 缺少该字段时按 0 处理 */
+  ver?: number;
 }
 
 export interface ClientTokenPayload {
@@ -30,10 +32,11 @@ export interface ClientTokenPayload {
 export type TokenPayload = HostTokenPayload | ClientTokenPayload;
 
 // ===== 签发 Host JWT =====
-export function signHostToken(hostId: string): string {
+export function signHostToken(hostId: string, version: number = 0): string {
   const payload: HostTokenPayload = {
     sub: hostId,
     type: 'host',
+    ver: version,
   };
 
   return jwt.sign(payload, JWT_SECRET, {

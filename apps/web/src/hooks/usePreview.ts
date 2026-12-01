@@ -5,6 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { WSMessageType, type RespPreviewReadyPayload, type RespPreviewErrorPayload, type FileCategory } from '@remotebridge/shared';
 import { useAppStore } from '@/store/app-store';
 import { RELAY_API_URL as RELAY_API_BASE } from '@/lib/env';
+import { isImageTooLarge, readImageDimensions } from '@/lib/preview-limits';
 
 
 // ===== 预览状态 =====
@@ -161,6 +162,20 @@ export function usePreview() {
                     error: null,
                   });
                 } else {
+                  // 图片：先读文件头判断像素，避免创建 blob URL 后浏览器解码超大图
+                  if (payload.category === 'image') {
+                    const header = new Uint8Array(await blob.arrayBuffer());
+                    const dimensions = readImageDimensions(header);
+                    if (isImageTooLarge(dimensions)) {
+                      setPreviewState(prev => ({
+                        ...prev,
+                        loading: false,
+                        error: `图片像素过大（${dimensions!.width}×${dimensions!.height}），请下载后查看`,
+                      }));
+                      return;
+                    }
+                  }
+
                   // 图片 / PDF：使用 blob URL（ImageViewer / PDF 新标签打开均需要 URL）
                   const blobUrl = URL.createObjectURL(blob);
                   blobUrlRef.current = blobUrl;

@@ -11,7 +11,8 @@ import websocket from '@fastify/websocket';
 import rateLimit from '@fastify/rate-limit';
 import { initDatabase, startRetentionJob, getHealthStats, closeDatabase } from './db/client';
 import { validateJwtSecrets } from './utils/secrets';
-import { extractTokenFromHeader, verifyHostToken } from './utils/jwt';
+import { extractTokenFromHeader } from './utils/jwt';
+import { verifyHostTokenActive } from './utils/host-token-check';
 import { authRoutes } from './routes/auth';
 import { hostsRoutes } from './routes/hosts';
 import { messagesRoutes } from './routes/messages';
@@ -20,7 +21,7 @@ import { proxyRoutes } from './routes/proxy';
 import { setupWebSocket } from './ws/handler';
 import { transferRegistry } from './ws/transfer-registry';
 import { startTicketCleaner } from './ws/tickets';
-import { CORS_OPTIONS } from './utils/cors';
+import { CORS_OPTIONS, validateOrigin } from './utils/cors';
 // ===== 环境变量 =====
 const PORT = parseInt(process.env.RELAY_PORT || '3002', 10);
 const HOST = process.env.RELAY_HOST || '0.0.0.0';
@@ -63,6 +64,35 @@ const app = Fastify({
 async function registerPlugins() {
   // CORS（策略统一定义在 utils/cors.ts，proxy 隧道的手动补头与之共享）
   await app.register(cors, CORS_OPTIONS);
+
+  // CSRF 纵深防御：带 cookie 的状态变更请求如果携带 Origin/Referer，
+  // 必须来自 CORS allowlist 中的来源；无 Origin 的非浏览器客户端保持可用。
+  // SameSite=Strict 已是主防线，这里覆盖代理/旧浏览器等边界。
+  app.addHook('preHandler', async (request, reply) => {
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) return;
+    const cookie = request.headers.cookie;
+    if (!cookie || (!cookie.includes('rb_access=') && !cookie.includes('rb_refresh='))) return;
+
+    const origin = request.headers.origin;
+    if (origin) {
+      if (validateOrigin(origin)) return;
+    } else {
+      const referer = request.headers.referer;
+      if (!referer) return;
+      try {
+        if (validateOrigin(new URL(referer).origin)) return;
+      } catch {
+        // 无法解析的 Referer 一律拒绝
+      }
+    }
+
+    return reply.code(403).send({
+      success: false,
+      data: null,
+      error: { code: 'CSRF_ORIGIN_REJECTED', message: '请求来源不被允许' },
+      timestamp: Date.now(),
+    });
+  });
 
   // 限流（global: false — 仅对显式声明 config.rateLimit 的路由生效，见 routes/auth.ts）
   await app.register(rateLimit, {
@@ -150,7 +180,7 @@ async function registerRoutes() {
       });
     }
     try {
-      verifyHostToken(token);
+      verifyHostTokenActive(token);
     } catch {
       return reply.code(401).send({
         success: false,

@@ -8,7 +8,8 @@ import { randomUUID } from 'node:crypto';
 import { db } from '../db/client';
 import { securityLogs } from '../db/schema';
 import { eq, and, or, desc, gte, lte, count } from 'drizzle-orm';
-import { verifyAccessToken, verifyHostToken, extractTokenFromHeader, extractTokenFromRequest } from '../utils/jwt';
+import { verifyAccessToken, extractTokenFromHeader, extractTokenFromRequest } from '../utils/jwt';
+import { verifyHostTokenActive } from '../utils/host-token-check';
 import type { ApiResponse, SecurityLog, AccessLog } from '@remotebridge/shared';
 
 // ===== POST /security-logs 合法事件类型 =====
@@ -44,7 +45,10 @@ interface CreateSecurityLogBody {
 // 用 verifyAccessToken（拒绝 refresh token），与其他路由一致。
 function resolveScopedHostId(token: string): string {
   const payload = verifyAccessToken(token);
-  if (payload.type === 'host') return payload.sub;
+  if (payload.type === 'host') {
+    verifyHostTokenActive(token);
+    return payload.sub;
+  }
   if (payload.type === 'client' && payload.hostId) return payload.hostId;
   throw new Error('Invalid token type');
 }
@@ -203,7 +207,7 @@ export async function securityLogsRoutes(fastify: FastifyInstance): Promise<void
 
     let hostId: string;
     try {
-      const payload = verifyHostToken(token);
+      const payload = verifyHostTokenActive(token);
       hostId = payload.sub;
     } catch {
       return reply.code(401).send({

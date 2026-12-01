@@ -1,23 +1,26 @@
 /**
- * POST /auth/host-token-refresh — Host JWT 轮换端点测试 (02a-S13)
- * 验证：有效 token 换取新 token；无效/缺失 token 被拒绝。
- *
- * 注意：该端点只校验 JWT 签名，不查询 DB，
- * 所以测试直接用 DEFAULT_JWT_SECRET 签发合成 token，无需调用 register-host
- * （register-host 每分钟限 5 次，与其它测试文件共享，避免触发 429）。
+ * POST /auth/host-token-refresh — Host JWT 轮换与版本撤销测试 (02a-S13)
+ * 验证：有效 token 换取新 token；旧版本仅在宽限窗口内可用；更早版本被拒绝。
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import jwt from 'jsonwebtoken';
 import { API_BASE } from './helpers.js';
 
-// 测试环境 relay 使用的默认签名密钥（globalSetup 不覆盖 JWT_SECRET）
-const TEST_JWT_SECRET = process.env.JWT_SECRET || 'remotebridge-dev-secret-change-in-production';
+interface RegisteredHost {
+  hostId: string;
+  token: string;
+}
 
-function makeHostToken(hostId: string, expiresIn = '90d'): string {
-  return jwt.sign({ sub: hostId, type: 'host' }, TEST_JWT_SECRET, {
-    expiresIn: expiresIn as jwt.SignOptions['expiresIn'],
+async function registerHost(name: string): Promise<RegisteredHost> {
+  const res = await fetch(API_BASE + '/auth/register-host', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
   });
+  expect(res.status).toBe(201);
+  const body = await res.json() as { data: RegisteredHost };
+  return body.data;
 }
 
 async function refresh(token?: string): Promise<{ status: number; data: any }> {
@@ -31,28 +34,54 @@ async function refresh(token?: string): Promise<{ status: number; data: any }> {
   return { status: res.status, data: await res.json() };
 }
 
-describe('POST /auth/host-token-refresh (02a-S13)', () => {
-  const fakeHostId = 'test-host-rotation-01';
+async function hostStatus(hostId: string, token: string): Promise<number> {
+  const res = await fetch(`${API_BASE}/hosts/${hostId}/status`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.status;
+}
 
-  it('有效 host token → 返回新 token 及 expiresAt', async () => {
-    const token = makeHostToken(fakeHostId);
-    const res = await refresh(token);
+describe('POST /auth/host-token-refresh (02a-S13)', () => {
+  let host: RegisteredHost;
+
+  beforeEach(async () => {
+    host = await registerHost('host-token-rotation-test');
+  });
+
+  it('有效 host token → 返回新 token、expiresAt 和递增版本', async () => {
+    const res = await refresh(host.token);
     expect(res.status).toBe(200);
     expect(res.data.success).toBe(true);
     expect(typeof res.data.data.token).toBe('string');
     expect(typeof res.data.data.expiresAt).toBe('number');
 
-    // 新 token 应当可被验证，且 exp 在未来（约 90d）
-    const payload = jwt.decode(res.data.data.token) as { exp: number; type: string };
+    const payload = jwt.decode(res.data.data.token) as { exp: number; type: string; ver: number };
     expect(payload.type).toBe('host');
+    expect(payload.ver).toBe(1);
     expect(payload.exp).toBeGreaterThan(Math.floor(Date.now() / 1000) + 85 * 86400);
   });
 
   it('新 token 的 hostId 与旧 token 相同（不改变主机身份）', async () => {
-    const token = makeHostToken(fakeHostId);
-    const res = await refresh(token);
+    const res = await refresh(host.token);
     const newPayload = jwt.decode(res.data.data.token) as { sub: string };
-    expect(newPayload.sub).toBe(fakeHostId);
+    expect(newPayload.sub).toBe(host.hostId);
+  });
+
+  it('上一版 token 在宽限窗口内仍可访问 Host 路由', async () => {
+    const first = await refresh(host.token);
+    expect(first.status).toBe(200);
+    expect(await hostStatus(host.hostId, host.token)).toBe(200);
+  });
+
+  it('落后两个版本的 token 被拒绝，最新 token 可用', async () => {
+    // 连续轮换两次：v0 -> v1 -> v2
+    const first = await refresh(host.token);
+    const second = await refresh(first.data.data.token);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+
+    expect(await hostStatus(host.hostId, host.token)).toBe(401);
+    expect(await hostStatus(host.hostId, second.data.data.token)).toBe(200);
   });
 
   it('无 token → 401 MISSING_TOKEN', async () => {

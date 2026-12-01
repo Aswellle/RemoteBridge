@@ -4,6 +4,7 @@ import { db } from '../db/client';
 import { messages, sessions } from '../db/schema';
 import { eq, and, desc, gt } from 'drizzle-orm';
 import { extractTokenFromRequest, verifyAccessToken } from '../utils/jwt';
+import { verifyHostTokenActive } from '../utils/host-token-check';
 import { sendToClient, sendToHost } from '../ws/relay';
 import { WSMessageType, MESSAGE_TYPES , MAX_MESSAGE_TEXT_LENGTH } from '@remotebridge/shared';
 import type { ApiResponse, Message } from '@remotebridge/shared';
@@ -34,6 +35,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
     let payload: any;
     try {
       payload = verifyAccessToken(token);
+      if (payload.type === 'host') verifyHostTokenActive(token);
     } catch {
       return reply.code(401).send({
         success: false,
@@ -153,6 +155,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
     let payload: any;
     try {
       payload = verifyAccessToken(token);
+      if (payload.type === 'host') verifyHostTokenActive(token);
     } catch {
       return reply.code(401).send({
         success: false,
@@ -235,6 +238,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
     let payload: any;
     try {
       payload = verifyAccessToken(token);
+      if (payload.type === 'host') verifyHostTokenActive(token);
     } catch {
       return reply.code(401).send({
         success: false,
