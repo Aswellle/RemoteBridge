@@ -129,7 +129,7 @@ jobs:
 
       - name: Upload checksums
         working-directory: apps/desktop
-        run: gh release upload "${{ github.ref_name }}" release/SHA256SUMS-*.txt --clobber
+        run: gh release upload "${{ github.ref_name }}" "release/SHA256SUMS-${{ matrix.os }}.txt" --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
