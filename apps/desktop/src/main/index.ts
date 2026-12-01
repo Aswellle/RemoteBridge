@@ -1,6 +1,3 @@
-// 必须最先加载 — 为 Electron 拦截 better-sqlite3 的 native 模块路径
-import './electron-binding';
-
 import { app, BrowserWindow, Menu } from 'electron';
 import { createWindow, getMainWindow, setAppQuitting } from './window';
 import { initTray } from './tray';
