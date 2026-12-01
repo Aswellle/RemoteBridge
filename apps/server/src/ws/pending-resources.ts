@@ -1,3 +1,5 @@
+import { resourceRegistry } from '../routes/resource-registry';
+
 /**
  * Pending resource map: requestId -> resource grant waiting for the Host's
  * RESP_*_READY response.
@@ -20,12 +22,18 @@ export interface PendingResource {
 
 const pending = new Map<string, PendingResource>();
 
+/** Discard a grant whose response can no longer reach the client. */
+function discardGrant(entry: PendingResource): void {
+  resourceRegistry.invalidate(entry.resourceId);
+}
+
 /** Remove entries whose Host response never arrived. Returns number swept. */
 export function sweepPendingResources(now: number = Date.now()): number {
   let count = 0;
   for (const [requestId, entry] of pending) {
     if (now - entry.createdAt >= PENDING_RESOURCE_TTL_MS) {
       pending.delete(requestId);
+      discardGrant(entry);
       count++;
     }
   }
@@ -46,7 +54,11 @@ export function trackPendingResource(
   sweepPendingResources();
   if (pending.size >= MAX_PENDING_RESOURCES) {
     const oldest = pending.keys().next().value;
-    if (oldest !== undefined) pending.delete(oldest);
+    if (oldest !== undefined) {
+      const evicted = pending.get(oldest);
+      pending.delete(oldest);
+      if (evicted) discardGrant(evicted);
+    }
   }
   pending.set(requestId, {
     requestId,
@@ -69,7 +81,11 @@ export function takePendingResource(requestId: string): PendingResource | undefi
 }
 
 export function dropPendingResource(requestId: string): boolean {
-  return pending.delete(requestId);
+  const entry = pending.get(requestId);
+  if (!entry) return false;
+  pending.delete(requestId);
+  discardGrant(entry);
+  return true;
 }
 
 export function dropPendingResourcesForSession(sessionId: string): number {
@@ -77,6 +93,7 @@ export function dropPendingResourcesForSession(sessionId: string): number {
   for (const [requestId, entry] of pending) {
     if (entry.sessionId === sessionId) {
       pending.delete(requestId);
+      discardGrant(entry);
       count++;
     }
   }
@@ -88,6 +105,7 @@ export function dropPendingResourcesForClient(clientId: string): number {
   for (const [requestId, entry] of pending) {
     if (entry.clientId === clientId) {
       pending.delete(requestId);
+      discardGrant(entry);
       count++;
     }
   }

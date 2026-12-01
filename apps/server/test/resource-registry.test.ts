@@ -32,6 +32,15 @@ describe('ResourceRegistry', () => {
     });
   });
 
+  it('invalidates a single grant by id', () => {
+    const reg = new ResourceRegistry();
+    const id = createDownload(reg);
+
+    expect(reg.invalidate(id)).toBe(true);
+    expect(reg.resolve(id)).toBeUndefined();
+    expect(reg.invalidate(id)).toBe(false);
+  });
+
   it('consumes a download grant only once', () => {
     const reg = new ResourceRegistry();
     const id = createDownload(reg);
