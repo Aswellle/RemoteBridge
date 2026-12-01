@@ -46,8 +46,8 @@ All four packages share protocol types from `@remotebridge/shared`.
 ### State
 
 - **Relay:** in-memory single-instance room state (`connection-registry.ts`, ADR-005); restart self-heals via reconnect
-- **Transfer Engine (V2):** in-memory transfer registry (`server/ws/file-tunnel.ts`) with per-transfer state machine, sequence/byte integrity validation, and session-scoped cancellation
-- **Web:** Zustand store (`app-store.ts`) + store slices (`store/slices/`) + `electron-store`-style localStorage for session metadata and host history
+- **Transfer Engine (V2):** in-memory transfer registry (`server/ws/transfer-registry.ts`, driven by `file-tunnel.ts`) with per-transfer state machine, sequence/byte integrity validation, and session-scoped cancellation
+- **Web:** single Zustand store (`app-store.ts`) + localStorage for session metadata and host history
 - **Desktop:** `electron-store` (config with `safeStorage` encryption) + `better-sqlite3` (download tokens, auth); per-transfer `AbortController` registry (`desktop/ws-client/file-tunnel.ts`)
 
 ### Transfer Engine (V2 — RB-P0-01/02/03)
@@ -96,7 +96,7 @@ Browser side hand-builds the same layout with `DataView` (no `Buffer` in browser
 ```
   index.ts                public barrel export
   ws-types.ts             WS message type enums (WSMessageType) + payload interfaces + TransferState enum
-  ws-types-preview.ts     preview-specific message types
+  ws-types-preview.ts     commented-out scratch; not exported (preview types live in ws-types.ts)
   file-tunnel-codec.ts    binary frame encode/decode (version, flags, transferId, seq)
   security.ts             path allowlist/blocklist validation, PIN generation, JWT/RATE_LIMIT config
   api-types.ts            REST DTOs (ApiResponse<T> envelope)
@@ -121,24 +121,22 @@ Browser side hand-builds the same layout with `DataView` (no `Buffer` in browser
 ### apps/web/src
 ```
   app/                    Next.js App Router pages (dashboard, preview, files, messages, security, settings)
-  store/app-store.ts      Zustand store (AppState) — central client state machine (actively used)
-  store/slices/           P1-09 split stores: session, file, preview, message, transfer
+  store/app-store.ts      Zustand store (AppState) — central client state machine (the only store)
   hooks/useWebSocket.ts   WS manager singleton (ticket connect, 401→refresh→retry, close-code handling)
   hooks/useFileStream.ts  full-page preview via /proxy/preview (cookie auth; no second WS)
   hooks/usePreview.ts     file preview via proxy Blob URL (Range for >50MB)
   lib/api.ts              axios REST client (withCredentials, 401 deduped refresh)
   lib/download-manager.ts HTTP Range / resume downloader (sole RESP_DOWNLOAD_* consumer)
-  lib/transfer/manager.ts WebTransferManager extends BaseTransferManager
+  lib/transfer-view.ts    transfer rows derived from app-store state (TransferCenter)
   lib/logger.ts           thin console wrapper
   lib/env.ts              environment variable validation
-  components/             FileList (search/filter/sort/paginate via lib/file-browser-view), DownloadPanel, Breadcrumb, previews/, ui/
+  components/             FileList (search/filter/sort/paginate via lib/file-browser-view), TransferCenter, Breadcrumb, previews/, ui/
 ```
 
 ### apps/desktop/src
 ```
   main/index.ts           Electron bootstrap, IPC registration, tray, file server, updater
   main/window.ts          BrowserWindow management (sandbox:true, CSP via onHeadersReceived)
-  main/electron-binding.ts better-sqlite3 .node path hook (MUST be first import)
   main/token-rotator.ts   automatic host JWT rotation (≤30d remaining)
   main/tray.ts            system tray management
   main/ws-client/         relay WS client (client.ts, handlers.ts, dir-handlers.ts, file-tunnel.ts)
@@ -181,17 +179,7 @@ pnpm lint
 
 ### Desktop native module note
 
-`better-sqlite3` must compile against the **Electron** ABI, not system Node. If desktop crashes with `NODE_MODULE_VERSION` mismatch:
-
-```powershell
-# Windows — recompile then caches binary to .cache/better_sqlite3.electron.node
-.\scripts\dev-desktop.ps1
-```
-
-```sh
-# macOS / Linux
-cd apps/desktop && npx @electron/rebuild -f -w better-sqlite3 && cd ../..
-```
+`better-sqlite3` v13 is N-API-based and ships prebuilds for Node and Electron, so no per-runtime rebuild or `.cache` binary is required. `apps/desktop/scripts/bundle-relay.mjs` copies the host platform's prebuild into the local relay bundle. The root `pnpm.neverBuiltDependencies` entry skips the implicit `node-gyp rebuild` that pnpm would otherwise trigger from `binding.gyp`; if a platform has no prebuild, remove that entry and ensure a compiler toolchain is installed.
 
 ---
 
@@ -231,10 +219,10 @@ pnpm --filter @remotebridge/<pkg> test:watch
 
 ### Coverage
 
-Coverage gates: **shared** (v8: statements 80, branches 75, functions 85, lines 80), **desktop** (62/52/52/64) and **web** (44/38/42/45) are enforced by their vitest configs and CI runs `test:coverage` for all three. Vitest 5 uses AST-aware V8 remapping, so these thresholds are calibrated to the post-v4 measurement; `coverage.include` is intentionally omitted so only files imported by tests count. **server** has no coverage gate because its suite spawns the relay in a child process, so vitest cannot attribute the served routes/handler to the test process; the file-tunnel, registries, pending requests and utilities are unit-tested directly.
+Coverage gates: **shared** (v8: statements 80, branches 75, functions 85, lines 80), **desktop** (62/52/52/64) and **web** (44/38/42/45) are enforced by their vitest configs, and CI runs coverage for all three (shared via `vitest run --coverage`). Vitest 5 uses AST-aware V8 remapping, so these thresholds are calibrated to the post-v4 measurement; `coverage.include` is intentionally omitted so only files imported by tests count. **server** has no coverage gate because its suite spawns the relay in a child process, so vitest cannot attribute the served routes/handler to the test process; the file-tunnel, registries, pending requests and utilities are unit-tested directly.
 
 |server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime, file-tunnel-lifecycle, file-tunnel-chaos, relay-upload-backpressure, soak-backpressure (opt-in), refresh-rotation, refresh-rotation-flow|158 (+1 skipped soak)|
-|web|useWebSocket (reconnect, revoke, backoff), stores, preview-threshold, transfer-manager, download-manager, transfer-view, preview-stream, file-browser-view, file-selection, upload-negotiation, upload-plan, file-hash, upload-retry, upload-resume-store, share-file, app-store-disconnect, send-backpressure|135|
+|web|useWebSocket (reconnect, revoke, backoff), api-interceptor, app-store-disconnect, download-manager, transfer-view, preview-stream, preview-threshold, file-browser-view, file-selection, upload-negotiation, upload-plan, file-hash, upload-retry, upload-resume-store, send-backpressure, share-file, doc-viewer-markdown, tailwind-merge, MessagesPage browser|135|
 |desktop|file-server, handlers, path-guard, path-guard-v2, path-guard-symlink, upload-atomic, upload-streaming, upload-quota, upload-conflicts, upload-integrity, upload-resume, upload-restart-resume, range-validation, token-manager, file-tunnel, audit-log|162|
 |shared|security, file-tunnel-codec, file-utils, protocol-schemas (V2), range-validation (V2), transfer-manager, transfer-manager-property, sha256|232|
 
@@ -276,7 +264,7 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 
 ### Web (Next.js 16 + Zustand)
 
-- State: `useAppStore` (monolith, actively used) + `store/slices/` (split stores: session/file/preview/message/transfer). WS manager is a separate module singleton (`hooks/useWebSocket.ts`). The transfer center (`components/TransferCenter.tsx`) renders `buildTransferRows()` (`lib/transfer-view.ts`) from live `activeDownloads` and upload message status; do not wire it back to the unused top-level `store/transfer-store.ts`, which nothing writes to.
+- State: a single Zustand store, `useAppStore` in `store/app-store.ts` (the former `store/slices/` and duplicate top-level stores were removed in 64e8f27). WS manager is a separate module singleton (`hooks/useWebSocket.ts`). The transfer center (`components/TransferCenter.tsx`) renders `buildTransferRows()` (`lib/transfer-view.ts`) from live `activeDownloads` and upload message status.
 - Upload UX: file selection opens `components/UploadDialog.tsx`; it loads Host upload directories and same-name prechecks through `lib/upload-negotiation.ts` (request/response promise maps with 5s timeouts), and `lib/upload-plan.ts` decides which files to send/skip. Progress comes from `RESP_UPLOAD_PROGRESS` (host-confirmed bytes), never from local send counters.
 - StrictMode-safe: WS connect must collapse concurrent calls via `connectPromise` dedup.
 - **Preview security (V2):** active content (html/htm/xhtml/svg) must be forced to attachment (`Content-Disposition: attachment; application/octet-stream`), never inline preview. All preview/download responses include `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Preview responses add `Content-Security-Policy: sandbox`.
@@ -289,7 +277,7 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 
 ### Desktop (Electron 45 + electron-vite 6)
 
-- Main/renderer/preload split. `electron-binding.ts` **must** be the first import (redirects `better_sqlite3` `.node` path via `Module._resolveFilename` hook).
+- Main/renderer/preload split. `better-sqlite3` v13 uses N-API prebuilds, so no Electron-specific path hook or first-import shim is needed.
 - **Path TOCTOU:** open the file first, call `validatePathTOCTOU(fd, allowedDirs)`, then read from the same handle. Full fd→path revalidation is Linux-only; Windows/macOS perform handle-type checks only (documented limitation, do not claim full protection).
 - **Uploads:** temp files are created inside the destination directory with Host-generated names (`flags: 'wx'`, mode 0600) so rename is atomic; never build temp paths from client-supplied `uploadId`. Orphan `.rb-upload-*.part` files are swept at startup. Same-name policy is enforced at `UPLOAD_START` (skip fast-fail) and again at finalize; overwrite uses rename-replace and falls back to copyFile, preserving the temp file (`preserveTemp`) if commit fails. Optional SHA-256 is accumulated in seq order over bytes actually written and verified after the stream closes but before any rename; mismatch unlinks the temp file and never touches the destination. Resumable uploads retain the temp file for at most 10 minutes after disconnect (10 paused uploads max), only resume for the same clientId+sessionId, re-stat the file against the recorded byte count, and rebuild the hash before appending; cancel/session revoke deletes paused files immediately. Sidecars are mode 0600, validated on load (basename-only temp path, known categories/policy, digest shape), and deleted together with the temp file.
 - IPC: handlers registered in `main/ipc/*`, exposed to renderer through `preload/index.ts` `contextBridge`.
@@ -319,7 +307,8 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 |`packages/shared/src/protocol/errors.ts`|V2: typed protocol errors (ProtocolError, InvalidEnvelopeError, InvalidPayloadError)|
 |`packages/shared/src/transfer/model.ts`|V2: TransferRecord, ITransferManager, TransferEvent, defaults|
 |`packages/shared/src/transfer/manager.ts`|V2: BaseTransferManager reference state machine|
-|`apps/server/src/ws/file-tunnel.ts`|V2: Transfer Engine registry (begin/cancel/endFileTransfer, state machine, sequence/byte integrity)|
+|`apps/server/src/ws/transfer-registry.ts`|V2: Transfer Engine registry (begin/cancel/endFileTransfer, state machine, sequence/byte integrity)|
+|`apps/server/src/ws/file-tunnel.ts`|V2: download tunnel framing; drives the transfer registry|
 |`apps/server/src/ws/connection-registry.ts`|In-memory room state (4 Maps + WeakMap meta)|
 |`apps/server/src/ws/handler.ts`|WS lifecycle, dual auth (ticket/JWT), heartbeat, message routing|
 |`apps/server/src/ws/relay.ts`|Routing layer (clientId/sessionId/messageId injection)|
@@ -352,8 +341,8 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 - **Package manager:** pnpm 9.1.0 (`packageManager` field) — do not use npm/yarn
 - **Monorepo orchestration:** Turborepo 2.x (`turbo.json` uses `tasks`)
 - **Build:** server/desktop use CommonJS output; web uses Next.js standalone output (Turbopack); shared must build before dependents
-- **Runtime constraint:** `better-sqlite3` is a native module — Node builds come from `prebuild-install`, while the desktop uses an Electron ABI binary compiled by `@electron/rebuild` and cached at `.cache/better_sqlite3.electron.node`. Stay on the 12.x line until 13.x ships an `install` script: without one, pnpm runs the implicit `node-gyp rebuild` triggered by `binding.gyp` and fails on machines without a Windows SDK.
-- **Vite interop:** `electron.vite.config.ts` sets `externalizeDeps: false` because electron-vite 6 externalizes dependencies by default while this project packages only `dist/`; `ignoreDynamicRequires: true` keeps `bindings()` dynamic `require` alive; `optimizeDeps.include: ['@remotebridge/shared']` prevents ESM/CJS interop crashes in dev
+- **Runtime constraint:** `better-sqlite3` v13 is N-API-based and ships prebuilds for Node and Electron. The root `pnpm.neverBuiltDependencies` entry skips the implicit `node-gyp rebuild` triggered by `binding.gyp`; `apps/desktop/scripts/bundle-relay.mjs` copies the host platform's prebuild into the relay bundle.
+- **Vite interop:** `electron.vite.config.ts` sets `externalizeDeps: false` because electron-vite 6 externalizes dependencies by default while this project packages only `dist/`; `ignoreDynamicRequires: true` keeps dynamic native-loading `require` calls alive; `optimizeDeps.include: ['@remotebridge/shared']` prevents ESM/CJS interop crashes in dev
 - **electron-store:** 12.x is ESM-only and is bundled into the CJS main process by `externalizeDeps: false`. Do not mark it external or convert main to ESM for it. The config file name/location (`remotebridge-config.json` under Electron `userData`) and the field-level `safeStorage` `enc:` format must not change; old configs rely on the app's existing `Local State` key.
 - **Shared CJS/ESM boundary:** every consumer needs special handling — server via workspace+CJS tsc, web via `transpilePackages` (Turbopack tree-shakes the unused Node-only `security` export), desktop via `optimizeDeps`+explicit `dist` alias. This is the most fragile part of the build.
 
