@@ -23,7 +23,7 @@ function isLocalhostOrigin(origin: string): boolean {
 
 // @fastify/cors 插件选项
 // 验证 origin 是否在白名单或 localhost，不再反射任意 Origin
-function validateOrigin(origin: string | undefined): boolean {
+export function validateOrigin(origin: string | undefined): boolean {
   if (!origin) return false;
   if (isLocalhostOrigin(origin)) return true;
   return ALLOWED_ORIGINS.includes(origin);
@@ -42,9 +42,9 @@ const EXPOSED_HEADERS = [
 
 export const CORS_OPTIONS: FastifyCorsOptions = {
   origin: (origin, cb) => {
-    if (!origin) return cb(null, true);
-    if (validateOrigin(origin)) return cb(null, true);
-    return cb(new Error('Not allowed by CORS'), false);
+    // 不抛错：回应继续由业务层/CSRF 钩子处理；这里只决定是否补 ACAO。
+    // 抛错会让 @fastify/cors 返回 500，掩盖真正的 403/401 语义。
+    cb(null, !origin || validateOrigin(origin));
   },
   credentials: true,
   // @fastify/cors v11 默认只允许 CORS-safelisted 方法（GET/HEAD/POST）；
