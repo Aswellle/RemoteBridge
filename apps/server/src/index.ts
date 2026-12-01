@@ -9,7 +9,7 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import rateLimit from '@fastify/rate-limit';
-import { initDatabase, startRetentionJob, getHealthStats } from './db/client';
+import { initDatabase, startRetentionJob, getHealthStats, closeDatabase } from './db/client';
 import { validateJwtSecrets } from './utils/secrets';
 import { extractTokenFromHeader, verifyHostToken } from './utils/jwt';
 import { authRoutes } from './routes/auth';
@@ -84,23 +84,24 @@ async function registerPlugins() {
 }
 
 // ===== 注册路由 =====
-async function registerRoutes() {
+function buildHealthPayload(): { ok: boolean; body: Record<string, unknown> } {
+  const db = getHealthStats();
 
-  app.get('/health', async (_request, reply) => {
-    const db = getHealthStats();
-
-    if (!db.ok) {
-      reply.code(503);
-      return {
+  if (!db.ok) {
+    return {
+      ok: false,
+      body: {
         status: 'error',
         timestamp: Date.now(),
         instance_id: INSTANCE_ID,
-
         version: APP_VERSION,
         db,
-      };
-    }
-    return {
+      },
+    };
+  }
+  return {
+    ok: true,
+    body: {
       status: 'ok',
       instance_id: INSTANCE_ID,
       timestamp: Date.now(),
@@ -111,7 +112,29 @@ async function registerRoutes() {
       },
       // 用于运维监控与背压 soak 测试；不包含用户数据
       memory: process.memoryUsage(),
-    };
+    },
+  };
+}
+
+async function registerRoutes() {
+  // liveness 只表示进程仍在响应；数据库故障不应触发容器重启
+  app.get('/health/live', async () => ({
+    status: 'ok',
+    timestamp: Date.now(),
+    instance_id: INSTANCE_ID,
+  }));
+
+  // readiness 带数据库写探测，供反代/编排系统决定是否继续导流
+  app.get('/health/ready', async (_request, reply) => {
+    const health = buildHealthPayload();
+    if (!health.ok) reply.code(503);
+    return health.body;
+  });
+
+  app.get('/health', async (_request, reply) => {
+    const health = buildHealthPayload();
+    if (!health.ok) reply.code(503);
+    return health.body;
   });
 
   // Transfer metrics endpoint (P2-04: Observability)
@@ -228,6 +251,7 @@ async function shutdown(signal: string): Promise<void> {
   app.log.info(`收到 ${signal} 信号，正在关闭...`);
   try {
     await app.close();
+    closeDatabase();
     process.exit(0);
   } catch (err) {
     app.log.error(err);

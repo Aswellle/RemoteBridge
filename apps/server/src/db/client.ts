@@ -22,6 +22,24 @@ sqlite.pragma('foreign_keys = ON');
 // 创建 Drizzle 实例
 export const db = drizzle(sqlite, { schema });
 
+/**
+ * 关闭单例连接前把 WAL 合并回主库，确保进程退出后直接复制
+ * remotebridge.db 不会丢掉仍在 WAL 里的已提交事务。
+ * 仅供进程关闭与测试使用；调用后不要再访问 db。
+ */
+export function closeDatabase(): void {
+  try {
+    sqlite.pragma('wal_checkpoint(TRUNCATE)');
+  } catch {
+    // 数据库已关闭或处于不可 checkpoint 状态：继续尝试关闭
+  }
+  try {
+    sqlite.close();
+  } catch {
+    // 已关闭
+  }
+}
+
 // SM6: 同步会话吊销检查（用于 WS 连接升级阶段，早于消息处理器注册）
 export function isSessionRevoked(sessionId: string): boolean {
   const row = sqlite.prepare(

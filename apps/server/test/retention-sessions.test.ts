@@ -43,8 +43,11 @@ describe('runRetentionCleanup — sessions 清理', () => {
     ).run();
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     db?.close();
+    // 关闭 db/client 的单例连接并 checkpoint，否则 Windows 上 WAL/主库仍被占用
+    const client = await import('../src/db/client');
+    client.closeDatabase();
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     } finally {
