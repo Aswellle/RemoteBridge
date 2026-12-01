@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import FilePreview from '@/components/previews/FilePreview';
 import TransferCenter from '@/components/TransferCenter';
 import FileList from '@/components/FileList';
+import FileShortcuts from '@/components/FileShortcuts';
 import Breadcrumb from '@/components/Breadcrumb';
 import NotConnected from '@/components/ui/NotConnected';
 import { useAppStore } from '@/store/app-store';
@@ -14,10 +15,11 @@ import { useWebSocket } from '@/hooks/useWebSocket';
 import { FileEntry } from '@remotebridge/shared';
 
 export default function FilesPage() {
-  const { connectionStatus, sessionId, currentPath, dirEntries, isLoadingDir, listDir, listAllowed, requestDownload } = useAppStore(
+  const { connectionStatus, sessionId, hostId, currentPath, dirEntries, isLoadingDir, listDir, listAllowed, requestDownload } = useAppStore(
     useShallow((s) => ({
       connectionStatus: s.connectionStatus,
       sessionId: s.sessionId,
+      hostId: s.hostInfo?.hostId ?? '',
       currentPath: s.currentPath,
       dirEntries: s.dirEntries,
       isLoadingDir: s.isLoadingDir,
@@ -94,6 +96,9 @@ export default function FilesPage() {
         {/* 左侧: 文件浏览 */}
         <div className="flex-1 min-w-0">
           <h2 className="text-xl sm:text-2xl font-semibold mb-4 sm:mb-6">文件浏览</h2>
+
+          {/* 收藏与最近访问 */}
+          <FileShortcuts hostId={hostId} currentPath={currentPath} onNavigate={handleDirClick} />
 
           {/* 面包屑 */}
           <Breadcrumb items={breadcrumbs} onNavigate={handleBreadcrumbClick} />
