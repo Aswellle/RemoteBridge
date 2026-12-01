@@ -8,10 +8,15 @@ on:
     # Weekly scan independent of commits — catches new CVE rule additions
     - cron: '0 3 * * 1'
 
+concurrency:
+  group: codeql-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   analyze:
     name: Analyze (javascript-typescript)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       security-events: write
       actions: read
@@ -22,6 +27,7 @@ jobs:
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        timeout-minutes: 10
         with:
           languages: javascript-typescript
           # Extend with security-and-quality queries beyond the default set
