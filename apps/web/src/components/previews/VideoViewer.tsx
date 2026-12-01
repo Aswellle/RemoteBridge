@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, PictureInPicture2, Loader2, AlertTriangle } from 'lucide-react';
+import { isVideoMetadataTooLarge } from '@/lib/preview-limits';
 
 interface VideoViewerProps {
   url: string;
@@ -40,6 +41,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [metadataError, setMetadataError] = useState<string | null>(null);
   const [showControls, setShowControls] = useState(true);
   const [isSeeking, setIsSeeking] = useState(false);
   const [isDraggingVolume, setIsDraggingVolume] = useState(false);
@@ -204,6 +206,16 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
 
     const onTimeUpdate = () => setCurrentTime(video.currentTime);
     const onLoadedMetadata = () => {
+      if (isVideoMetadataTooLarge(video.videoWidth, video.videoHeight, video.duration)) {
+        setMetadataError(`视频尺寸或时长超出预览上限（${video.videoWidth}×${video.videoHeight}）`);
+        setError(true);
+        setIsLoading(false);
+        // 释放解码器，避免继续为超限视频占用内存
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        return;
+      }
       setDuration(video.duration);
       setVolume(video.volume);
       setIsMuted(video.muted);
@@ -384,8 +396,12 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
         <div className="absolute inset-0 flex items-center justify-center bg-background z-30">
           <div className="text-center max-w-sm px-4">
             <AlertTriangle className="h-12 w-12 text-destructive mx-auto mb-3" />
-            <p className="text-base font-medium text-foreground mb-1">视频加载失败</p>
-            <p className="text-sm text-muted-foreground">该视频无法解码或资源不可用。</p>
+            <p className="text-base font-medium text-foreground mb-1">
+              {metadataError ? '视频超出预览上限' : '视频加载失败'}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {metadataError ?? '该视频无法解码或资源不可用。'}
+            </p>
           </div>
         </div>
       )}
