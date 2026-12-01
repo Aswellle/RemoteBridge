@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
 import { verifyToken, TokenPayload } from '../utils/jwt';
+import { verifyHostTokenActive } from '../utils/host-token-check';
 import { db, isSessionRevoked } from '../db/client';
 import { sessions, messages } from '../db/schema';
 import { eq } from 'drizzle-orm';
@@ -162,6 +163,8 @@ export function setupWebSocket(app: FastifyInstance): void {
         payload = verifyToken(token);
         if (payload.type !== type) throw new Error('Token type mismatch');
         if (payload.type === 'client' && payload.use === 'refresh') throw new Error('Refresh token not allowed');
+        // Host token 还需通过轮换版本校验；旧版本只有在宽限窗口内才允许建连
+        if (payload.type === 'host') verifyHostTokenActive(token);
       } catch (err) {
         app.log.warn({ err }, 'WebSocket 认证失败');
         socket.close(4001, 'Unauthorized');

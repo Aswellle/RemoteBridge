@@ -1,14 +1,15 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import jwt from 'jsonwebtoken';
 import { randomUUID, randomBytes } from 'node:crypto';
-import { db } from '../db/client';
+import { db, rotateHostTokenVersion } from '../db/client';
 import { hosts, sessions, securityLogs } from '../db/schema';
 import { eq, and, gt, isNull, ne, or } from 'drizzle-orm';
 import { generatePinWithHash, isValidPinFormat } from '../utils/pin';
 import { computePinHmac } from '../utils/pin';
 import { compare } from '@node-rs/bcrypt';
 
-import { signHostToken, signClientAccessToken, signClientRefreshToken, verifyHostToken, verifyRefreshToken, verifyAccessToken, extractTokenFromHeader, extractTokenFromRequest } from '../utils/jwt';
+import { signHostToken, signClientAccessToken, signClientRefreshToken, verifyRefreshToken, verifyAccessToken, extractTokenFromHeader, extractTokenFromRequest } from '../utils/jwt';
+import { verifyHostTokenActive } from '../utils/host-token-check';
 import { notifyAndDisconnectClient } from '../ws/relay';
 import { sendWSMessage } from '../ws/relay';
 import { cancelTransfersBySession, getSessionTransferIds } from '../ws/file-tunnel';
@@ -122,7 +123,7 @@ function pinGenerateRateLimitKey(req: FastifyRequest): string {
   const token = extractTokenFromHeader(req.headers.authorization);
   if (token) {
     try {
-      const payload = verifyHostToken(token);
+      const payload = verifyHostTokenActive(token);
       return `pin:host:${payload.sub}`;
     } catch {
       // 无效令牌交由 handler 返回 401
@@ -169,8 +170,8 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
       createdAt: Math.floor(Date.now() / 1000),
     });
 
-    // 签发 Host JWT
-    const hostToken = signHostToken(hostId);
+    // 签发 Host JWT（新主机版本为 0）
+    const hostToken = signHostToken(hostId, 0);
 
     const response: ApiResponse<{ hostId: string; secret: string; token: string }> = {
       success: true,
@@ -206,7 +207,7 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
 
     let hostId: string;
     try {
-      const payload = verifyHostToken(token);
+      const payload = verifyHostTokenActive(token);
       hostId = payload.sub;
     } catch {
       return reply.code(401).send({
@@ -708,7 +709,7 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
 
     let hostId: string;
     try {
-      const payload = verifyHostToken(token);
+      const payload = verifyHostTokenActive(token);
       hostId = payload.sub;
     } catch {
       return reply.code(401).send({
@@ -819,7 +820,7 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
         keyGenerator: (req) => {
           const tok = extractTokenFromHeader(req.headers.authorization);
           try {
-            const p = verifyHostToken(tok!);
+            const p = verifyHostTokenActive(tok!);
             return `host-token-refresh:${p.sub}`;
           } catch {
             return `host-token-refresh:${req.ip}`;
@@ -840,7 +841,7 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
 
     let payload: any;
     try {
-      payload = verifyHostToken(token);
+      payload = verifyHostTokenActive(token);
     } catch {
       return reply.code(401).send({
         success: false,
@@ -866,7 +867,17 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
       });
     }
 
-    const newToken = signHostToken(payload.sub);
+    // 原子递增版本并记录轮换时间：旧 token 只有上一版且在宽限窗口内才继续有效
+    const newVersion = rotateHostTokenVersion(payload.sub, Math.floor(Date.now() / 1000));
+    if (newVersion === null) {
+      return reply.code(404).send({
+        success: false,
+        data: null,
+        error: { code: 'HOST_NOT_FOUND', message: '主机不存在' },
+        timestamp: Date.now(),
+      });
+    }
+    const newToken = signHostToken(payload.sub, newVersion);
     // 从新 token 中读取 exp（避免重复计算 90d 偏移量）
     const decoded = jwt.decode(newToken) as { exp: number };
 

@@ -17,6 +17,12 @@ export const hosts = sqliteTable('hosts', {
   isBanned: integer('is_banned')
     .notNull()
     .default(0),
+  /** Host JWT 轮换版本；旧 token 的 ver 小于该值且在宽限期外时拒绝 */
+  tokenVersion: integer('token_version')
+    .notNull()
+    .default(0),
+  /** 最近一次轮换时间（秒），用于旧 token 的短时宽限 */
+  tokenRotatedAt: integer('token_rotated_at'),
 });
 
 // ===== sessions 表 =====

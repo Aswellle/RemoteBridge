@@ -11,7 +11,8 @@ import websocket from '@fastify/websocket';
 import rateLimit from '@fastify/rate-limit';
 import { initDatabase, startRetentionJob, getHealthStats, closeDatabase } from './db/client';
 import { validateJwtSecrets } from './utils/secrets';
-import { extractTokenFromHeader, verifyHostToken } from './utils/jwt';
+import { extractTokenFromHeader } from './utils/jwt';
+import { verifyHostTokenActive } from './utils/host-token-check';
 import { authRoutes } from './routes/auth';
 import { hostsRoutes } from './routes/hosts';
 import { messagesRoutes } from './routes/messages';
@@ -150,7 +151,7 @@ async function registerRoutes() {
       });
     }
     try {
-      verifyHostToken(token);
+      verifyHostTokenActive(token);
     } catch {
       return reply.code(401).send({
         success: false,

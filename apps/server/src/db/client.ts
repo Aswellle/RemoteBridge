@@ -40,6 +40,32 @@ export function closeDatabase(): void {
   }
 }
 
+export interface HostTokenState {
+  version: number;
+  rotatedAt: number | null;
+}
+
+/** 读取 Host token 版本；Host 不存在时返回 null（调用方决定兼容策略）。 */
+export function getHostTokenState(hostId: string): HostTokenState | null {
+  const row = sqlite.prepare(
+    'SELECT token_version, token_rotated_at FROM hosts WHERE id = ?'
+  ).get(hostId) as { token_version: number; token_rotated_at: number | null } | undefined;
+  if (!row) return null;
+  return { version: row.token_version, rotatedAt: row.token_rotated_at };
+}
+
+/**
+ * 原子递增 Host token 版本并记录轮换时间，返回新版本。
+ * Host 不存在时返回 null（不凭空创建主机）。
+ */
+export function rotateHostTokenVersion(hostId: string, nowSec: number): number | null {
+  const result = sqlite.prepare(
+    'UPDATE hosts SET token_version = token_version + 1, token_rotated_at = ? WHERE id = ?'
+  ).run(nowSec, hostId);
+  if (result.changes === 0) return null;
+  return getHostTokenState(hostId)?.version ?? null;
+}
+
 // SM6: 同步会话吊销检查（用于 WS 连接升级阶段，早于消息处理器注册）
 export function isSessionRevoked(sessionId: string): boolean {
   const row = sqlite.prepare(
@@ -63,7 +89,9 @@ export function initDatabase(): void {
       pin_expires_at INTEGER,
       last_seen_at  INTEGER,
       created_at    INTEGER NOT NULL DEFAULT (unixepoch()),
-      is_banned     INTEGER NOT NULL DEFAULT 0
+      is_banned     INTEGER NOT NULL DEFAULT 0,
+      token_version INTEGER NOT NULL DEFAULT 0,
+      token_rotated_at INTEGER
     );
 
     CREATE TABLE IF NOT EXISTS sessions (
@@ -113,6 +141,9 @@ export function initDatabase(): void {
   // CREATE TABLE 已包含 pin_hmac TEXT（新库自带此列），此 ALTER TABLE 仅用于预迁移库（pre-existing databases）；
   // 列已存在时 SQLite 会报错，catch 忽略；NULL 表示旧记录，connect 路由降级为 bcrypt-only。
   try { sqlite.exec('ALTER TABLE hosts ADD COLUMN pin_hmac TEXT'); } catch {}
+  // Host token 轮换版本：预迁移库补列，旧 token 无 ver 声明时按 0 处理
+  try { sqlite.exec('ALTER TABLE hosts ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0'); } catch {}
+  try { sqlite.exec('ALTER TABLE hosts ADD COLUMN token_rotated_at INTEGER'); } catch {}
 
   // Refresh token 轮换版本：预迁移库补列，版本从 0 开始，旧 token（无 ver 声明）按 0 处理
   try { sqlite.exec('ALTER TABLE sessions ADD COLUMN refresh_version INTEGER NOT NULL DEFAULT 0'); } catch {}
