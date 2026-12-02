@@ -32,6 +32,7 @@
     "electron-updater": "^6.8.11",
     "fastify": "^5.12.8",
     "nanoid": "^5.1.16",
+    "node-datachannel": "0.33.7",
     "ws": "^8.23.1"
   },
   "devDependencies": {
