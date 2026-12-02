@@ -4,7 +4,6 @@ import { toast } from 'sonner';
 import type { RespDownloadReadyPayload, RespDownloadErrorPayload } from '@remotebridge/shared';
 import { useAppStore } from '@/store/app-store';
 import { RELAY_API_URL as RELAY_API_BASE } from './env';
-import { logger } from './logger';
 import { anchorDownload, createDownloadSink, type DownloadSink } from './download/download-sink';
 import { runDownload } from './download/source-router';
 import { getWebPeerSession } from './peer/session';
@@ -177,6 +176,9 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
   let state = existing;
   if (!state) {
     let sink: DownloadSink;
+    // 说明：openSink 内部有并发去重；拿到 sink 后再检查一次，防止两个
+    // READY 在 await 期间都进入本函数并用同一 sink 并发写。
+    // （检查在下方 try/catch 之后立即执行）
     try {
       sink = await openSink(download.id, fileName);
     } catch (err) {
@@ -198,15 +200,25 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
       void sink.abort('stale');
       return;
     }
-    state = {
-      sink,
-      fileName,
-      expectedSize: payload.fileSize || 0,
-      attempts: 0,
-      handling: false,
-    };
-    resumeStates.set(download.id, state);
+    // 并发的重复 READY 已先一步建立状态：交给它处理
+    const raced = resumeStates.get(download.id);
+    if (raced) {
+      if (raced.sink !== sink) void sink.abort('duplicate ready');
+      if (raced.handling) return;
+      state = raced;
+    }
+    if (!state) {
+      state = {
+        sink,
+        fileName,
+        expectedSize: payload.fileSize || 0,
+        attempts: 0,
+        handling: false,
+      };
+      resumeStates.set(download.id, state);
+    }
   }
+  if (!state) return;
 
   state.handling = true;
   if (state.watchdog) {
