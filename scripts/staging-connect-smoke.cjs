@@ -2,13 +2,23 @@
 /**
  * M7 staging Connect smoke（非官方临时域名）。
  *
- * 验证在 https://connect.staging.localhost:8443 之后：
- * - Web 页面与 /privacy 可访问；
- * - HTTPS API（注册/PIN/连接/ICE 配置）经反向代理可用；
- * - WSS 控制通道与 RTC_SIGNAL 转发经反向代理可用；
- * - 配置了本地 coturn 时，ICE 配置返回短时 TURN 凭证。
+ * 两种模式：
  *
- * 前置条件（由 runbook/README 提供）：
+ * 1) 本地模式（默认）：在 127.0.0.1 启动 server/web/coturn 和 HTTPS+WSS
+ *    反向代理，验证 https://connect.staging.localhost:8443。
+ * 2) 远程模式：对已部署的 staging 站点验收：
+ *      SMOKE_BASE_URL=https://connect.example.com node scripts/staging-connect-smoke.cjs
+ *    - 不启动本地进程/代理，直接访问远程 HTTPS/WSS；
+ *    - 校验真实证书链（自签名环境请用本地模式）；
+ *    - 默认要求 ICE 配置已启用 TURN，可用 SMOKE_EXPECT_TURN=0 跳过。
+ *
+ * 检查项：
+ * - Web 页面与 /privacy 可访问；
+ * - HTTPS API（注册/PIN/连接/ICE 配置）可用；
+ * - WSS 控制通道与 RTC_SIGNAL 转发可用；
+ * - 配置了 coturn 时，ICE 配置返回短时 TURN 凭证。
+ *
+ * 本地模式前置条件（由 runbook/README 提供）：
  * - `pnpm --filter @remotebridge/server build`
  * - 以 staging URL 构建 web：
  *   NEXT_PUBLIC_API_URL=https://connect.staging.localhost:8443/api/v1 \
@@ -16,9 +26,14 @@
  *   pnpm --filter @remotebridge/web build
  * - 本地存在 `remotebridge-coturn:4.6.1-local`（可选；没有则跳过 TURN 断言）
  *
- * 仅用于 staging 验证：设置 NODE_TLS_REJECT_UNAUTHORIZED=0 接受自签名证书。
+ * 本地模式设置 NODE_TLS_REJECT_UNAUTHORIZED=0 接受自签名证书；远程模式不会。
  */
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+const REMOTE_BASE_URL = (process.env.SMOKE_BASE_URL || '').trim().replace(/\/+$/, '');
+const REMOTE = REMOTE_BASE_URL.length > 0;
+const ALLOW_SELF_SIGNED = !REMOTE;
+if (ALLOW_SELF_SIGNED) {
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+}
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -33,8 +48,17 @@ const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..');
 const requireFromDesktop = createRequire(path.join(ROOT, 'apps', 'desktop', 'package.json'));
-const DOMAIN = 'connect.staging.localhost';
-const HTTPS_PORT = 8443;
+const LOCAL_DOMAIN = 'connect.staging.localhost';
+const LOCAL_HTTPS_PORT = 8443;
+const REMOTE_URL = REMOTE ? new URL(REMOTE_BASE_URL) : null;
+if (REMOTE_URL && REMOTE_URL.protocol !== 'https:') {
+  console.error('[staging] SMOKE_BASE_URL must start with https://');
+  process.exit(1);
+}
+const DOMAIN = REMOTE_URL ? REMOTE_URL.hostname : LOCAL_DOMAIN;
+const HTTPS_PORT = REMOTE_URL ? (REMOTE_URL.port || '443') : LOCAL_HTTPS_PORT;
+const BASE_URL = REMOTE_URL ? REMOTE_URL.origin : `https://${LOCAL_DOMAIN}:${LOCAL_HTTPS_PORT}`;
+const WS_BASE_URL = BASE_URL.replace(/^https:/, 'wss:');
 const SERVER_PORT = 3101;
 const WEB_PORT = 3100;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -74,7 +98,7 @@ function request(url, options = {}, body = null) {
       path: parsed.pathname + parsed.search,
       method: options.method || 'GET',
       headers: options.headers || {},
-      rejectUnauthorized: false,
+      ...(ALLOW_SELF_SIGNED ? { rejectUnauthorized: false } : {}),
     }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
@@ -104,7 +128,7 @@ async function post(url, data, headers = {}) {
 
 function openWs(url) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url, { rejectUnauthorized: false });
+    const ws = new WebSocket(url, ALLOW_SELF_SIGNED ? { rejectUnauthorized: false } : undefined);
     ws.once('open', () => resolve(ws));
     ws.once('error', reject);
   });
@@ -139,10 +163,18 @@ function envelope(type, payload, sessionId) {
 }
 
 async function main() {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-staging-smoke-'));
-  const { key, cert } = ensureCert(tempDir);
-  const turnSecret = readSecret();
-  const hostTokenDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-staging-data-'));
+  const local = !REMOTE;
+  let tempDir = null;
+  let hostTokenDir = null;
+  let key = null;
+  let cert = null;
+  let turnSecret = null;
+  if (local) {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-staging-smoke-'));
+    ({ key, cert } = ensureCert(tempDir));
+    turnSecret = readSecret();
+    hostTokenDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-staging-data-'));
+  }
   const children = [];
   let coturnContainer = null;
   let proxy = null;
@@ -160,8 +192,8 @@ async function main() {
   };
 
   try {
-    // 1) 可选：启动本地 coturn（镜像由 deploy/coturn 的本地构建流程提供）
-    if (turnSecret) {
+    // 1) 本地模式：可选启动 coturn（镜像由 deploy/coturn 的本地构建流程提供）
+    if (local && turnSecret) {
       const image = spawnSync('docker', ['image', 'inspect', 'remotebridge-coturn:4.6.1-local'], { stdio: 'ignore' });
       if (image.status === 0) {
         const entry = path.join(ROOT, 'deploy', 'coturn', 'entrypoint.sh');
@@ -186,96 +218,100 @@ async function main() {
       }
     }
 
-    // 2) server（经代理暴露，不直接对外）
-    start('server', process.execPath, [path.join(ROOT, 'apps', 'server', 'dist', 'index.js')], {
-      cwd: path.join(ROOT, 'apps', 'server'),
-      env: {
-        RELAY_PORT: String(SERVER_PORT),
-        RELAY_HOST: '127.0.0.1',
-        RB_DATA_DIR: hostTokenDir,
-        JWT_SECRET: 's'.repeat(48),
-        JWT_REFRESH_SECRET: 'r'.repeat(48),
-        ALLOWED_ORIGINS: `https://${DOMAIN}:${HTTPS_PORT}`,
-        RTC_SIGNALING_ENABLED: 'true',
-        ...(turnSecret
-          ? {
-            ICE_STUN_URLS: 'stun:127.0.0.1:3478',
-            ICE_TURN_URLS: 'turn:127.0.0.1:3478?transport=udp',
-            TURN_SHARED_SECRET: turnSecret,
+    if (local) {
+      // 2) server（经代理暴露，不直接对外）
+      start('server', process.execPath, [path.join(ROOT, 'apps', 'server', 'dist', 'index.js')], {
+        cwd: path.join(ROOT, 'apps', 'server'),
+        env: {
+          RELAY_PORT: String(SERVER_PORT),
+          RELAY_HOST: '127.0.0.1',
+          RB_DATA_DIR: hostTokenDir,
+          JWT_SECRET: 's'.repeat(48),
+          JWT_REFRESH_SECRET: 'r'.repeat(48),
+          ALLOWED_ORIGINS: `${BASE_URL}`,
+          RTC_SIGNALING_ENABLED: 'true',
+          ...(turnSecret
+            ? {
+              ICE_STUN_URLS: 'stun:127.0.0.1:3478',
+              ICE_TURN_URLS: 'turn:127.0.0.1:3478?transport=udp',
+              TURN_SHARED_SECRET: turnSecret,
+            }
+            : {}),
+          CONNECT_MAX_ACTIVE_SESSIONS_PER_HOST: '20',
+          CONNECT_MAX_ACTIVE_SESSIONS_PER_CLIENT: '5',
+        },
+      });
+
+      // 3) web（需已按 staging URL 构建）
+      if (!fs.existsSync(path.join(ROOT, 'apps', 'web', '.next', 'BUILD_ID'))) {
+        throw new Error('web 未构建：请先按脚本头部说明以 staging URL 执行 web build');
+      }
+      const webRequire = createRequire(path.join(ROOT, 'apps', 'web', 'package.json'));
+      const nextBin = webRequire.resolve('next/dist/bin/next');
+      start('web', process.execPath, [nextBin, 'start', '-p', String(WEB_PORT)], {
+        cwd: path.join(ROOT, 'apps', 'web'),
+        env: { NODE_ENV: 'production' },
+      });
+
+      // 4) HTTPS/WSS 反向代理
+      proxy = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
+        const isServerPath = req.url.startsWith('/api/') || req.url.startsWith('/health') || req.url.startsWith('/ws');
+        const upstreamPort = isServerPath ? SERVER_PORT : WEB_PORT;
+        const upstream = http.request({
+          host: '127.0.0.1',
+          port: upstreamPort,
+          path: req.url,
+          method: req.method,
+          headers: req.headers,
+        }, (upstreamRes) => {
+          res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
+          upstreamRes.pipe(res);
+        });
+        upstream.on('error', () => {
+          if (res.headersSent) {
+            res.destroy();
+            return;
           }
-          : {}),
-        CONNECT_MAX_ACTIVE_SESSIONS_PER_HOST: '20',
-        CONNECT_MAX_ACTIVE_SESSIONS_PER_CLIENT: '5',
-      },
-    });
-
-    // 3) web（需已按 staging URL 构建）
-    if (!fs.existsSync(path.join(ROOT, 'apps', 'web', '.next', 'BUILD_ID'))) {
-      throw new Error('web 未构建：请先按脚本头部说明以 staging URL 执行 web build');
+          res.writeHead(502);
+          res.end('upstream unavailable');
+        });
+        req.pipe(upstream);
+      });
+      proxy.on('upgrade', (req, socket, head) => {
+        const upstream = http.request({
+          host: '127.0.0.1',
+          port: SERVER_PORT,
+          path: req.url,
+          method: req.method,
+          headers: req.headers,
+        });
+        upstream.on('upgrade', (upstreamRes, upstreamSocket, upstreamHead) => {
+          socket.write(
+            `HTTP/1.1 101 Switching Protocols\r\n` +
+            Object.entries(upstreamRes.headers).map(([k, v]) => `${k}: ${v}`).join('\r\n') +
+            '\r\n\r\n',
+          );
+          if (upstreamHead?.length) socket.write(upstreamHead);
+          upstreamSocket.pipe(socket);
+          socket.pipe(upstreamSocket);
+          upstreamSocket.on('error', () => socket.destroy());
+          socket.on('error', () => upstreamSocket.destroy());
+        });
+        upstream.on('error', () => socket.destroy());
+        upstream.end();
+        if (head?.length) upstream.write(head);
+      });
+      await new Promise((resolve) => proxy.listen(HTTPS_PORT, '127.0.0.1', resolve));
+      console.log(`[staging] listening ${BASE_URL}`);
+    } else {
+      console.log(`[staging] remote mode: ${BASE_URL}`);
     }
-    const webRequire = createRequire(path.join(ROOT, 'apps', 'web', 'package.json'));
-    const nextBin = webRequire.resolve('next/dist/bin/next');
-    start('web', process.execPath, [nextBin, 'start', '-p', String(WEB_PORT)], {
-      cwd: path.join(ROOT, 'apps', 'web'),
-      env: { NODE_ENV: 'production' },
-    });
-
-    // 4) HTTPS/WSS 反向代理
-    proxy = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
-      const isServerPath = req.url.startsWith('/api/') || req.url.startsWith('/health') || req.url.startsWith('/ws');
-      const upstreamPort = isServerPath ? SERVER_PORT : WEB_PORT;
-      const upstream = http.request({
-        host: '127.0.0.1',
-        port: upstreamPort,
-        path: req.url,
-        method: req.method,
-        headers: req.headers,
-      }, (upstreamRes) => {
-        res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
-        upstreamRes.pipe(res);
-      });
-      upstream.on('error', () => {
-        if (res.headersSent) {
-          res.destroy();
-          return;
-        }
-        res.writeHead(502);
-        res.end('upstream unavailable');
-      });
-      req.pipe(upstream);
-    });
-    proxy.on('upgrade', (req, socket, head) => {
-      const upstream = http.request({
-        host: '127.0.0.1',
-        port: SERVER_PORT,
-        path: req.url,
-        method: req.method,
-        headers: req.headers,
-      });
-      upstream.on('upgrade', (upstreamRes, upstreamSocket, upstreamHead) => {
-        socket.write(
-          `HTTP/1.1 101 Switching Protocols\r\n` +
-          Object.entries(upstreamRes.headers).map(([k, v]) => `${k}: ${v}`).join('\r\n') +
-          '\r\n\r\n',
-        );
-        if (upstreamHead?.length) socket.write(upstreamHead);
-        upstreamSocket.pipe(socket);
-        socket.pipe(upstreamSocket);
-        upstreamSocket.on('error', () => socket.destroy());
-        socket.on('error', () => upstreamSocket.destroy());
-      });
-      upstream.on('error', () => socket.destroy());
-      upstream.end();
-      if (head?.length) upstream.write(head);
-    });
-    await new Promise((resolve) => proxy.listen(HTTPS_PORT, '127.0.0.1', resolve));
-    console.log(`[staging] listening https://${DOMAIN}:${HTTPS_PORT}`);
 
     // 5) 健康检查与页面
     let health = null;
     for (let i = 0; i < 60; i++) {
       try {
-        const res = await request(`https://${DOMAIN}:${HTTPS_PORT}/health`);
+        const res = await request(`${BASE_URL}/health`);
         if (res.status === 200) { health = JSON.parse(res.body.toString()); break; }
       } catch {}
       await sleep(500);
@@ -283,16 +319,16 @@ async function main() {
     if (!health) throw new Error('health check timeout');
     console.log('[staging] health:', JSON.stringify({ status: health.status, version: health.version, rtc: health.rtc }));
 
-    const home = await request(`https://${DOMAIN}:${HTTPS_PORT}/`);
+    const home = await request(`${BASE_URL}/`);
     if (home.status !== 200) throw new Error(`web status ${home.status}`);
-    const privacy = await request(`https://${DOMAIN}:${HTTPS_PORT}/privacy`);
+    const privacy = await request(`${BASE_URL}/privacy`);
     if (privacy.status !== 200 || !privacy.body.toString().includes('隐私与 P2P')) {
       throw new Error('privacy page mismatch');
     }
     console.log('[staging] web + privacy OK');
 
     // 6) API：注册 Host、PIN、连接 Client、ICE 配置
-    const reg = await post(`https://${DOMAIN}:${HTTPS_PORT}/api/v1/auth/register-host`, {
+    const reg = await post(`${BASE_URL}/api/v1/auth/register-host`, {
       name: 'staging-smoke-host',
       os: process.platform,
       version: '3.0.0',
@@ -300,14 +336,14 @@ async function main() {
     if (!reg.json?.data?.token) throw new Error('register-host failed: ' + reg.status);
     const hostToken = reg.json.data.token;
 
-    const pinRes = await post(`https://${DOMAIN}:${HTTPS_PORT}/api/v1/auth/generate-pin`, { expiresIn: 300 }, {
+    const pinRes = await post(`${BASE_URL}/api/v1/auth/generate-pin`, { expiresIn: 300 }, {
       Authorization: `Bearer ${hostToken}`,
     });
     const pin = pinRes.json?.data?.pin;
     if (!pin) throw new Error('generate-pin failed');
 
     const clientId = `staging-client-${Date.now()}`;
-    const connect = await post(`https://${DOMAIN}:${HTTPS_PORT}/api/v1/auth/connect`, {
+    const connect = await post(`${BASE_URL}/api/v1/auth/connect`, {
       pin,
       clientId,
       clientLabel: 'staging-smoke',
@@ -317,7 +353,7 @@ async function main() {
     if (!sessionId || !cookie) throw new Error('connect failed');
     const accessToken = decodeURIComponent(cookie.split(';')[0].slice('rb_access='.length));
 
-    const iceRes = await request(`https://${DOMAIN}:${HTTPS_PORT}/api/v1/network/ice-config`, {
+    const iceRes = await request(`${BASE_URL}/api/v1/network/ice-config`, {
       headers: { Authorization: `Bearer ${hostToken}` },
     });
     const ice = JSON.parse(iceRes.body.toString());
@@ -327,13 +363,16 @@ async function main() {
       turnEnabled: ice.data?.turnEnabled,
       servers: ice.data?.iceServers?.length,
     }));
-    if (coturnContainer && !ice.data?.turnEnabled) {
-      throw new Error('TURN configured but ice-config has no TURN');
+    const expectTurn = process.env.SMOKE_EXPECT_TURN
+      ? process.env.SMOKE_EXPECT_TURN === '1'
+      : (local ? Boolean(coturnContainer) : true);
+    if (expectTurn && !ice.data?.turnEnabled) {
+      throw new Error('ICE config has no TURN (set SMOKE_EXPECT_TURN=0 to skip)');
     }
 
     // 7) WSS 控制面 + RTC_SIGNAL 双向转发
-    const hostWs = await openWs(`wss://${DOMAIN}:${HTTPS_PORT}/ws?token=${encodeURIComponent(hostToken)}&type=host`);
-    const clientWs = await openWs(`wss://${DOMAIN}:${HTTPS_PORT}/ws?token=${encodeURIComponent(accessToken)}&type=client`);
+    const hostWs = await openWs(`${WS_BASE_URL}/ws?token=${encodeURIComponent(hostToken)}&type=host`);
+    const clientWs = await openWs(`${WS_BASE_URL}/ws?token=${encodeURIComponent(accessToken)}&type=client`);
     // 等 Relay 完成注册（ACK 可能在 open 后立即到达，避免丢事件）
     await sleep(300);
 
@@ -385,7 +424,7 @@ async function main() {
     clientWs.close();
 
     // 9) 浏览器 UI：零部署连接流程
-    const pin2 = await post(`https://${DOMAIN}:${HTTPS_PORT}/api/v1/auth/generate-pin`, { expiresIn: 300 }, {
+    const pin2 = await post(`${BASE_URL}/api/v1/auth/generate-pin`, { expiresIn: 300 }, {
       Authorization: `Bearer ${hostToken}`,
     });
     const uiPin = pin2.json?.data?.pin;
@@ -393,16 +432,16 @@ async function main() {
 
     const browser = await chromium.launch({
       headless: true,
-      args: ['--ignore-certificate-errors'],
+      args: ALLOW_SELF_SIGNED ? ['--ignore-certificate-errors'] : [],
     });
     try {
-      const context = await browser.newContext({ ignoreHTTPSErrors: true });
+      const context = await browser.newContext({ ignoreHTTPSErrors: ALLOW_SELF_SIGNED });
       const page = await context.newPage();
       page.on('console', (message) => {
         if (message.type() === 'error') console.log('[browser]', message.text());
       });
       page.on('websocket', (socket) => console.log('[browser] websocket', socket.url()));
-      await page.goto(`https://${DOMAIN}:${HTTPS_PORT}/`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded' });
       await page.fill('#pin-input', uiPin);
       await page.fill('#client-label-input', 'staging-browser');
       await page.click('button[type="submit"]');
@@ -434,6 +473,7 @@ async function main() {
     try { proxy?.close?.(); } catch {}
     await sleep(300);
     for (const dir of [tempDir, hostTokenDir]) {
+      if (!dir) continue;
       for (let i = 0; i < 5; i++) {
         try { fs.rmSync(dir, { recursive: true, force: true }); break; }
         catch { await sleep(100); }
