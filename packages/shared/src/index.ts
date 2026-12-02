@@ -24,5 +24,7 @@ export * from './hash';
 export * from './file-tunnel-codec';
 // V2 Transfer Engine — unified transfer model and base manager
 export * from './transfer';
+// 下一代连接配置类型（控制面来源 + 传输策略）
+export * from './connection-profile';
 export * from './protocol/schemas';
 export * from './protocol/errors';
