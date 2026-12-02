@@ -5,6 +5,7 @@ import { getRelayClient } from './client';
 import { RelayWsTransferTransport } from './relay-ws-transport';
 import { streamFileRange } from '../transfer/file-stream';
 import { openAuthorizedDownload } from '../transfer/open-download';
+import { transferTransportRegistry } from '../transfer/transfer-registry';
 import log from '../logger';
 
 // ===== 分块/背压配置 =====
@@ -58,6 +59,12 @@ export function setupFileTunnelHandler(): void {
       });
     };
 
+    // 同一 transfer 只允许一条数据通道
+    if (!transferTransportRegistry.bind(transferId, 'ws')) {
+      sendError('TRANSFER_BUSY', '该传输已绑定其他数据通道');
+      return;
+    }
+
     // P0-02: Create AbortController for this transfer
     const abortController = new AbortController();
     registerTransferController(transferId, abortController);
@@ -69,6 +76,7 @@ export function setupFileTunnelHandler(): void {
     // TOCTOU: 句柄在读取流结束后关闭；早退/异常路径由 cleanup 兜底关闭
     let handle: FileHandle | null = null;
     const cleanup = () => {
+      transferTransportRegistry.release(transferId);
       unregisterTransferController(transferId);
       void transport.close('file tunnel finished');
       if (handle) {
