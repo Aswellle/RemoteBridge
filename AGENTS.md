@@ -88,6 +88,17 @@ Key invariants:
 
 Browser side hand-builds the same layout with `DataView` (no `Buffer` in browsers).
 
+### Transfer boundary (Next-Gen M1)
+
+Control messages, directory/session/auth, progress and cancellation stay on the existing Relay WebSocket. File binary chunks go through the platform-neutral `TransferTransport` contract (`packages/shared/src/transfer/transport.ts`: `info`/`isOpen`/`getBufferedAmount`/`waitForCapacity`/`sendFrame`/`onFrame`/`onClose`/`close`, with `BaseTransferTransport` handling listener cleanup and idempotent close). Current adapters:
+
+- Web `apps/web/src/lib/transfer/relay-ws-transport.ts` — wraps the control socket; upload chunks in `app-store.ts::streamUpload` are sent through it. `close()` only detaches listeners; it never closes the shared control channel.
+- Desktop `apps/desktop/src/main/ws-client/relay-ws-transport.ts` — wraps `RelayClient.sendRaw/onBinary/getBufferedAmount`; the download tunnel sends through it.
+
+Host disk I/O is transport-neutral and must be reused, not forked, by future DataChannel transports: `apps/desktop/src/main/transfer/file-stream.ts` (inclusive Range read loop, seq/eof, AbortSignal, capacity hook) and `apps/desktop/src/main/transfer/upload-writer.ts` (temp-file write/drain and close). PathGuard, download tokens, hash, quota, conflict policy and resume sidecars remain in their existing callers.
+
+`ConnectionProfile` (`@remotebridge/shared`, migration in `apps/desktop/src/main/config/connection-profile.ts`): legacy `relayUrl`/`relayApiUrl` map to `local` when both hosts are loopback, otherwise `custom`. `cloud` remains unavailable until `REMOTEBRIDGE_CONNECT_API_URL`/`REMOTEBRIDGE_CONNECT_WS_URL` are explicitly set; no official domain is hardcoded. RTC is gated by `RB_RTC_ENABLED` (Desktop) and `NEXT_PUBLIC_RTC_ENABLED` (Web), both default false; when off, every transfer stays on the legacy WSS Relay. Embedded Relay remains `127.0.0.1`-only.
+
 ---
 
 ## Key Directories
@@ -104,7 +115,8 @@ Browser side hand-builds the same layout with `DataView` (no `Buffer` in browser
   ui-fonts.ts             shared font constants
   security-log-ui.ts      security log UI formatting helpers
   protocol/               V2: runtime WS-message validators (schemas.ts) + typed errors (errors.ts) + range validation
-  transfer/               V2: TransferRecord model, ITransferManager interface, BaseTransferManager
+  transfer/               V2: TransferRecord model, ITransferManager interface, BaseTransferManager;
+                          transport/transport.ts: TransferTransport contract + BaseTransferTransport
 ```
 
 ### apps/server/src
@@ -145,6 +157,7 @@ Browser side hand-builds the same layout with `DataView` (no `Buffer` in browser
   main/db/                better-sqlite3 client (allowed_directories, connected_clients, download_tokens, local_messages, access_logs)
   main/config/            electron-store configuration (safeStorage-encrypted secrets)
   main/local-relay.ts     embedded relay runner (utilityProcess.fork / spawn node)
+  main/transfer/          transport-neutral Host disk I/O: file-stream (Range read loop), upload-writer
   main/updater.ts         electron-updater (GitHub Releases)
   main/ipc/               auth, dirs, clients, messages, settings handlers
   preload/index.ts        contextBridge-exposed IPC (~40 invoke channels + 9 event:* push channels)
@@ -350,9 +363,9 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 
 Server (`apps/server/.env`): `JWT_SECRET`, `JWT_REFRESH_SECRET` (required, ≥32 chars, non-default, independent, non-derived in production), `ALLOWED_ORIGINS`, `RELAY_PORT` (3002), `RELAY_HOST`, `RB_DATA_DIR`, `NODE_ENV` (production enforces secret strength), `RATE_LIMIT_MAX` (10), `RATE_LIMIT_WINDOW` (60000), `LOG_LEVEL`, `RB_INSTANCE_ID`.
 
-Web (build-time, public): `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` — embedded at build, require rebuild to change.
+Web (build-time, public): `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` — embedded at build, require rebuild to change; `NEXT_PUBLIC_RTC_ENABLED` (default false).
 
-Desktop (runtime): `RELAY_URL`, `RELAY_API` (fallback ws/http://127.0.0.1:3002), `ELECTRON_RENDERER_URL` (dev), `LOG_LEVEL`.
+Desktop (runtime): `RELAY_URL`, `RELAY_API` (fallback ws/http://127.0.0.1:3002), `ELECTRON_RENDERER_URL` (dev), `LOG_LEVEL`, `RB_RTC_ENABLED` (default false), optional `REMOTEBRIDGE_CONNECT_API_URL`/`REMOTEBRIDGE_CONNECT_WS_URL` for the feature-gated cloud profile.
 
 ---
 
