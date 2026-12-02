@@ -21,6 +21,8 @@ export interface TransferRow {
   error?: string;
   /** 实际数据通道：P2P 或中继（Relay HTTP / Legacy WS） */
   transport?: 'p2p' | 'relay-http' | 'ws';
+  /** P2P 选中路径：直连或 TURN */
+  peerPath?: 'direct' | 'turn';
   /** 自动回退原因（P2P 失败后展示） */
   fallbackReason?: string;
   startedAt: number;
@@ -57,6 +59,7 @@ export function buildTransferRows(
       eta: record.eta ?? 0,
       error: record.error,
       transport: record.transport,
+      peerPath: record.peerPath,
       fallbackReason: record.fallbackReason,
       startedAt: record.startedAt,
     };
@@ -96,6 +99,7 @@ export function buildTransferRows(
           ? (message.uploadError || (status === 'skipped' ? '同名文件已存在，已跳过' : '上传失败'))
           : undefined,
         transport: message.transport,
+        peerPath: message.peerPath,
         fallbackReason: message.fallbackReason,
         startedAt: message.timestamp,
       };

@@ -153,6 +153,8 @@ export interface AppState {
     savedPath?: string;
     /** 实际上传通道：P2P DataChannel 或 Legacy WS */
     transport?: 'p2p' | 'ws';
+    /** P2P 选中路径：直连或 TURN 中继 */
+    peerPath?: 'direct' | 'turn';
     /** P2P 失败自动回退到 Legacy WS 时的原因 */
     fallbackReason?: string;
   }>;
@@ -172,6 +174,8 @@ export interface AppState {
     eta?: number;          // 剩余秒数
     /** 实际数据通道：P2P DataChannel 或 Relay HTTP 代理 */
     transport?: 'p2p' | 'relay-http';
+    /** P2P 选中路径：直连或 TURN 中继 */
+    peerPath?: 'direct' | 'turn';
     /** P2P 失败自动回退到中继时的原因（展示给用户） */
     fallbackReason?: string;
     startedAt: number;
@@ -484,7 +488,11 @@ async function streamUploadP2p(
     pending.started = true;
     pending.socket = socket;
   }
-  useAppStore.getState().updateFileMessage(uploadId, { transport: 'p2p' });
+  const peerPath = session.getPath();
+  useAppStore.getState().updateFileMessage(uploadId, {
+    transport: 'p2p',
+    ...(peerPath ? { peerPath } : {}),
+  });
 
   let p2pError: unknown;
   try {

@@ -1,5 +1,19 @@
-import { describe, expect, it } from 'vitest';
-import { buildBrowserIceConfig, parseStunUrls } from '../src/lib/peer/ice-config';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  buildBrowserIceConfig,
+  buildBrowserIceConfigFromApi,
+  fetchBrowserIceConfig,
+  hasTurnServer,
+  isBrowserIceConfigUsable,
+  parseStunUrls,
+} from '../src/lib/peer/ice-config';
+
+function response(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
 
 describe('web ICE config', () => {
   it('defaults to no ICE servers and all candidates', () => {
@@ -19,5 +33,78 @@ describe('web ICE config', () => {
       iceServers: [{ urls: ['stun:a:3478'] }],
       iceTransportPolicy: 'relay',
     });
+  });
+
+  it('sanitizes server ICE responses and keeps short-lived TURN credentials', () => {
+    const config = buildBrowserIceConfigFromApi({
+      iceServers: [
+        { urls: ['stun:a:3478', 'http://evil'] },
+        {
+          urls: ['turn:t:3478?transport=udp'],
+          username: 'u',
+          credential: 'c',
+        },
+        { urls: ['turn:no-cred:3478'] },
+      ],
+      expiresAt: Date.now() + 600_000,
+      policy: 'all',
+      turnEnabled: true,
+      ttlSeconds: 600,
+    });
+    expect(config.iceServers).toEqual([
+      { urls: ['stun:a:3478'] },
+      { urls: ['turn:t:3478?transport=udp'], username: 'u', credential: 'c' },
+    ]);
+    expect(hasTurnServer(config)).toBe(true);
+    expect(isBrowserIceConfigUsable(config)).toBe(true);
+  });
+
+  it('fails closed for relay-only without TURN, and cannot be loosened by env', () => {
+    const relay = buildBrowserIceConfigFromApi({
+      iceServers: [{ urls: ['stun:a:3478'] }],
+      expiresAt: 0,
+      policy: 'relay',
+      turnEnabled: false,
+      ttlSeconds: 0,
+    });
+    expect(relay.iceTransportPolicy).toBe('relay');
+    expect(isBrowserIceConfigUsable(relay)).toBe(false);
+
+    const envRelay = buildBrowserIceConfigFromApi({
+      iceServers: [{ urls: ['stun:a:3478'] }],
+      expiresAt: 0,
+      policy: 'all',
+      turnEnabled: false,
+      ttlSeconds: 0,
+    }, 'relay');
+    expect(envRelay.iceTransportPolicy).toBe('relay');
+  });
+
+  it('fetches ICE config with cookies and validates the response', async () => {
+    const fetchMock = vi.fn(async () => response({
+      success: true,
+      data: {
+        iceServers: [
+          { urls: ['stun:a:3478'] },
+          { urls: ['turn:t:3478'], username: 'u', credential: 'c' },
+        ],
+        expiresAt: Date.now() + 600_000,
+        policy: 'all',
+        turnEnabled: true,
+        ttlSeconds: 600,
+      },
+    }));
+    const result = await fetchBrowserIceConfig('http://relay/api/v1/', fetchMock as any);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://relay/api/v1/network/ice-config',
+      expect.objectContaining({ credentials: 'include' }),
+    );
+    expect(result.config.iceServers).toHaveLength(2);
+    expect(result.refreshAt).toBeGreaterThan(Date.now());
+
+    await expect(fetchBrowserIceConfig(
+      'http://relay/api/v1',
+      vi.fn(async () => response({ success: false }, 503)) as any,
+    )).rejects.toThrow('HTTP 503');
   });
 });

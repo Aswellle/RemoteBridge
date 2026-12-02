@@ -15,7 +15,10 @@ import { handleDownloadReady, handleDownloadError } from '@/lib/download-manager
 import { resolveUploadPrecheck, resolveUploadResume, resolveUploadTargets } from '@/lib/upload-negotiation';
 import { logger } from '@/lib/logger';
 import { RELAY_WS_URL, APP_VERSION, RTC_ENABLED } from '@/lib/env';
-import { getBrowserIceConfig } from '@/lib/peer/ice-config';
+import {
+  getBrowserIceConfigAsync,
+  isBrowserIceConfigUsable,
+} from '@/lib/peer/ice-config';
 import { closeWebPeerSession, getWebPeerSession, startWebPeerSession } from '@/lib/peer/session';
 
 // ===== WebSocket 管理器 =====
@@ -126,20 +129,36 @@ export class WebSocketManager {
         const sessionId = this.store.getState().sessionId;
         const ws = this.ws;
         if (sessionId && ws) {
-          startWebPeerSession({
-            sessionId,
-            clientId: getOrCreateClientId(),
-            iceConfig: getBrowserIceConfig(),
-            sendSignal: (payload) => {
-              this.send({ type: WSMessageType.RTC_SIGNAL, payload, sessionId });
-            },
-            sendControl: (message) => {
-              if (ws.readyState !== WebSocket.OPEN) return false;
-              this.send(message);
-              return true;
-            },
-            onError: (err) => logger.warn('P2P 会话错误:', err),
-          });
+          void (async () => {
+            // Server 下发短时 TURN 凭证；失败时退回构建期 STUN 配置。
+            const iceConfig = await getBrowserIceConfigAsync();
+            if (ws.readyState !== WebSocket.OPEN) return;
+            if (!isBrowserIceConfigUsable(iceConfig)) {
+              logger.warn('ICE 配置不可用（relay-only 但无 TURN），P2P 关闭，继续使用 Legacy WSS');
+              return;
+            }
+            startWebPeerSession({
+              sessionId,
+              clientId: getOrCreateClientId(),
+              iceConfig,
+              sendSignal: (payload) => {
+                this.send({ type: WSMessageType.RTC_SIGNAL, payload, sessionId });
+              },
+              sendControl: (message) => {
+                if (ws.readyState !== WebSocket.OPEN) return false;
+                this.send(message);
+                return true;
+              },
+              onError: (err) => logger.warn('P2P 会话错误:', err),
+              reportStats: (payload) => {
+                this.send({
+                  type: WSMessageType.RTC_STATS,
+                  payload: { version: 1, role: 'client', ...payload },
+                  sessionId,
+                });
+              },
+            });
+          })();
         }
       }
     };

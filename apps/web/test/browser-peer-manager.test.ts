@@ -242,3 +242,58 @@ describe('getSelectedPath', () => {
     expect(await getSelectedPath(pc as unknown as RTCPeerConnection)).toBeNull();
   });
 });
+
+describe('getDiagnostics', () => {
+  it('reports candidate types, rtt and bytes without addresses', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    const pc = getPc();
+    pc.stats.set('transport', { type: 'transport', selectedCandidatePairId: 'pair' });
+    pc.stats.set('pair', {
+      type: 'candidate-pair',
+      selected: true,
+      state: 'succeeded',
+      localCandidateId: 'local',
+      remoteCandidateId: 'remote',
+      currentRoundTripTime: 0.05,
+      bytesSent: 100,
+      bytesReceived: 200,
+    });
+    pc.stats.set('local', {
+      type: 'local-candidate',
+      candidateType: 'relay',
+      protocol: 'udp',
+      address: '203.0.113.9',
+    });
+    pc.stats.set('remote', {
+      type: 'remote-candidate',
+      candidateType: 'host',
+      protocol: 'udp',
+      address: '192.0.2.1',
+    });
+
+    const diag = await manager.getDiagnostics();
+    expect(diag).toEqual({
+      path: 'turn',
+      selectedLocalType: 'relay',
+      selectedRemoteType: 'host',
+      transportType: 'udp',
+      rttMs: 50,
+      bytesSent: 100,
+      bytesReceived: 200,
+      state: 'new',
+    });
+    expect(JSON.stringify(diag)).not.toContain('203.0.113.9');
+    expect(JSON.stringify(diag)).not.toContain('192.0.2.1');
+  });
+
+  it('returns unknown diagnostics without stats', async () => {
+    const { manager } = createManager();
+    await manager.connect();
+    await expect(manager.getDiagnostics()).resolves.toMatchObject({
+      selectedLocalType: 'unknown',
+      selectedRemoteType: 'unknown',
+      transportType: 'unknown',
+    });
+  });
+});

@@ -249,6 +249,12 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
   const proxyUrl = `${RELAY_API_BASE}/proxy/resource/${encodeURIComponent(payload.resourceId)}`;
   const peerSession = getWebPeerSession();
   const p2pAvailable = Boolean(payload.p2pHandle) && !!peerSession && peerSession.isChannelOpen();
+  if (p2pAvailable) {
+    useAppStore.getState().updateDownload(download.id, {
+      transport: 'p2p',
+      ...(peerSession!.getPath() ? { peerPath: peerSession!.getPath()! } : {}),
+    });
+  }
   const unsubscribeProgress = p2pAvailable
     ? peerSession!.onProgress((info) => {
       if (info.transferId !== download.id) return;
@@ -314,6 +320,9 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
       progress: 100,
       eta: 0,
       transport: result.transport,
+      ...(result.transport === 'p2p' && peerSession?.getPath()
+        ? { peerPath: peerSession.getPath()! }
+        : {}),
       ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}),
     });
   } catch (err) {

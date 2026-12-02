@@ -5,7 +5,7 @@
  * 由 useWebSocket 在连接建立/关闭时创建与销毁，下载/上传模块只读取
  * `getWebPeerSession()`，不直接持有 PeerConnection。
  */
-import type { RtcSignalPayload, WSMessage } from '@remotebridge/shared';
+import type { RtcSignalPayload, RtcStatsPayload, WSMessage } from '@remotebridge/shared';
 import { BrowserPeerManager, type BrowserIceConfig, type PeerPath } from './peer-manager';
 import { P2pTransferClient, type P2pProgressInfo } from './p2p-transfer';
 
@@ -17,6 +17,8 @@ export interface WebPeerSessionOptions {
   iceConfig?: BrowserIceConfig;
   onPathChange?: (path: PeerPath) => void;
   onError?: (err: unknown) => void;
+  /** 连接路径/候选统计上报（Relay 聚合，不转发） */
+  reportStats?: (payload: Omit<RtcStatsPayload, 'version' | 'role'>) => void;
 }
 
 type ProgressListener = (info: P2pProgressInfo) => void;
@@ -26,6 +28,7 @@ export class WebPeerSession {
   private readonly client: P2pTransferClient;
   private readonly progressListeners = new Set<ProgressListener>();
   private closed = false;
+  private lastReportKey = '';
 
   constructor(private readonly options: WebPeerSessionOptions) {
     this.peer = new BrowserPeerManager({
@@ -33,7 +36,20 @@ export class WebPeerSession {
       clientId: options.clientId,
       sendSignal: options.sendSignal,
       iceConfig: options.iceConfig,
-      onPathChange: options.onPathChange,
+      onPathChange: (path) => {
+        options.onPathChange?.(path);
+        this.reportDiagnostics();
+      },
+      onStateChange: (state) => {
+        if (state === 'connected') {
+          this.reportDiagnostics();
+        } else if (state === 'failed' && !this.isChannelOpen()) {
+          this.reportStats({
+            path: 'failed',
+            fallbackReason: 'peer connection failed',
+          });
+        }
+      },
       onError: options.onError,
     });
     this.client = new P2pTransferClient({
@@ -49,7 +65,44 @@ export class WebPeerSession {
 
   /** 发起 offer；不等待通道 open（由使用方按需检查） */
   start(): void {
-    void this.peer.connect().catch((err) => this.options.onError?.(err));
+    void this.peer.connect()
+      .then(() => this.watchChannelOpen())
+      .catch((err) => this.options.onError?.(err));
+  }
+
+  private watchChannelOpen(): void {
+    const channel = this.peer.getDataChannel();
+    if (!channel) return;
+    if (channel.readyState === 'open') {
+      this.reportDiagnostics();
+      return;
+    }
+    channel.addEventListener('open', () => this.reportDiagnostics(), { once: true });
+  }
+
+  private reportDiagnostics(): void {
+    if (this.closed || !this.options.reportStats) return;
+    void this.peer.getDiagnostics().then((diag) => {
+      if (this.closed) return;
+      const path = diag.path === 'turn' ? 'turn' : diag.path === 'direct' ? 'direct' : 'failed';
+      this.reportStats({
+        path,
+        selectedLocalType: diag.selectedLocalType,
+        selectedRemoteType: diag.selectedRemoteType,
+        transportType: diag.transportType,
+        ...(diag.rttMs !== undefined ? { rttMs: diag.rttMs } : {}),
+        ...(diag.bytesSent !== undefined ? { bytesSent: diag.bytesSent } : {}),
+        ...(diag.bytesReceived !== undefined ? { bytesReceived: diag.bytesReceived } : {}),
+      });
+    }).catch(() => {});
+  }
+
+  private reportStats(payload: Omit<RtcStatsPayload, 'version' | 'role'>): void {
+    if (this.closed || !this.options.reportStats) return;
+    const key = `${payload.path}:${payload.selectedLocalType ?? ''}:${payload.selectedRemoteType ?? ''}`;
+    if (key === this.lastReportKey) return;
+    this.lastReportKey = key;
+    this.options.reportStats(payload);
   }
 
   handleSignal(payload: RtcSignalPayload): void {

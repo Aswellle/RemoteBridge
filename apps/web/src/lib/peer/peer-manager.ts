@@ -14,6 +14,36 @@ import type { RtcSignalPayload } from '@remotebridge/shared';
 
 export type PeerPath = 'direct' | 'turn';
 
+export type BrowserCandidateType = 'host' | 'srflx' | 'prflx' | 'relay' | 'unknown';
+export type BrowserTransportType = 'udp' | 'tcp' | 'tls' | 'unknown';
+
+export interface BrowserPeerDiagnostics {
+  path: PeerPath | null;
+  selectedLocalType: BrowserCandidateType;
+  selectedRemoteType: BrowserCandidateType;
+  transportType: BrowserTransportType;
+  rttMs?: number;
+  bytesSent?: number;
+  bytesReceived?: number;
+  state: string;
+}
+
+function normalizeCandidateType(raw: unknown): BrowserCandidateType {
+  const value = typeof raw === 'string' ? raw.toLowerCase() : '';
+  if (value === 'host' || value === 'srflx' || value === 'prflx' || value === 'relay') {
+    return value;
+  }
+  return 'unknown';
+}
+
+function normalizeTransportType(raw: unknown): BrowserTransportType {
+  const value = typeof raw === 'string' ? raw.toLowerCase() : '';
+  if (value === 'udp') return 'udp';
+  if (value === 'tcp') return 'tcp';
+  if (value === 'tls') return 'tls';
+  return 'unknown';
+}
+
 export type PeerConnectionFactory = (config: RTCConfiguration) => RTCPeerConnection;
 
 export interface BrowserIceConfig {
@@ -62,6 +92,70 @@ export class BrowserPeerManager {
 
   getPath(): PeerPath | null {
     return this.path;
+  }
+
+  /**
+   * selected candidate pair 诊断：类型、协议、RTT、字节数。
+   * 不返回 IP/地址，供运营聚合与 TransferCenter 展示路径。
+   */
+  async getDiagnostics(): Promise<BrowserPeerDiagnostics> {
+    const state = this.pc?.connectionState ?? 'closed';
+    if (!this.pc) {
+      return {
+        path: this.path,
+        selectedLocalType: 'unknown',
+        selectedRemoteType: 'unknown',
+        transportType: 'unknown',
+        state,
+      };
+    }
+    try {
+      const stats = await this.pc.getStats();
+      let pairId: string | undefined;
+      const selectedPairs: any[] = [];
+      stats.forEach((report: any) => {
+        if (report.type === 'transport' && report.selectedCandidatePairId) {
+          pairId = report.selectedCandidatePairId;
+        }
+        if (report.type === 'candidate-pair' && report.selected && report.state === 'succeeded') {
+          selectedPairs.push(report);
+        }
+      });
+      const pair = pairId ? (stats as any).get(pairId) : selectedPairs[0];
+      if (!pair) {
+        return {
+          path: this.path,
+          selectedLocalType: 'unknown',
+          selectedRemoteType: 'unknown',
+          transportType: 'unknown',
+          state,
+        };
+      }
+      const local = pair.localCandidateId ? (stats as any).get(pair.localCandidateId) : undefined;
+      const remote = pair.remoteCandidateId ? (stats as any).get(pair.remoteCandidateId) : undefined;
+      const relay = local?.candidateType === 'relay' || remote?.candidateType === 'relay';
+      const currentRoundTripTime = Number(pair.currentRoundTripTime);
+      return {
+        path: relay ? 'turn' : 'direct',
+        selectedLocalType: normalizeCandidateType(local?.candidateType),
+        selectedRemoteType: normalizeCandidateType(remote?.candidateType),
+        transportType: normalizeTransportType(local?.protocol ?? pair.protocol),
+        ...(Number.isFinite(currentRoundTripTime) && currentRoundTripTime >= 0
+          ? { rttMs: Math.round(currentRoundTripTime * 1000) }
+          : {}),
+        ...(Number.isFinite(pair.bytesSent) ? { bytesSent: Math.max(0, Math.round(pair.bytesSent)) } : {}),
+        ...(Number.isFinite(pair.bytesReceived) ? { bytesReceived: Math.max(0, Math.round(pair.bytesReceived)) } : {}),
+        state,
+      };
+    } catch {
+      return {
+        path: this.path,
+        selectedLocalType: 'unknown',
+        selectedRemoteType: 'unknown',
+        transportType: 'unknown',
+        state,
+      };
+    }
   }
 
   isClosed(): boolean {
