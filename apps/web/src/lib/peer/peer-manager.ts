@@ -1,0 +1,342 @@
+/**
+ * Browser PeerManager（M3 Spike 实现）
+ *
+ * 使用原生 RTCPeerConnection 与 Host 建立 rb-file-v1 reliable ordered
+ * DataChannel。信令经现有 RTC_SIGNAL 控制通道收发；本模块不承载文件业务。
+ *
+ * - 浏览器默认作为 offerer；也接受 Host 发起的 offer；
+ * - remote description 生效前到达的 candidate 排队，按序应用；
+ * - 所有信令处理串行化，避免 answer 与 candidate 竞态；
+ * - selected candidate pair 为 relay 时报告 turn，否则 direct；
+ * - restart 使用 RTCPeerConnection.restartIce() + 新 offer。
+ */
+import type { RtcSignalPayload } from '@remotebridge/shared';
+
+export type PeerPath = 'direct' | 'turn';
+
+export type PeerConnectionFactory = (config: RTCConfiguration) => RTCPeerConnection;
+
+export interface BrowserIceConfig {
+  iceServers?: RTCIceServer[];
+  iceTransportPolicy?: RTCIceTransportPolicy;
+}
+
+export interface BrowserPeerManagerOptions {
+  sessionId: string;
+  clientId?: string;
+  sendSignal: (payload: RtcSignalPayload) => void;
+  iceConfig?: BrowserIceConfig;
+  createPeerConnection?: PeerConnectionFactory;
+  dataChannelLabel?: string;
+  onDataChannel?: (dc: RTCDataChannel) => void;
+  onPathChange?: (path: PeerPath) => void;
+  onStateChange?: (state: RTCPeerConnectionState) => void;
+  onError?: (err: unknown) => void;
+}
+
+const DEFAULT_LABEL = 'rb-file-v1';
+
+function defaultFactory(config: RTCConfiguration): RTCPeerConnection {
+  return new RTCPeerConnection(config);
+}
+
+export class BrowserPeerManager {
+  private readonly options: BrowserPeerManagerOptions;
+  private readonly label: string;
+  private pc: RTCPeerConnection | null = null;
+  private dc: RTCDataChannel | null = null;
+  private remoteDescriptionSet = false;
+  private pendingCandidates: Array<RTCIceCandidateInit> = [];
+  private queue: Promise<void> = Promise.resolve();
+  private path: PeerPath | null = null;
+  private closed = false;
+
+  constructor(options: BrowserPeerManagerOptions) {
+    this.options = options;
+    this.label = options.dataChannelLabel ?? DEFAULT_LABEL;
+  }
+
+  getDataChannel(): RTCDataChannel | null {
+    return this.dc;
+  }
+
+  getPath(): PeerPath | null {
+    return this.path;
+  }
+
+  isClosed(): boolean {
+    return this.closed;
+  }
+
+  /** 创建 PeerConnection 与 DataChannel，并发送初始 offer。 */
+  async connect(): Promise<void> {
+    if (this.closed || this.pc) return;
+    const pc = (this.options.createPeerConnection ?? defaultFactory)({
+      iceServers: this.options.iceConfig?.iceServers ?? [],
+      ...(this.options.iceConfig?.iceTransportPolicy
+        ? { iceTransportPolicy: this.options.iceConfig.iceTransportPolicy }
+        : {}),
+    });
+    this.pc = pc;
+    this.attachPeer(pc);
+
+    // 浏览器创建 DataChannel → 触发 negotiationneeded；显式 createOffer 保证时序可控
+    const dc = pc.createDataChannel(this.label, { ordered: true });
+    this.attachChannel(dc);
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    this.sendSignal('offer', {
+      description: { type: 'offer', sdp: offer.sdp ?? '' },
+    });
+  }
+
+  /**
+   * 处理一条 RTC_SIGNAL。内部串行执行；返回的 Promise 用于测试/诊断。
+   * sessionId 不匹配的信号直接忽略。
+   */
+  handleSignal(payload: RtcSignalPayload): Promise<void> {
+    if (this.closed || payload.sessionId !== this.options.sessionId) {
+      return Promise.resolve();
+    }
+    const run = this.queue.then(() => this.applySignal(payload));
+    this.queue = run.catch((err) => {
+      this.options.onError?.(err);
+    });
+    return run;
+  }
+
+  async close(reason = 'closed'): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    this.pendingCandidates = [];
+    this.remoteDescriptionSet = false;
+    try {
+      this.dc?.close();
+    } catch {
+      // ignore
+    }
+    this.dc = null;
+    try {
+      this.pc?.close();
+    } catch {
+      // ignore
+    }
+    this.pc = null;
+    void reason;
+  }
+
+  private async applySignal(payload: RtcSignalPayload): Promise<void> {
+    if (this.closed) return;
+    switch (payload.kind) {
+      case 'offer':
+        await this.handleOffer(payload);
+        break;
+      case 'answer':
+        await this.handleAnswer(payload);
+        break;
+      case 'ice-candidate':
+        await this.handleCandidate(payload);
+        break;
+      case 'restart':
+        await this.handleRestart();
+        break;
+      case 'close':
+        await this.close('remote close');
+        break;
+      case 'ice-complete':
+        break;
+    }
+  }
+
+  private async handleOffer(payload: RtcSignalPayload): Promise<void> {
+    const sdp = payload.description?.sdp;
+    if (!sdp) return;
+
+    if (!this.pc) {
+      const pc = (this.options.createPeerConnection ?? defaultFactory)({
+        iceServers: this.options.iceConfig?.iceServers ?? [],
+        ...(this.options.iceConfig?.iceTransportPolicy
+          ? { iceTransportPolicy: this.options.iceConfig.iceTransportPolicy }
+          : {}),
+      });
+      this.pc = pc;
+      this.attachPeer(pc);
+    }
+
+    const pc = this.pc!;
+    await pc.setRemoteDescription({ type: 'offer', sdp });
+    this.remoteDescriptionSet = true;
+    await this.flushCandidates();
+
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    this.sendSignal('answer', {
+      description: { type: 'answer', sdp: answer.sdp ?? '' },
+    });
+  }
+
+  private async handleAnswer(payload: RtcSignalPayload): Promise<void> {
+    const sdp = payload.description?.sdp;
+    if (!sdp || !this.pc) return;
+    await this.pc.setRemoteDescription({ type: 'answer', sdp });
+    this.remoteDescriptionSet = true;
+    await this.flushCandidates();
+  }
+
+  private async handleCandidate(payload: RtcSignalPayload): Promise<void> {
+    const candidate = payload.candidate;
+    if (!candidate) return;
+    const init: RTCIceCandidateInit = {
+      candidate: candidate.candidate,
+      sdpMid: candidate.sdpMid ?? undefined,
+      sdpMLineIndex: candidate.sdpMLineIndex ?? undefined,
+      usernameFragment: candidate.usernameFragment,
+    };
+    if (!this.remoteDescriptionSet) {
+      this.pendingCandidates.push(init);
+      return;
+    }
+    await this.addCandidate(init);
+  }
+
+  private async flushCandidates(): Promise<void> {
+    for (const candidate of this.pendingCandidates.splice(0)) {
+      await this.addCandidate(candidate);
+    }
+  }
+
+  private async addCandidate(candidate: RTCIceCandidateInit): Promise<void> {
+    if (!this.pc) return;
+    try {
+      await this.pc.addIceCandidate(candidate);
+    } catch (err) {
+      this.options.onError?.(err);
+    }
+  }
+
+  private async handleRestart(): Promise<void> {
+    const pc = this.pc;
+    if (!pc) return;
+    // 支持 ICE restart 的浏览器：同一 PeerConnection 重新协商
+    const restartable = pc as RTCPeerConnection & { restartIce?: () => void };
+    if (typeof restartable.restartIce === 'function') {
+      restartable.restartIce();
+      const offer = await pc.createOffer({ iceRestart: true });
+      await pc.setLocalDescription(offer);
+      this.sendSignal('offer', {
+        description: { type: 'offer', sdp: offer.sdp ?? '' },
+      });
+      return;
+    }
+    // 不支持时关闭，等待对端重新发起
+    await this.close('restart unsupported');
+  }
+
+  private attachPeer(pc: RTCPeerConnection): void {
+    pc.onicecandidate = (event) => {
+      const candidate = event.candidate;
+      if (!candidate) return;
+      this.sendSignal('ice-candidate', {
+        candidate: {
+          candidate: candidate.candidate,
+          sdpMid: candidate.sdpMid,
+          sdpMLineIndex: candidate.sdpMLineIndex,
+          usernameFragment: candidate.usernameFragment ?? undefined,
+        },
+      });
+    };
+
+    pc.onconnectionstatechange = () => {
+      const state = pc.connectionState;
+      this.options.onStateChange?.(state);
+      if (state === 'connected') {
+        void this.refreshPath();
+      }
+      if (state === 'failed' || state === 'closed') {
+        void this.close(`peer state ${state}`);
+      }
+    };
+
+    pc.ondatachannel = (event) => {
+      const dc = event.channel;
+      if (dc.label !== this.label) {
+        try {
+          dc.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      this.attachChannel(dc);
+    };
+  }
+
+  private attachChannel(dc: RTCDataChannel): void {
+    this.dc = dc;
+    this.options.onDataChannel?.(dc);
+  }
+
+  private async refreshPath(): Promise<void> {
+    if (!this.pc || this.closed) return;
+    try {
+      const path = await getSelectedPath(this.pc);
+      if (path && path !== this.path) {
+        this.path = path;
+        this.options.onPathChange?.(path);
+      }
+    } catch (err) {
+      this.options.onError?.(err);
+    }
+  }
+
+  private sendSignal(
+    kind: RtcSignalPayload['kind'],
+    extra: Partial<RtcSignalPayload> = {},
+  ): void {
+    if (this.closed) return;
+    const payload: RtcSignalPayload = {
+      version: 1,
+      kind,
+      sessionId: this.options.sessionId,
+      ...(this.options.clientId ? { clientId: this.options.clientId } : {}),
+      signalId: crypto.randomUUID(),
+      sentAt: Date.now(),
+      ...extra,
+    };
+    try {
+      this.options.sendSignal(payload);
+    } catch (err) {
+      this.options.onError?.(err);
+    }
+  }
+}
+
+/**
+ * 从 getStats() 的 selected candidate pair 判断 direct / TURN。
+ * 只有 candidateType === 'relay' 才标记 turn；host/srflx/prflx 都属于直连路径。
+ */
+export async function getSelectedPath(pc: RTCPeerConnection): Promise<PeerPath | null> {
+  const stats = await pc.getStats();
+  let pairId: string | undefined;
+  const selectedPairs: any[] = [];
+
+  stats.forEach((report: any) => {
+    if (report.type === 'transport' && report.selectedCandidatePairId) {
+      pairId = report.selectedCandidatePairId;
+    }
+    if (report.type === 'candidate-pair' && report.selected && report.state === 'succeeded') {
+      selectedPairs.push(report);
+    }
+  });
+
+  const pair = pairId
+    ? (stats as any).get(pairId)
+    : selectedPairs[0];
+  if (!pair) return null;
+
+  const local = pair.localCandidateId ? (stats as any).get(pair.localCandidateId) : undefined;
+  const remote = pair.remoteCandidateId ? (stats as any).get(pair.remoteCandidateId) : undefined;
+  const relay = local?.candidateType === 'relay' || remote?.candidateType === 'relay';
+  return relay ? 'turn' : 'direct';
+}
