@@ -1,0 +1,18 @@
+# 临时 staging 域名（非官方）。正式上线替换为运维确定的域名与真实证书。
+https://connect.staging.localhost {
+	# 本地 staging 用 Caddy 内部 CA；真实域名请删除 tls internal 并使用 ACME
+	tls internal
+
+	handle /api/* {
+		reverse_proxy server:3001
+	}
+	handle /health* {
+		reverse_proxy server:3001
+	}
+	handle /ws* {
+		reverse_proxy server:3001
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

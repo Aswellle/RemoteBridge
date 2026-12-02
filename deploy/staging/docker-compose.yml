@@ -1,0 +1,150 @@
+# RemoteBridge Connect — 临时 staging 编排（非官方域名）
+#
+# 域名：connect.staging.localhost（*.localhost 由系统解析到 127.0.0.1）
+# 仅用于 staging 验证；正式上线必须替换为运维确定的域名与证书。
+#
+#   cd deploy/staging
+#   cp .env.example .env    # 填写 JWT / TURN secret
+#   docker compose up -d --build
+#
+services:
+  server:
+    build:
+      context: ../..
+      dockerfile: apps/server/Dockerfile
+    restart: unless-stopped
+    environment:
+      RELAY_PORT: "3001"
+      RELAY_HOST: "0.0.0.0"
+      NODE_ENV: production
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET}
+      ALLOWED_ORIGINS: ${CONNECT_WEB_ORIGIN:-https://connect.staging.localhost}
+      RB_DATA_DIR: /data
+      RTC_SIGNALING_ENABLED: ${RTC_SIGNALING_ENABLED:-true}
+      ICE_STUN_URLS: ${ICE_STUN_URLS:-stun:turn.staging.localhost:3478}
+      ICE_TURN_URLS: ${ICE_TURN_URLS:-turn:turn.staging.localhost:3478?transport=udp}
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?set TURN_SHARED_SECRET}
+      TURN_CREDENTIAL_TTL_SECONDS: ${TURN_CREDENTIAL_TTL_SECONDS:-600}
+      ICE_POLICY: ${ICE_POLICY:-all}
+      CONNECT_MAX_ACTIVE_SESSIONS_PER_HOST: ${CONNECT_MAX_ACTIVE_SESSIONS_PER_HOST:-20}
+      CONNECT_MAX_ACTIVE_SESSIONS_PER_CLIENT: ${CONNECT_MAX_ACTIVE_SESSIONS_PER_CLIENT:-5}
+      RTC_FAILURE_ALERT_PCT: ${RTC_FAILURE_ALERT_PCT:-50}
+      RTC_TURN_DAILY_BYTES_ALERT: ${RTC_TURN_DAILY_BYTES_ALERT:-0}
+    volumes:
+      - server-data:/data
+    expose:
+      - "3001"
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3001/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  web:
+    build:
+      context: ../..
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: https://connect.staging.localhost/api/v1
+        NEXT_PUBLIC_WS_URL: wss://connect.staging.localhost/ws
+        NEXT_PUBLIC_RTC_ENABLED: "true"
+        NEXT_PUBLIC_CONNECT_API_URL: https://connect.staging.localhost/api/v1
+        NEXT_PUBLIC_CONNECT_WS_URL: wss://connect.staging.localhost/ws
+    restart: unless-stopped
+    expose:
+      - "3000"
+    networks: [internal]
+    depends_on:
+      server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000',r=>process.exit(r.statusCode<500?0:1)).on('error',()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  coturn:
+    # staging 固定镜像；生产前核对 release notes 并固定 digest
+    image: coturn/coturn:4.6.3
+    container_name: remotebridge-staging-coturn
+    restart: unless-stopped
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49200}:${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49200}/udp"
+    environment:
+      TURN_REALM: ${TURN_REALM:-remotebridge.staging}
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?set TURN_SHARED_SECRET}
+      TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
+      TURN_MIN_PORT: ${TURN_MIN_PORT:-49160}
+      TURN_MAX_PORT: ${TURN_MAX_PORT:-49200}
+      TURN_TOTAL_QUOTA: ${TURN_TOTAL_QUOTA:-200}
+      TURN_USER_QUOTA: ${TURN_USER_QUOTA:-10}
+      TURN_MAX_BPS: ${TURN_MAX_BPS:-0}
+      TURN_BPS_CAPACITY: ${TURN_BPS_CAPACITY:-0}
+      TURN_DENY_PRIVATE_PEERS: ${TURN_DENY_PRIVATE_PEERS:-1}
+      TURN_CERT_DIR: /etc/coturn/certs
+    volumes:
+      - ../coturn/entrypoint.sh:/entrypoint.sh:ro
+      - ./certs:/etc/coturn/certs:ro
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [internal]
+    depends_on:
+      server:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  server-data:
+  caddy-data:
+  caddy-config:
