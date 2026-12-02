@@ -21,6 +21,7 @@ import { registerSystemHandlers } from './ipc/system';
 import { registerLogsHandlers } from './ipc/logs';
 import { registerLocalRelayHandlers, stopLocalRelay, startLocalRelay, onRelayReady } from './local-relay';
 import { cleanupOrphanUploadParts, restorePausedUploadsFromDisk } from './ws-client/handlers';
+import { shutdownPeerManager } from './peer/setup';
 // ===== Relay 配置（从 config store 加载） =====
 function getRelayUrl(): string {
   return config.getRelayUrl() || process.env.RELAY_URL || 'ws://127.0.0.1:3002/ws';
@@ -120,6 +121,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   setAppQuitting(true);
+  shutdownPeerManager('app quit');
 });
 
 app.on('window-all-closed', async () => {

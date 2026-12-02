@@ -5,6 +5,7 @@ import { createRelayClient, getRelayClient } from '../ws-client/client';
 import { setupMessageHandlers } from '../ws-client/handlers';
 import { setupDirWsHandlers } from '../ws-client/dir-handlers';
 import { setupFileTunnelHandler } from '../ws-client/file-tunnel';
+import { setupPeerManager } from '../peer/setup';
 import { config } from '../config/store';
 import { updateTrayStatus } from '../tray';
 import log from '../logger';
@@ -83,6 +84,9 @@ function connectRelay(
 
   // 设置文件隧道处理器（Relay 代理经 WS 拉取文件）
   setupFileTunnelHandler();
+
+  // RTC feature flag 打开时接入 PeerManager；失败自动回退 Legacy WSS
+  setupPeerManager();
 
   return client.connect();
 }

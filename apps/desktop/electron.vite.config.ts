@@ -9,6 +9,9 @@ import { builtinModules } from 'module';
 const MAIN_EXTERNALS: (string | RegExp)[] = [
   'electron',
   'better-sqlite3',
+  // node-datachannel 是 N-API 原生模块（含平台预编译 .node）；必须 external，
+  // 运行时从 node_modules / asarUnpack 加载，不能打进 JS bundle
+  'node-datachannel',
   ...builtinModules,
   ...builtinModules.map(m => `node:${m}`),
   // ws 的可选原生 addon，未安装时 ws 会 try/catch 跳过；必须声明为 external
