@@ -67,6 +67,13 @@ export enum WSMessageType {
    HOST_DIRS_UPDATED = 'HOST_DIRS_UPDATED',
   // 下一代 RTC 信令（只承载 offer/answer/candidate，不承载文件数据）
   RTC_SIGNAL = 'RTC_SIGNAL',
+  // P2P 文件传输控制面（文件块走 DataChannel，不经 Relay）
+  CMD_P2P_TRANSFER_START = 'CMD_P2P_TRANSFER_START',
+  CMD_P2P_TRANSFER_CANCEL = 'CMD_P2P_TRANSFER_CANCEL',
+  RESP_P2P_TRANSFER_ACCEPTED = 'RESP_P2P_TRANSFER_ACCEPTED',
+  RESP_P2P_TRANSFER_PROGRESS = 'RESP_P2P_TRANSFER_PROGRESS',
+  RESP_P2P_TRANSFER_COMPLETE = 'RESP_P2P_TRANSFER_COMPLETE',
+  RESP_P2P_TRANSFER_ERROR = 'RESP_P2P_TRANSFER_ERROR',
   // 错误处理
   ERROR = 'ERROR',
   ACK = 'ACK',
@@ -482,4 +489,52 @@ export interface RtcSignalPayload extends RelayRoutingFields {
   description?: RtcSessionDescriptionPayload;
   candidate?: RtcIceCandidatePayload;
   sentAt: number;
+}
+
+// ===== P2P 文件传输控制面 =====
+// 只承载授权/进度/取消；文件 chunk 走 DataChannel（P2P frame codec）。
+export type P2pTransferMode = 'download' | 'upload';
+export type P2pCancelReason = 'user_cancel' | 'client_disconnect' | 'timeout';
+
+export interface CmdP2pTransferStartPayload extends RelayRoutingFields {
+  transferId: string;
+  mode: P2pTransferMode;
+  /** 下载：复用 Host 签发的短时、clientId-bound 下载令牌 */
+  token?: string;
+  /** 下载：可选 Range（含端点） */
+  rangeStart?: number;
+  rangeEnd?: number;
+  /** 上传：复用 UPLOAD_START 的权限/冲突/完整性元数据；transferId 必须等于 uploadId */
+  upload?: UploadStartPayload;
+}
+
+export interface CmdP2pTransferCancelPayload extends RelayRoutingFields {
+  transferId: string;
+  reason?: P2pCancelReason;
+}
+
+export interface RespP2pTransferAcceptedPayload extends RelayRoutingFields {
+  transferId: string;
+  mode: P2pTransferMode;
+}
+
+export interface RespP2pTransferProgressPayload extends RelayRoutingFields {
+  transferId: string;
+  mode: P2pTransferMode;
+  transferredBytes: number;
+  totalBytes?: number;
+}
+
+export interface RespP2pTransferCompletePayload extends RelayRoutingFields {
+  transferId: string;
+  mode: P2pTransferMode;
+  totalBytes?: number;
+  /** 上传可选：Host 计算的实际 SHA-256 */
+  sha256?: string;
+}
+
+export interface RespP2pTransferErrorPayload extends RelayRoutingFields {
+  transferId: string;
+  code: string;
+  message: string;
 }
