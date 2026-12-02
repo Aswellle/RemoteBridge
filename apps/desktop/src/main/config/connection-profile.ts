@@ -172,7 +172,7 @@ export function resolveConnectionProfile(params: {
         profile: {
           ...storedIsCurrent,
           mode: deriveModeFromUrls(storedIsCurrent.wsUrl, storedIsCurrent.apiUrl),
-          rtcEnabled: rtcEnabled && storedIsCurrent.rtcEnabled,
+          rtcEnabled,
         },
         migrated: false,
         persist: false,
@@ -183,7 +183,8 @@ export function resolveConnectionProfile(params: {
     return {
       profile: {
         ...storedIsCurrent,
-        rtcEnabled: rtcEnabled && storedIsCurrent.rtcEnabled,
+        // RTC 当前只有环境变量总开关；profile 中保存的值不阻止运维打开能力
+        rtcEnabled,
       },
       migrated: false,
       persist: false,

@@ -133,6 +133,23 @@ describe('resolveConnectionProfile', () => {
     expect(resolution.profile.rtcEnabled).toBe(false);
   });
 
+  it('treats the env flag as the master switch for a stored profile', () => {
+    const stored = {
+      mode: 'custom',
+      wsUrl: LEGACY_REMOTE.relayUrl,
+      apiUrl: LEGACY_REMOTE.relayApiUrl,
+      transferPolicy: 'legacy-ws',
+      rtcEnabled: false,
+    };
+    const resolution = resolveConnectionProfile({
+      stored,
+      storedVersion: CONNECTION_PROFILE_VERSION,
+      legacy: LEGACY_LOCAL,
+      rtcEnabled: true,
+    });
+    expect(resolution.profile.rtcEnabled).toBe(true);
+  });
+
   it('does not use a cloud profile until official endpoints are configured', () => {
     const resolution = resolveConnectionProfile({
       stored: {
