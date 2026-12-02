@@ -103,6 +103,8 @@ RTC signaling (`apps/server/src/ws/rtc-signaling.ts`) is a session-scoped broker
 
 RTC PeerConnection (M3) — Desktop `apps/desktop/src/main/peer/peer-manager.ts` uses `node-datachannel` (lazy `require`, only when `RB_RTC_ENABLED=1`), follows browser-offer/host-answer, accepts only `rb-file-v1`, queues remote candidates until the offer is applied, classifies the selected candidate pair as `direct` (host/srflx) or `turn` (relay), and closes on failed/closed/disconnected-timeout, session revoke or control disconnect. `peer/setup.ts` wires it into `RelayClient`; any native load failure falls back to Legacy WSS. Web `apps/web/src/lib/peer/peer-manager.ts` uses native `RTCPeerConnection`, serializes signaling, queues candidates, supports `restartIce()`, and derives the path from `getStats()`. `node-datachannel` is externalized in `electron.vite.config.ts`; its platform `.node` is covered by `asarUnpack: ['**/*.node']`. Verification harness: `node scripts/peer-spike-browser.cjs` (Chromium ↔ node-datachannel echo + SHA-256; prefix with `ELECTRON_RUN_AS_NODE=1 <packaged electron>` to exercise the Electron Node runtime).
 
+P2P file transfer (M4) — control messages `CMD_P2P_TRANSFER_START/CANCEL` and `RESP_P2P_TRANSFER_*` go over the existing Relay WS (relay routes them like other CMD/RESP); file chunks use `packages/shared/src/transfer/p2p-frame-codec.ts` (`Uint8Array`/`DataView`, strict version/kind/flags/length checks). Host `apps/desktop/src/main/peer/p2p-transfer.ts` reuses `openAuthorizedDownload` + `streamFileRange` for downloads (DownloadToken/clientId binding, whitelist, TOCTOU, Range) and `beginUploadTransfer` + `processUploadChunkData` for uploads (temp file, hash, quota, conflict policy, atomic rename). Web `apps/web/src/lib/peer/p2p-transfer.ts` implements the single-file download/upload client. `transfer/transfer-registry.ts` locks a transferId to one transport (WS or P2P); `WebRtcDataChannelTransport` on both ends does bufferedAmount backpressure, AbortSignal and detach-only close because one DataChannel per session is shared. M4 is a vertical slice: RTC still defaults off, the web UI is not wired to P2P, and Legacy WS remains the fallback. End-to-end spike: `node scripts/peer-p2p-transfer-e2e.cjs` (300 KB download + 200 KB upload over real DataChannel, SHA-256 compared).
+
 ---
 
 ## Key Directories
@@ -120,7 +122,8 @@ RTC PeerConnection (M3) — Desktop `apps/desktop/src/main/peer/peer-manager.ts`
   security-log-ui.ts      security log UI formatting helpers
   protocol/               V2: runtime WS-message validators (schemas.ts) + typed errors (errors.ts) + range validation
   transfer/               V2: TransferRecord model, ITransferManager interface, BaseTransferManager;
-                          transport/transport.ts: TransferTransport contract + BaseTransferTransport
+                          transport/transport.ts: TransferTransport contract + BaseTransferTransport;
+                          transfer/p2p-frame-codec.ts: browser-neutral Uint8Array DataChannel frames
 ```
 
 ### apps/server/src
@@ -144,6 +147,7 @@ RTC PeerConnection (M3) — Desktop `apps/desktop/src/main/peer/peer-manager.ts`
   hooks/usePreview.ts     file preview via proxy Blob URL (Range for >50MB)
   lib/api.ts              axios REST client (withCredentials, 401 deduped refresh)
   lib/download-manager.ts HTTP Range / resume downloader (sole RESP_DOWNLOAD_* consumer)
+  lib/peer/               BrowserPeerManager, P2pTransferClient, DataChannel transport, ICE config
   lib/transfer-view.ts    transfer rows derived from app-store state (TransferCenter)
   lib/logger.ts           thin console wrapper
   lib/env.ts              environment variable validation
@@ -163,7 +167,8 @@ RTC PeerConnection (M3) — Desktop `apps/desktop/src/main/peer/peer-manager.ts`
   main/config/            electron-store configuration (safeStorage-encrypted secrets)
   main/local-relay.ts     embedded relay runner (utilityProcess.fork / spawn node)
   main/transfer/          transport-neutral Host disk I/O: file-stream (Range read loop), upload-writer
-  main/peer/              node-datachannel PeerManager (rb-file-v1, signaling wiring, ICE config)
+  main/peer/              node-datachannel PeerManager (rb-file-v1, signaling wiring, ICE config),
+                          P2P transfer manager (download/upload over DataChannel), DataChannel transport
   main/updater.ts         electron-updater (GitHub Releases)
   main/ipc/               auth, dirs, clients, messages, settings handlers
   preload/index.ts        contextBridge-exposed IPC (~40 invoke channels + 9 event:* push channels)
