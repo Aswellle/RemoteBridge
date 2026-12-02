@@ -1,4 +1,4 @@
-import { ipcMain, BrowserWindow } from 'electron';
+import { app, ipcMain, BrowserWindow } from 'electron';
 import axios from 'axios';
 import os from 'os';
 import { createRelayClient, getRelayClient } from '../ws-client/client';
@@ -139,7 +139,7 @@ export async function ensureHostRegisteredAndConnected(
       const response = await axios.post(`${relayApi}/auth/register-host`, {
         name: os.hostname(),
         os: os.platform(),
-        version: '1.0.0',
+        version: app.getVersion(),
       });
 
       const data = response.data.data;
