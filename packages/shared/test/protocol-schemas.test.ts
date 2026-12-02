@@ -438,6 +438,7 @@ describe('validator registry — every message type validates a sample', () => {
       token: 'tok',
     }],
     [WSMessageType.CMD_P2P_TRANSFER_CANCEL, { transferId: 't-1' }],
+    [WSMessageType.CMD_P2P_UPLOAD_STOP, { transferId: 't-1' }],
     [WSMessageType.RESP_P2P_TRANSFER_ACCEPTED, { transferId: 't-1', mode: 'download' }],
     [WSMessageType.RESP_P2P_TRANSFER_PROGRESS, {
       transferId: 't-1',
@@ -453,6 +454,13 @@ describe('validator registry — every message type validates a sample', () => {
       transferId: 't-1',
       code: 'E',
       message: 'failed',
+    }],
+    [WSMessageType.RESP_P2P_UPLOAD_STOPPED, {
+      transferId: 't-1',
+      status: 'paused',
+      receivedBytes: 1,
+      nextSeq: 1,
+      totalSize: 2,
     }],
     [WSMessageType.ERROR, { code: 'E', message: 'failed' }],
     [WSMessageType.ACK, { message: 'ok', type: 'client' }],

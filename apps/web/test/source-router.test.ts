@@ -97,7 +97,7 @@ describe('download source router', () => {
     });
     expect(sink.chunks).toEqual([1, 2, 3, 4, 5, 6]);
     expect(onFallback).toHaveBeenCalledWith('P2P 数据通道已关闭');
-    const headers = fetchMock.mock.calls[0][1].headers;
+    const headers = (fetchMock.mock.calls[0] as any)[1].headers;
     expect(headers).toMatchObject({ Range: 'bytes=3-', 'If-Range': '"6-1"' });
   });
 
@@ -143,7 +143,7 @@ describe('download source router', () => {
     }) as any);
 
     expect(sink.resets).toBe(1);
-    expect(fetchMock.mock.calls[0][1].headers).toEqual({});
+    expect((fetchMock.mock.calls[0] as any)[1].headers).toEqual({});
   });
 
   it('treats a fully written p2p download as complete when only COMPLETE was lost', async () => {
