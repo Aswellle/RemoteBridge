@@ -6,6 +6,21 @@ const { version: pkgVersion } = JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf-8'),
 );
 
+function originOf(value, fallback) {
+  try {
+    return new URL(value || fallback).origin;
+  } catch {
+    // 相对路径（同源代理）由 'self' 覆盖
+    return '';
+  }
+}
+
+// 本地分端口运行（Web :3000 / Relay :3002）时，API/WS 与页面不同源；
+// CSP 必须显式允许构建时配置的 Relay 源，否则浏览器会以 connect-src 拦截。
+const API_ORIGIN = originOf(process.env.NEXT_PUBLIC_API_URL, 'http://localhost:3002/api/v1');
+const WS_ORIGIN = originOf(process.env.NEXT_PUBLIC_WS_URL, 'ws://localhost:3002/ws');
+const CONNECT_SRC = ["'self'", API_ORIGIN, WS_ORIGIN].filter(Boolean).join(' ');
+
 const nextConfig = {
   reactStrictMode: true,
   transpilePackages: ['@remotebridge/shared'],
@@ -19,8 +34,8 @@ const nextConfig = {
   // ===== 安全响应头 (P1-10) =====
   // script-src/style-src 仍保留 'unsafe-inline'/'unsafe-eval'：Next.js 开发模式的
   // Fast Refresh 与 hydration 内联脚本依赖它们,收紧为基于 nonce 的 CSP 是后续工作。
-  // connect-src 同理放宽到 http(s)/ws(s) 全集 —— Relay API/WS 地址通过
-  // NEXT_PUBLIC_API_URL/NEXT_PUBLIC_WS_URL 配置,可指向任意域名/端口。
+  // connect-src 只放行构建时配置的 Relay API/WS 源（同源由 'self' 覆盖），
+  // 避免为本地分端口场景直接放开 http(s)/ws(s) 全集。
   // 重点是 object-src / frame-ancestors / frame-src / base-uri / form-action:
   // PDF 预览走 blob: iframe(见 PdfViewer.tsx 的 sandbox 属性),blob: 文档默认继承
   // 创建者文档的 CSP —— 这里的 script-src 同样会作用于该 iframe,与 sandbox
@@ -38,7 +53,7 @@ const nextConfig = {
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data: blob:",
               "font-src 'self' data:",
-              "connect-src 'self'",
+              `connect-src ${CONNECT_SRC}`,
               "frame-src 'self' blob:",
               "object-src 'none'",
               "frame-ancestors 'none'",
