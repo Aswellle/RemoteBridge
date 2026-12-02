@@ -119,6 +119,7 @@ export interface PeerManagerOptions {
   onDataChannel?: (sessionId: string, dc: NativeDataChannel) => void;
   onPathChange?: (sessionId: string, path: PeerPath) => void;
   logger?: {
+    debug?: (...args: unknown[]) => void;
     info: (...args: unknown[]) => void;
     warn: (...args: unknown[]) => void;
     error: (...args: unknown[]) => void;
@@ -346,6 +347,8 @@ export class PeerManager {
     });
 
     pc.onLocalCandidate((candidate, mid) => {
+      const candidateType = /\btyp\s+(\S+)/.exec(candidate)?.[1] ?? 'unknown';
+      this.options.logger?.debug?.('RTC local candidate', { sessionId, candidateType });
       this.sendSignal({
         version: 1,
         kind: 'ice-candidate',
@@ -358,7 +361,11 @@ export class PeerManager {
     });
 
     pc.onStateChange((state) => {
+      this.options.logger?.debug?.('RTC peer state', { sessionId, state });
       this.handleStateChange(entry, state);
+    });
+    pc.onIceStateChange((state) => {
+      this.options.logger?.debug?.('RTC ice state', { sessionId, state });
     });
 
     pc.onDataChannel((dc) => {

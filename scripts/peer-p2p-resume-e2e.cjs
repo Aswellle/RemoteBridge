@@ -42,6 +42,47 @@ const { decodeUploadChunkFrame } = requireFromDesktop('@remotebridge/shared');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * 可选 TURN：设置 TURN_URLS + (TURN_USERNAME/TURN_PASSWORD 或 TURN_SHARED_SECRET)
+ * 后，两端强制 relay-only，完整文件传输必须经 TURN 完成。
+ */
+function parseTurnServer(raw, username, password) {
+  const secure = raw.toLowerCase().startsWith('turns:');
+  if (!secure && !raw.toLowerCase().startsWith('turn:')) return null;
+  const withoutScheme = raw.slice(raw.indexOf(':') + 1);
+  const [authority, query = ''] = withoutScheme.split('?', 2);
+  const match = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(authority);
+  if (!match) return null;
+  const hostname = match[1].replace(/^\[|\]$/g, '');
+  const port = match[2] ? Number(match[2]) : (secure ? 5349 : 3478);
+  const transport = new URLSearchParams(query).get('transport')?.toLowerCase();
+  return {
+    hostname,
+    port,
+    relayType: secure ? 'TurnTls' : transport === 'tcp' ? 'TurnTcp' : 'TurnUdp',
+    username,
+    password,
+  };
+}
+
+function buildTurnConfig() {
+  const urls = (process.env.TURN_URLS || '').split(',').map((u) => u.trim()).filter(Boolean);
+  if (urls.length === 0) return null;
+  if (process.env.TURN_USERNAME && process.env.TURN_PASSWORD) {
+    return { urls, username: process.env.TURN_USERNAME, password: process.env.TURN_PASSWORD };
+  }
+  if (process.env.TURN_SHARED_SECRET) {
+    const ttl = Number(process.env.TURN_TTL_SECONDS) || 600;
+    const expiry = Math.floor(Date.now() / 1000) + ttl;
+    const username = `${expiry}:rb:client:resume-e2e`;
+    const password = crypto.createHmac('sha1', process.env.TURN_SHARED_SECRET)
+      .update(username)
+      .digest('base64');
+    return { urls, username, password };
+  }
+  return null;
+}
+
 function getFreePort() {
   return new Promise((resolve) => {
     const srv = net.createServer();
@@ -282,13 +323,38 @@ async function main() {
       logger: { info: () => {}, warn: () => {}, error: console.error },
     });
 
+    const turnConfig = buildTurnConfig();
+    const relayOnly = turnConfig !== null;
+    const hostIceServers = relayOnly
+      ? turnConfig.urls.map((url) => parseTurnServer(url, turnConfig.username, turnConfig.password)).filter(Boolean)
+      : [];
+    console.log('[spike] ICE mode:', relayOnly ? 'TURN relay-only' : 'host candidates');
+    if (relayOnly) {
+      console.log('[spike] host turn servers:', hostIceServers.map((s) => ({
+        hostname: s.hostname,
+        port: s.port,
+        relayType: s.relayType,
+        hasUser: !!s.username,
+        hasPass: !!s.password,
+      })));
+    }
+
     const peer = new PeerManager({
       createPeerConnection: (name, config) => new ndc.PeerConnection(name, config),
       sendSignal: (payload) => {
         hostWs.send(envelope('RTC_SIGNAL', payload, sessionId));
         return true;
       },
-      iceConfig: { iceServers: [], iceTransportPolicy: 'all' },
+      iceConfig: relayOnly
+        ? { iceServers: hostIceServers, iceTransportPolicy: 'relay' }
+        : { iceServers: [], iceTransportPolicy: 'all' },
+      logger: {
+        debug: (...args) => console.log('[host]', ...args),
+        info: (...args) => console.log('[host]', ...args),
+        warn: (...args) => console.warn('[host]', ...args),
+        error: (...args) => console.error('[host]', ...args),
+      },
+      onPathChange: (sid, path) => console.log('[host] path', sid, path),
       onDataChannel: (sid, dc) => {
         dcRef = dc;
         p2p.attachChannel(sid, dc);
@@ -344,11 +410,16 @@ async function main() {
       args: ['--disable-features=WebRtcHideLocalIpsWithMdns', '--allow-loopback-in-peer-connection'],
     });
     page = await browser.newPage();
+    page.on('console', (msg) => {
+      if (msg.type() === 'error' || msg.text().startsWith('[ice]')) {
+        console.log('[browser]', msg.text());
+      }
+    });
     await page.goto(`http://127.0.0.1:${pagePort}/`);
 
     const browserResult = await page.evaluate(async ({
       wsUrl, sessionId, clientId, downloadLength, uploadLength, resumeOffset,
-      handle1, handle2, fileEtag,
+      handle1, handle2, fileEtag, turn,
     }) => {
       const hex = async (buf) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', buf)))
         .map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -372,7 +443,7 @@ async function main() {
       return new Promise((resolve, reject) => {
         const ws = new WebSocket(wsUrl);
         ws.binaryType = 'arraybuffer';
-        const timer = setTimeout(() => reject(new Error('p2p resume e2e timeout')), 60000);
+        const timer = setTimeout(() => reject(new Error('p2p resume e2e timeout')), 110000);
         let peer;
         let p2p;
         let ackResolve;
@@ -397,6 +468,9 @@ async function main() {
         };
         ws.onopen = async () => {
           try {
+            console.log('[ice] browser turn config', JSON.stringify(turn
+              ? { urls: turn.urls, hasUser: !!turn.username, hasPass: !!turn.password }
+              : null));
             peer = new RBPeer.BrowserPeerManager({
               sessionId,
               clientId,
@@ -407,12 +481,26 @@ async function main() {
                 timestamp: Date.now(),
                 sessionId: payload.sessionId,
               })),
-              iceConfig: { iceServers: [] },
-              onError: (err) => reject(err),
+              iceConfig: turn
+                ? {
+                  iceServers: [{
+                    urls: turn.urls,
+                    username: turn.username,
+                    credential: turn.password,
+                  }],
+                  iceTransportPolicy: 'relay',
+                }
+                : { iceServers: [] },
+              onStateChange: (state) => console.log('[ice] connection', state),
+              onPathChange: (path) => console.log('[ice] path', path),
+              onError: (err) => {
+                console.log('[ice] error', String(err));
+                reject(err);
+              },
             });
             await peer.connect();
             await new Promise((res, rej) => {
-              const deadline = setTimeout(() => rej(new Error('datachannel open timeout')), 20000);
+              const deadline = setTimeout(() => rej(new Error('datachannel open timeout')), 45000);
               const check = () => {
                 const dc = peer.getDataChannel();
                 if (dc && dc.readyState === 'open') { clearTimeout(deadline); res(); return; }
@@ -519,7 +607,14 @@ async function main() {
       handle1,
       handle2,
       fileEtag,
-    }, { timeout: 75000 });
+      turn: turnConfig
+        ? {
+          urls: turnConfig.urls,
+          username: turnConfig.username,
+          password: turnConfig.password,
+        }
+        : null,
+    }, { timeout: 130000 });
 
     await sleep(200);
     console.log('[spike] browser result:', JSON.stringify({
@@ -534,6 +629,9 @@ async function main() {
     console.log('[spike] expected upload sha256:', uploadDigest);
     console.log('[spike] consumed tokens:', consumedTokens.join(','));
 
+    if (relayOnly && browserResult.path !== 'turn') {
+      throw new Error(`relay-only transfer selected unexpected path: ${browserResult.path}`);
+    }
     if (browserResult.fullBytes !== downloadBytes.length || browserResult.fullDigest !== downloadDigest) {
       throw new Error('full download SHA-256 mismatch');
     }

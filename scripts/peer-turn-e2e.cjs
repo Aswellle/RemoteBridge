@@ -12,6 +12,7 @@
  *   TURN_TTL_SECONDS=600
  *
  * 两端强制 iceTransportPolicy=relay，校验 selected candidate 为 relay。
+ * 负向测试：TURN_ANONYMOUS=1 时不提供任何凭证，预期连接失败（exit 1）。
  */
 const crypto = require('node:crypto');
 const http = require('node:http');
@@ -24,6 +25,8 @@ const ndc = requireFromDesktop('node-datachannel');
 
 const TIMEOUT_MS = 30000;
 const DEFAULT_TTL_SECONDS = 600;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function withTimeout(promise, ms, label) {
   return Promise.race([
@@ -55,6 +58,10 @@ function parseTurnServer(raw, username, password) {
 function buildCredentials() {
   const urls = (process.env.TURN_URLS || '').split(',').map((u) => u.trim()).filter(Boolean);
   if (urls.length === 0) return null;
+  if (process.env.TURN_ANONYMOUS === '1') {
+    // Negative test：不提供任何 username/credential，匿名分配必须失败
+    return { urls, anonymous: true };
+  }
   if (process.env.TURN_USERNAME && process.env.TURN_PASSWORD) {
     return { urls, username: process.env.TURN_USERNAME, password: process.env.TURN_PASSWORD };
   }
@@ -80,6 +87,7 @@ async function main() {
   const hostIceServers = credentials.urls
     .map((url) => parseTurnServer(url, credentials.username, credentials.password))
     .filter(Boolean);
+  console.log('[turn] mode:', credentials.anonymous ? 'anonymous (expected failure)' : 'long-term credential');
   if (hostIceServers.length === 0) {
     throw new Error('no valid TURN URL');
   }
@@ -101,9 +109,9 @@ async function main() {
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${port}/`);
 
-  const browserSide = await withTimeout(page.evaluate(async ({ urls, username, credential }) => {
+  const browserSide = await withTimeout(page.evaluate(async ({ urls, username, credential, anonymous }) => {
     const pc = new RTCPeerConnection({
-      iceServers: [{ urls, username, credential }],
+      iceServers: [anonymous ? { urls } : { urls, username, credential }],
       iceTransportPolicy: 'relay',
     });
     const dc = pc.createDataChannel('rb-file-v1');
@@ -132,6 +140,7 @@ async function main() {
     urls: credentials.urls,
     username: credentials.username,
     credential: credentials.password,
+    anonymous: credentials.anonymous === true,
   }), TIMEOUT_MS, 'browser offer');
   console.log('[turn] browser candidates:', browserSide.candidates.length);
 
@@ -164,26 +173,50 @@ async function main() {
   }
 
   const answer = await withTimeout(answerPromise, TIMEOUT_MS, 'node answer');
-  await withTimeout(new Promise((resolve) => {
-    if (pc.gatheringState() === 'complete') resolve();
-    else pc.onGatheringStateChange((s) => { if (s === 'complete') resolve(); });
-  }), TIMEOUT_MS, 'node gathering');
+  // node-datachannel 在 relay-only + TURN 保活时可能长时间不进入 gathering complete；
+  // 等候选出现即可，后续用 trickle 继续补发。
+  await Promise.race([
+    new Promise((resolve) => {
+      if (pc.gatheringState() === 'complete') resolve();
+      else pc.onGatheringStateChange((s) => { if (s === 'complete') resolve(); });
+    }),
+    sleep(3000),
+  ]);
 
   const finalAnswer = pc.localDescription()?.sdp || answer.sdp;
-  await page.evaluate(async ({ sdp, candidates }) => {
-    await window.__pc.setRemoteDescription({ type: 'answer', sdp });
-    for (const c of candidates) {
-      try {
-        await window.__pc.addIceCandidate({
-          candidate: c.candidate,
-          sdpMid: c.mid,
-          sdpMLineIndex: 0,
-        });
-      } catch (err) {
-        console.error('addIceCandidate failed', err);
+  let sentCandidates = 0;
+  const sendCandidates = async (list) => {
+    if (list.length === 0) return;
+    await page.evaluate(async ({ candidates }) => {
+      for (const c of candidates) {
+        try {
+          await window.__pc.addIceCandidate({
+            candidate: c.candidate,
+            sdpMid: c.mid,
+            sdpMLineIndex: 0,
+          });
+        } catch (err) {
+          console.error('addIceCandidate failed', err);
+        }
       }
+    }, { candidates: list });
+  };
+  await page.evaluate(async ({ sdp }) => {
+    await window.__pc.setRemoteDescription({ type: 'answer', sdp });
+  }, { sdp: finalAnswer });
+  await sendCandidates(nodeCandidates.slice());
+  sentCandidates = nodeCandidates.length;
+
+  // 后续 relay candidate 陆续到达：持续 trickle，直到 DataChannel open
+  for (let i = 0; i < 30; i++) {
+    if (nodeDc && nodeDc.isOpen()) break;
+    const fresh = nodeCandidates.slice(sentCandidates);
+    if (fresh.length > 0) {
+      sentCandidates = nodeCandidates.length;
+      await sendCandidates(fresh);
     }
-  }, { sdp: finalAnswer, candidates: nodeCandidates });
+    await sleep(500);
+  }
 
   await withTimeout(page.evaluate(() => new Promise((resolve, reject) => {
     if (window.__dc.readyState === 'open') return resolve();
