@@ -62,4 +62,29 @@ describe('waitForSendCapacity', () => {
     });
     expect(result).toBe('closed');
   });
+
+  it('returns aborted when the signal is already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    let sleeps = 0;
+    const result = await waitForSendCapacity({
+      getBufferedAmount: () => SEND_BUFFER_HIGH_WATER + 1,
+      isOpen: () => true,
+      signal: controller.signal,
+      sleep: async () => { sleeps++; },
+    });
+    expect(result).toBe('aborted');
+    expect(sleeps).toBe(0);
+  });
+
+  it('stops waiting when the signal aborts during a poll', async () => {
+    const controller = new AbortController();
+    const result = await waitForSendCapacity({
+      getBufferedAmount: () => SEND_BUFFER_HIGH_WATER + 1,
+      isOpen: () => true,
+      signal: controller.signal,
+      sleep: async () => { controller.abort(); },
+    });
+    expect(result).toBe('aborted');
+  });
 });
