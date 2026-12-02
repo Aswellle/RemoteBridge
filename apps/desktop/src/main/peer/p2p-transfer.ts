@@ -54,9 +54,13 @@ export interface P2pTransferManagerOptions {
   cancelUpload: typeof cancelUploadTransfer;
   /**
    * 把上传停在 Host 已确认写入的位置（保留临时文件与 sidecar）。
-   * 返回 null 表示没有可续传状态。
+   * clientId/sessionId 用于拒绝跨客户端操作；返回 null 表示没有可续传状态。
    */
-  pauseUpload: (transferId: string) => Promise<UploadPauseSnapshot | null>;
+  pauseUpload: (
+    transferId: string,
+    clientId?: string,
+    sessionId?: string,
+  ) => Promise<UploadPauseSnapshot | null>;
   logger?: {
     info: (...args: unknown[]) => void;
     warn: (...args: unknown[]) => void;
@@ -128,7 +132,7 @@ export class P2pTransferManager {
       if (this.uploadFinalizing.has(transferId)) continue;
       // 通道意外关闭：保留 Host 已落盘的临时文件，等浏览器用
       // CMD_P2P_UPLOAD_STOP / CMD_UPLOAD_RESUME 拿到确认 offset 后续传。
-      void this.options.pauseUpload(transferId).catch((err) => {
+      void this.options.pauseUpload(transferId, undefined, sessionId).catch((err) => {
         this.options.logger?.warn('P2P 上传暂停失败，改为取消:', { transferId, err });
         return this.options.cancelUpload(transferId, 'P2P 通道已关闭').then(() => null);
       });
@@ -147,11 +151,14 @@ export class P2pTransferManager {
   handleCancel(payload: CmdP2pTransferCancelPayload): void {
     const download = this.downloads.get(payload.transferId);
     if (download) {
+      if (payload.sessionId && download.sessionId !== payload.sessionId) return;
       download.controller.abort();
       this.downloads.delete(payload.transferId);
       return;
     }
-    if (this.uploads.has(payload.transferId)) {
+    const uploadSession = this.uploads.get(payload.transferId);
+    if (uploadSession !== undefined) {
+      if (payload.sessionId && uploadSession !== payload.sessionId) return;
       this.uploads.delete(payload.transferId);
       void this.options.cancelUpload(payload.transferId, 'P2P 传输已取消');
     }
@@ -167,7 +174,7 @@ export class P2pTransferManager {
     const { transferId, sessionId, clientId } = payload;
     this.uploads.delete(transferId);
     try {
-      const snapshot = await this.options.pauseUpload(transferId);
+      const snapshot = await this.options.pauseUpload(transferId, clientId, sessionId);
       this.sendStopped(transferId, snapshot, sessionId, clientId);
     } catch (err) {
       this.options.logger?.error('P2P 上传停止失败:', err);

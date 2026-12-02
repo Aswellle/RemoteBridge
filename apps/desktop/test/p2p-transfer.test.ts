@@ -91,9 +91,12 @@ describe('P2pTransferManager', () => {
     const controls: any[] = [];
     const processed: Array<[string, number, boolean, number]> = [];
     const cancelled: Array<[string, string | undefined]> = [];
+    const paused: Array<[string, string | undefined, string | undefined]> = [];
+    const openedTokens: string[] = [];
     const manager = new P2pTransferManager({
       sendControl: (message) => { controls.push(message); return true; },
-      openDownload: async () => {
+      openDownload: async (params) => {
+        openedTokens.push(params.token);
         const handle = await fsp.open(filePath, 'r');
         return {
           ok: true as const,
@@ -101,10 +104,11 @@ describe('P2pTransferManager', () => {
           filePath,
           clientId: 'client-1',
           totalSize: fileData.length,
-          start: 0,
+          start: params.rangeStart ?? 0,
           end: fileData.length - 1,
           contentType: 'application/octet-stream',
           fileName: 'payload.bin',
+          etag: '"etag-1"',
         };
       },
       beginUpload: async () => true,
@@ -112,10 +116,14 @@ describe('P2pTransferManager', () => {
         processed.push([transferId, seq, eof, data.length]);
       },
       cancelUpload: async (uploadId, reason) => { cancelled.push([uploadId, reason]); },
+      pauseUpload: async (transferId, clientId, sessionId) => {
+        paused.push([transferId, clientId, sessionId]);
+        return { status: 'paused' as const, receivedBytes: 3, nextSeq: 1, totalSize: 6 };
+      },
       logger: { info: () => {}, warn: () => {}, error: () => {} },
       ...overrides,
     });
-    return { manager, controls, processed, cancelled };
+    return { manager, controls, processed, cancelled, paused, openedTokens };
   }
 
   it('streams an authorized download over the DataChannel', async () => {
@@ -135,6 +143,7 @@ describe('P2pTransferManager', () => {
       rangeStart: 0,
       rangeEnd: fileData.length - 1,
       fileName: 'payload.bin',
+      etag: '"etag-1"',
     });
     frames.forEach((frame, i) => expect(frame.seq).toBe(i));
     expect(frames.at(-1)?.eof).toBe(true);
@@ -225,8 +234,8 @@ describe('P2pTransferManager', () => {
     expect(processed).toHaveLength(0);
   });
 
-  it('cancels uploads when the session channel closes', async () => {
-    const { manager, cancelled, controls } = createManager();
+  it('pauses uploads at the confirmed offset when the session channel closes', async () => {
+    const { manager, cancelled, paused, controls } = createManager();
     const dc = new FakeDataChannel();
     manager.attachChannel('session-1', dc);
     manager.handleStart(uploadStart());
@@ -235,6 +244,55 @@ describe('P2pTransferManager', () => {
     });
 
     dc.emitClosed();
-    expect(cancelled).toEqual([['u-1', 'P2P 通道已关闭']]);
+    await vi.waitFor(() => expect(paused).toHaveLength(1));
+    expect(paused[0]).toEqual(['u-1', undefined, 'session-1']);
+    expect(cancelled).toEqual([]);
+  });
+
+  it('answers CMD_P2P_UPLOAD_STOP with the host-confirmed offset', async () => {
+    const { manager, controls, paused } = createManager();
+    const dc = new FakeDataChannel();
+    manager.attachChannel('session-1', dc);
+    manager.handleStart(uploadStart());
+    await vi.waitFor(() => {
+      expect(controls.some((m) => m.type === WSMessageType.RESP_P2P_TRANSFER_ACCEPTED)).toBe(true);
+    });
+
+    manager.handleStop({ transferId: 'u-1', clientId: 'client-1', sessionId: 'session-1' });
+    await vi.waitFor(() => {
+      expect(controls.some((m) => m.type === WSMessageType.RESP_P2P_UPLOAD_STOPPED)).toBe(true);
+    });
+    const stopped = controls.find((m) => m.type === WSMessageType.RESP_P2P_UPLOAD_STOPPED);
+    expect(stopped.payload).toMatchObject({
+      transferId: 'u-1',
+      status: 'paused',
+      receivedBytes: 3,
+      nextSeq: 1,
+      totalSize: 6,
+    });
+    expect(paused[0]).toEqual(['u-1', 'client-1', 'session-1']);
+  });
+
+  it('resolves a one-time p2p download handle to a token', async () => {
+    const { manager, controls, openedTokens } = createManager({
+      consumeDownloadHandle: (handle, clientId, sessionId) =>
+        handle === 'h-1' && clientId === 'client-1' && sessionId === 'session-1' ? 'resolved-token' : null,
+    });
+    const dc = new FakeDataChannel();
+    manager.attachChannel('session-1', dc);
+
+    manager.handleStart(downloadStart({ token: undefined, p2pHandle: 'h-1', transferId: 't-handle' }));
+    await vi.waitFor(() => {
+      expect(controls.some((m) => m.type === WSMessageType.RESP_P2P_TRANSFER_COMPLETE)).toBe(true);
+    });
+    expect(openedTokens).toEqual(['resolved-token']);
+  });
+
+  it('rejects an invalid p2p download handle', () => {
+    const { manager, controls } = createManager({ consumeDownloadHandle: () => null });
+    manager.attachChannel('session-1', new FakeDataChannel());
+    manager.handleStart(downloadStart({ token: undefined, p2pHandle: 'bad', transferId: 't-bad' }));
+    const error = controls.find((m) => m.type === WSMessageType.RESP_P2P_TRANSFER_ERROR);
+    expect(error?.payload.code).toBe('INVALID_P2P_HANDLE');
   });
 });

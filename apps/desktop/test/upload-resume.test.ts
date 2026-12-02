@@ -59,7 +59,11 @@ vi.mock('../src/main/config/store', () => ({
   getDefaultUploadPaths: async () => uploadPaths,
 }));
 
-import { setupMessageHandlers, resetUploadTransfersForTests } from '../src/main/ws-client/handlers';
+import {
+  setupMessageHandlers,
+  resetUploadTransfersForTests,
+  pauseUploadTransfer,
+} from '../src/main/ws-client/handlers';
 
 const CHUNK = 256 * 1024;
 
@@ -277,5 +281,35 @@ describe('upload resume', () => {
   it('returns an error for an unknown upload id', async () => {
     await resumeAs('uid-missing');
     expect(reply('uid-missing')?.payload.error).toBeTruthy();
+  });
+
+  it('pauses from the P2P stop path and enforces upload ownership', async () => {
+    const bytes = Buffer.from('p2p stop path');
+    await startUpload('uid-p2p-stop', 'p2p.bin', bytes.length, { resumable: true });
+    await sendChunk('uid-p2p-stop', 0, false, bytes);
+
+    // 其他客户端的 STOP 不能暂停别人的上传
+    await expect(pauseUploadTransfer('uid-p2p-stop', 'intruder', 's1')).resolves.toBeNull();
+    const info = await pauseUploadTransfer('uid-p2p-stop', 'c1', 's1');
+    expect(info).toMatchObject({
+      status: 'paused',
+      receivedBytes: bytes.length,
+      nextSeq: 1,
+      totalSize: bytes.length,
+    });
+    expect(partFiles()).toHaveLength(1);
+
+    // 已暂停的任务再次暂停是幂等的
+    await expect(pauseUploadTransfer('uid-p2p-stop', 'c1', 's1')).resolves.toMatchObject({
+      status: 'paused',
+      receivedBytes: bytes.length,
+    });
+
+    await resumeAs('uid-p2p-stop');
+    const resumed = reply('uid-p2p-stop');
+    expect(resumed?.payload.error).toBeUndefined();
+    expect(resumed?.payload.receivedBytes).toBe(bytes.length);
+    await sendChunk('uid-p2p-stop', 1, true, Buffer.alloc(0));
+    expect(ack('uid-p2p-stop')).toBeTruthy();
   });
 });

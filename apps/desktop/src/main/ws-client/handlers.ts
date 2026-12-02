@@ -536,15 +536,35 @@ export interface UploadPauseSnapshot {
 }
 
 /**
+ * 只校验调用方提供的身份字段；未提供的一方不参与比较。
+ * 内部清理（clientId/sessionId 都不传）不限制身份。
+ */
+function isUploadOwner(
+  record: { clientId?: string; sessionId?: string },
+  clientId?: string,
+  sessionId?: string,
+): boolean {
+  if (clientId !== undefined && record.clientId && record.clientId !== clientId) return false;
+  if (sessionId !== undefined && record.sessionId && record.sessionId !== sessionId) return false;
+  return true;
+}
+
+/**
  * 暂停上传并返回 Host 已确认写入的续传点。
  *
  * P2P 通道失败、客户端断开共用这条路径：返回的字节数来自 `actualBytes`
  * （真正落盘并计入摘要的字节），不是客户端已发送/已排队的字节。
  * 幂等：已经暂停的任务直接返回现有恢复点。
+ * clientId/sessionId 由 Relay 注入的控制消息提供，用于拒绝跨客户端操作。
  */
-export async function pauseUploadTransfer(uploadId: string): Promise<UploadPauseSnapshot | null> {
+export async function pauseUploadTransfer(
+  uploadId: string,
+  clientId?: string,
+  sessionId?: string,
+): Promise<UploadPauseSnapshot | null> {
   const alreadyPaused = pausedUploads.get(uploadId);
   if (alreadyPaused) {
+    if (!isUploadOwner(alreadyPaused, clientId, sessionId)) return null;
     return {
       status: 'paused',
       receivedBytes: alreadyPaused.actualBytes,
@@ -554,6 +574,7 @@ export async function pauseUploadTransfer(uploadId: string): Promise<UploadPause
   }
   const recent = recentUploadResults.get(uploadId);
   if (recent) {
+    if (!isUploadOwner(recent, clientId, sessionId)) return null;
     return {
       status: 'completed',
       receivedBytes: recent.totalSize,
@@ -565,6 +586,7 @@ export async function pauseUploadTransfer(uploadId: string): Promise<UploadPause
 
   const transfer = uploadTransfers.get(uploadId);
   if (!transfer || transfer.completed) return null;
+  if (!isUploadOwner(transfer, clientId, sessionId)) return null;
 
   transfer.completed = true;
   clearTimeout(transfer.timer);
