@@ -1,16 +1,42 @@
 import { ipcMain, app, BrowserWindow } from 'electron';
 import axios from 'axios';
 import { config } from '../config/store';
+import { isLoopbackHostname } from '../config/connection-profile';
 import { getRelayClient } from '../ws-client/client';
 import { ensureHostRegisteredAndConnected, cancelAuthRecovery } from './auth';
 
 // ===== 设置接口 =====
+type ConnectionMode = 'local' | 'custom' | 'connect';
+type TransferPolicy = 'auto' | 'relay-only' | 'legacy-ws';
+
 interface SettingsData {
   relayUrl: string;
   relayApiUrl: string;
   autoStart: boolean;
   minimizeToTray: boolean;
   theme: 'light' | 'dark';
+  connectionMode: ConnectionMode;
+  transferPolicy: TransferPolicy;
+  cloudAvailable: boolean;
+  cloudApiUrl?: string;
+  cloudWsUrl?: string;
+  webOrigin?: string;
+}
+
+function readCloudEndpoints(): { apiUrl: string; wsUrl: string; webOrigin?: string } | null {
+  const apiUrl = process.env.REMOTEBRIDGE_CONNECT_API_URL;
+  const wsUrl = process.env.REMOTEBRIDGE_CONNECT_WS_URL;
+  if (!apiUrl || !wsUrl) return null;
+  try {
+    const api = new URL(apiUrl);
+    const ws = new URL(wsUrl);
+    if (!['http:', 'https:'].includes(api.protocol)) return null;
+    if (!['ws:', 'wss:'].includes(ws.protocol)) return null;
+    const webOrigin = process.env.REMOTEBRIDGE_CONNECT_WEB_ORIGIN;
+    return { apiUrl, wsUrl, ...(webOrigin ? { webOrigin } : {}) };
+  } catch {
+    return null;
+  }
 }
 
 // ===== 注册设置相关 IPC =====
@@ -25,12 +51,18 @@ export function registerSettingsHandlers(
   getRelayUrl: () => string,
 ): void {
   ipcMain.handle('settings:get', (): SettingsData => {
+    const profile = config.getConnectionProfile();
+    const cloud = readCloudEndpoints();
     return {
       relayUrl: config.getRelayUrl(),
       relayApiUrl: config.getRelayApiUrl(),
       autoStart: config.getAutoStart(),
       minimizeToTray: config.getMinimizeToTray(),
       theme: config.getTheme(),
+      connectionMode: profile.mode === 'cloud' ? 'connect' : profile.mode,
+      transferPolicy: profile.transferPolicy,
+      cloudAvailable: config.isCloudProfileAvailable(),
+      ...(cloud ? { cloudApiUrl: cloud.apiUrl, cloudWsUrl: cloud.wsUrl, webOrigin: cloud.webOrigin } : {}),
     };
   });
 
@@ -50,8 +82,48 @@ export function registerSettingsHandlers(
         settings.relayUrl !== config.getRelayUrl() ||
         settings.relayApiUrl !== config.getRelayApiUrl();
 
-      config.setRelayUrl(settings.relayUrl);
-      config.setRelayApiUrl(settings.relayApiUrl);
+      const requestedMode = settings.connectionMode;
+      const requestedPolicy = settings.transferPolicy;
+      if (requestedMode || requestedPolicy) {
+        const current = config.getConnectionProfile();
+        const mode = requestedMode ?? (current.mode === 'cloud' ? 'connect' : current.mode);
+        const transferPolicy = requestedPolicy ?? current.transferPolicy;
+        let wsUrl = settings.relayUrl;
+        let apiUrl = settings.relayApiUrl;
+        let webOrigin = current.webOrigin;
+
+        if (mode === 'connect') {
+          const cloud = readCloudEndpoints();
+          if (!cloud || !config.isCloudProfileAvailable()) {
+            return { success: false, error: 'RemoteBridge Connect 未在此版本启用' };
+          }
+          wsUrl = cloud.wsUrl;
+          apiUrl = cloud.apiUrl;
+          webOrigin = cloud.webOrigin;
+        } else if (mode === 'local') {
+          const ws = new URL(wsUrl);
+          const api = new URL(apiUrl);
+          if (!isLoopbackHostname(ws.hostname) || !isLoopbackHostname(api.hostname)) {
+            return { success: false, error: '本机模式只允许 127.0.0.1/localhost 地址' };
+          }
+          webOrigin = undefined;
+        }
+
+        const saved = config.setConnectionProfile({
+          mode,
+          wsUrl,
+          apiUrl,
+          ...(webOrigin ? { webOrigin } : {}),
+          transferPolicy,
+          rtcEnabled: false,
+        });
+        if (!saved) {
+          return { success: false, error: '连接配置无效' };
+        }
+      } else {
+        config.setRelayUrl(settings.relayUrl);
+        config.setRelayApiUrl(settings.relayApiUrl);
+      }
       config.setAutoStart(settings.autoStart);
       config.setMinimizeToTray(settings.minimizeToTray);
       config.setTheme(settings.theme);

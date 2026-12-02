@@ -6,6 +6,12 @@ export interface SettingsData {
   autoStart: boolean;
   minimizeToTray: boolean;
   theme: 'light' | 'dark';
+  connectionMode: 'local' | 'custom' | 'connect';
+  transferPolicy: 'auto' | 'relay-only' | 'legacy-ws';
+  cloudAvailable: boolean;
+  cloudApiUrl?: string;
+  cloudWsUrl?: string;
+  webOrigin?: string;
 }
 
 export interface UploadPaths {
