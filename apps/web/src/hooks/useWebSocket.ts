@@ -2,10 +2,11 @@
 
 import { useCallback } from 'react';
 import { toast } from 'sonner';
-import { WSMessage, WSMessageType, RespUploadAckPayload, RespUploadErrorPayload, RespUploadPrecheckPayload, RespUploadProgressPayload, RespUploadResumePayload, RespUploadTargetsPayload } from '@remotebridge/shared';
+import { WSMessage, WSMessageType, RespUploadAckPayload, RespUploadErrorPayload, RespUploadPrecheckPayload, RespUploadProgressPayload, RespUploadResumePayload, RespUploadTargetsPayload, type RtcSignalPayload } from '@remotebridge/shared';
 import {
   useAppStore,
   finishPendingUpload,
+  getOrCreateClientId,
   movePendingUploadToRetry,
   pausePendingUploads,
 } from '@/store/app-store';
@@ -13,7 +14,9 @@ import api, { refreshAccessToken } from '@/lib/api';
 import { handleDownloadReady, handleDownloadError } from '@/lib/download-manager';
 import { resolveUploadPrecheck, resolveUploadResume, resolveUploadTargets } from '@/lib/upload-negotiation';
 import { logger } from '@/lib/logger';
-import { RELAY_WS_URL, APP_VERSION } from '@/lib/env';
+import { RELAY_WS_URL, APP_VERSION, RTC_ENABLED } from '@/lib/env';
+import { getBrowserIceConfig } from '@/lib/peer/ice-config';
+import { closeWebPeerSession, getWebPeerSession, startWebPeerSession } from '@/lib/peer/session';
 
 // ===== WebSocket 管理器 =====
 export class WebSocketManager {
@@ -117,6 +120,28 @@ export class WebSocketManager {
       this.store.getState().setWsInstance(this.ws);
       // 断线前未完成的可续传上传：连接就绪后立即向 Host 查询已写入位置
       this.store.getState().resumePendingUploads();
+      // RTC 默认关闭；开启后每个 WS 会话建立一条 rb-file-v1 DataChannel，
+      // 下载/上传按能力协商结果决定是否使用 P2P。
+      if (RTC_ENABLED) {
+        const sessionId = this.store.getState().sessionId;
+        const ws = this.ws;
+        if (sessionId && ws) {
+          startWebPeerSession({
+            sessionId,
+            clientId: getOrCreateClientId(),
+            iceConfig: getBrowserIceConfig(),
+            sendSignal: (payload) => {
+              this.send({ type: WSMessageType.RTC_SIGNAL, payload, sessionId });
+            },
+            sendControl: (message) => {
+              if (ws.readyState !== WebSocket.OPEN) return false;
+              this.send(message);
+              return true;
+            },
+            onError: (err) => logger.warn('P2P 会话错误:', err),
+          });
+        }
+      }
     };
 
     this.ws.onmessage = (event) => {
@@ -135,6 +160,7 @@ export class WebSocketManager {
 
     this.ws.onclose = (event) => {
       logger.info('WebSocket 连接关闭:', event.code, event.reason);
+      closeWebPeerSession('ws closed');
       this.store.getState().setConnectionStatus('disconnected');
       this.store.getState().setWsInstance(null);
 
@@ -166,7 +192,14 @@ export class WebSocketManager {
   }
 
   private handleMessage(message: WSMessage): void {
+    // P2P 控制消息先交给当前会话的传输客户端（下载完成/上传 ACK 等）；
+    // 常规 RESP_UPLOAD_* 仍由下方 switch 更新 UI 状态，两者互不排斥。
+    getWebPeerSession()?.handleControlMessage(message);
+
     switch (message.type) {
+      case WSMessageType.RTC_SIGNAL:
+        getWebPeerSession()?.handleSignal(message.payload as RtcSignalPayload);
+        break;
       case WSMessageType.PING:
         this.send({ ...message, type: WSMessageType.PONG });
         break;
@@ -262,6 +295,7 @@ export class WebSocketManager {
         break;
 
       case WSMessageType.SESSION_REVOKED:
+        closeWebPeerSession('session revoked');
         this.terminateSession('revoked', '会话已被主机吊销');
         break;
 
@@ -352,6 +386,7 @@ export class WebSocketManager {
   // reason 通过 query 传给首页，刷新后提示也不丢
   private terminateSession(reason: 'revoked' | 'expired', description: string): void {
     this.stopped = true;
+    closeWebPeerSession(`session ${reason}`);
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -393,6 +428,7 @@ export class WebSocketManager {
 
   disconnect(): void {
     this.stopped = true;
+    closeWebPeerSession('user disconnected');
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

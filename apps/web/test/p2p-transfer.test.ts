@@ -98,7 +98,7 @@ describe('P2pTransferClient', () => {
     });
 
     const result = await resultPromise;
-    expect(Array.from(result.data)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(Array.from(result.data ?? [])).toEqual([1, 2, 3, 4, 5, 6]);
     expect(result.totalBytes).toBe(6);
   });
 
@@ -186,7 +186,7 @@ describe('P2pTransferClient', () => {
     await expect(uploadPromise).resolves.toBeUndefined();
   });
 
-  it('cancels upload on timeout', async () => {
+  it('does not cancel the host upload on session timeout (fallback keeps resume point)', async () => {
     const channel = new FakeRTCDataChannel();
     const { client, controls } = createClient(channel, { controlTimeoutMs: 50 });
     const uploadPromise = client.upload({
@@ -206,7 +206,8 @@ describe('P2pTransferClient', () => {
     }));
 
     await expect(uploadPromise).rejects.toThrow();
-    expect(controls.some((m) => m.type === WSMessageType.CMD_P2P_TRANSFER_CANCEL)).toBe(true);
+    // 通道/超时失败不得发送 CANCEL：Host 需要保留临时文件等 CMD_P2P_UPLOAD_STOP
+    expect(controls.some((m) => m.type === WSMessageType.CMD_P2P_TRANSFER_CANCEL)).toBe(false);
   });
 
   it('rejects when the data channel is not open', async () => {
@@ -214,5 +215,112 @@ describe('P2pTransferClient', () => {
     channel.readyState = 'closed';
     const { client } = createClient(channel);
     await expect(client.download({ transferId: 't-4', token: 't' })).rejects.toThrow('P2P 数据通道尚未建立');
+  });
+
+  it('streams download frames into a write sink without buffering them', async () => {
+    const channel = new FakeRTCDataChannel();
+    const { client, controls } = createClient(channel);
+    const written: number[] = [];
+
+    const resultPromise = client.download({
+      transferId: 't-sink',
+      p2pHandle: 'h-1',
+      write: (chunk) => { written.push(...chunk); },
+    });
+    expect(controls[0]).toMatchObject({
+      type: WSMessageType.CMD_P2P_TRANSFER_START,
+      payload: { transferId: 't-sink', p2pHandle: 'h-1' },
+    });
+
+    channel.emit('message', {
+      data: encodeP2pFrame({
+        kind: 'download',
+        transferId: 't-sink',
+        seq: 0,
+        eof: false,
+        data: new Uint8Array([1, 2, 3]),
+        meta: {
+          totalSize: 6,
+          rangeStart: 0,
+          rangeEnd: 5,
+          contentType: 'application/octet-stream',
+          fileName: 'a.bin',
+        },
+      }).buffer,
+    });
+    channel.emit('message', {
+      data: encodeP2pFrame({
+        kind: 'download',
+        transferId: 't-sink',
+        seq: 1,
+        eof: true,
+        data: new Uint8Array([4, 5, 6]),
+      }).buffer,
+    });
+    client.handleControlMessage(control(WSMessageType.RESP_P2P_TRANSFER_COMPLETE, {
+      transferId: 't-sink',
+      mode: 'download',
+      totalBytes: 3,
+    }));
+
+    const result = await resultPromise;
+    expect(result.data).toBeUndefined();
+    expect(result.bytesWritten).toBe(6);
+    expect(written).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it('rejects a p2p download whose etag differs from the authorization', async () => {
+    const channel = new FakeRTCDataChannel();
+    const { client } = createClient(channel);
+    const resultPromise = client.download({
+      transferId: 't-etag',
+      p2pHandle: 'h-1',
+      expectedEtag: '"old"',
+    });
+
+    channel.emit('message', {
+      data: encodeP2pFrame({
+        kind: 'download',
+        transferId: 't-etag',
+        seq: 0,
+        eof: true,
+        data: new Uint8Array([1]),
+        meta: {
+          totalSize: 1,
+          rangeStart: 0,
+          rangeEnd: 0,
+          contentType: 'text/plain',
+          fileName: 'a.txt',
+          etag: '"new"',
+        },
+      }).buffer,
+    });
+
+    await expect(resultPromise).rejects.toThrow('ETag');
+  });
+
+  it('requests CMD_P2P_UPLOAD_STOP and returns the host-confirmed offset', async () => {
+    const channel = new FakeRTCDataChannel();
+    const { client, controls } = createClient(channel);
+
+    const stoppedPromise = client.stopUpload('u-stop');
+    expect(controls[0]).toMatchObject({
+      type: WSMessageType.CMD_P2P_UPLOAD_STOP,
+      payload: { transferId: 'u-stop', clientId: 'client-1', sessionId: 'session-1' },
+    });
+    client.handleControlMessage(control(WSMessageType.RESP_P2P_UPLOAD_STOPPED, {
+      transferId: 'u-stop',
+      status: 'paused',
+      receivedBytes: 1024,
+      nextSeq: 4,
+      totalSize: 4096,
+    }));
+
+    await expect(stoppedPromise).resolves.toMatchObject({
+      status: 'paused',
+      receivedBytes: 1024,
+      nextSeq: 4,
+      totalSize: 4096,
+    });
   });
 });

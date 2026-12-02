@@ -1,24 +1,30 @@
 /**
- * Browser P2P 单文件传输客户端（M4 纵向切片）
+ * Browser P2P 单文件传输客户端
  *
- * - 控制消息（授权/进度/完成/取消）走现有 Relay WebSocket；
+ * - 控制消息（授权/进度/完成/取消/停止）走现有 Relay WebSocket；
  * - 文件字节走 rb-file-v1 DataChannel（P2pFrame codec）；
- * - 下载按 eof 帧 + RESP_P2P_TRANSFER_COMPLETE 双条件收尾，校验 seq/总字节；
+ * - 下载按 eof 帧 + RESP_P2P_TRANSFER_COMPLETE 双条件收尾，校验 seq/总字节/ETag；
+ * - 下载可流式写入 DownloadSink（不把整份文件放进内存），无 sink 时保留
+ *   Blob 累积路径（E2E/小文件），累积有硬上限；
  * - 上传复用 UPLOAD_START 元数据，逐块流式发送并等待 RESP_UPLOAD_ACK；
- * - 下载累积有硬上限（M4 Blob 路径，流式磁盘 sink 在 M5）。
+ * - 上传失败不自动取消：调用方用 CMD_P2P_UPLOAD_STOP 拿到 Host 确认 offset，
+ *   再经 WS 续传；只有用户取消才发送 CMD_P2P_TRANSFER_CANCEL。
  */
 import {
   WSMessageType,
   decodeP2pFrame,
   encodeP2pFrame,
   type P2pFrameMeta,
+  type RespP2pUploadStoppedPayload,
   type UploadStartPayload,
   type WSMessage,
 } from '@remotebridge/shared';
 import { DataChannelTransport } from './data-channel-transport';
 
 const DEFAULT_CONTROL_TIMEOUT_MS = 30_000;
+const DEFAULT_IDLE_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
+const DEFAULT_MAX_WRITE_QUEUE_BYTES = 8 * 1024 * 1024;
 const CHUNK_SIZE = 256 * 1024;
 const FRAME_HEADROOM = 2048;
 
@@ -36,8 +42,49 @@ export interface P2pTransferClientOptions {
   getDataChannel: () => RTCDataChannel | null;
   maxMessageSize?: number;
   maxDownloadBytes?: number;
+  maxWriteQueueBytes?: number;
   controlTimeoutMs?: number;
+  /** 首帧/帧间空闲超时：超过后放弃 P2P，由上层回退 WS */
+  idleTimeoutMs?: number;
   onProgress?: (info: P2pProgressInfo) => void;
+}
+
+export interface P2pDownloadParams {
+  transferId: string;
+  /** 二选一：旧脚本/内部调用可直接给 token；UI 使用一次性 p2pHandle */
+  token?: string;
+  p2pHandle?: string;
+  rangeStart?: number;
+  rangeEnd?: number;
+  /** RESP_DOWNLOAD_READY 下发的强 ETag；P2P 首帧不一致时不得拼接 */
+  expectedEtag?: string;
+  /** 完整文件大小（用于进度与身份校验） */
+  expectedSize?: number;
+  signal?: AbortSignal;
+  /** 流式数据接收器；返回 Promise 时按序等待写入完成（有界队列） */
+  write?: (chunk: Uint8Array) => Promise<void> | void;
+}
+
+export interface P2pDownloadResult {
+  /** 未提供 write 时的累积结果（兼容 E2E / 小文件） */
+  data?: Uint8Array;
+  totalBytes: number;
+  bytesWritten: number;
+  meta?: P2pFrameMeta;
+  etag?: string;
+}
+
+export type P2pUploadPhase = 'start' | 'streaming' | 'finalizing';
+
+export class P2pTransferError extends Error {
+  constructor(
+    message: string,
+    readonly phase: P2pUploadPhase | 'download' = 'streaming',
+    readonly reason: 'start_rejected' | 'channel' | 'timeout' | 'aborted' | 'protocol' = 'channel',
+  ) {
+    super(message);
+    this.name = 'P2pTransferError';
+  }
 }
 
 interface ControlWaiter {
@@ -58,7 +105,15 @@ interface DownloadState {
   eof: boolean;
   complete: boolean;
   rejected: boolean;
-  resolve: (result: { data: Uint8Array; totalBytes: number }) => void;
+  resolving: boolean;
+  /** true = 数据直接写入 sink，不保留 chunks */
+  streaming: boolean;
+  /** write 模式：已成功写入 sink 的字节数 */
+  writtenBytes: number;
+  queuedBytes: number;
+  writeChain: Promise<void>;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  resolve: (result: P2pDownloadResult) => void;
   reject: (error: Error) => void;
 }
 
@@ -70,6 +125,11 @@ export class P2pTransferClient {
 
   constructor(options: P2pTransferClientOptions) {
     this.options = options;
+  }
+
+  /** 下载管理器按 transfer 注册进度回调（同一个 client 被多个传输复用） */
+  setProgressHandler(handler: ((info: P2pProgressInfo) => void) | undefined): void {
+    this.options.onProgress = handler;
   }
 
   /**
@@ -110,22 +170,18 @@ export class P2pTransferClient {
     return handled;
   }
 
-  async download(params: {
-    transferId: string;
-    token: string;
-    rangeStart?: number;
-    rangeEnd?: number;
-    signal?: AbortSignal;
-  }): Promise<{ data: Uint8Array; totalBytes: number }> {
+  async download(params: P2pDownloadParams): Promise<P2pDownloadResult> {
     const channel = this.requireChannel();
     const transport = new DataChannelTransport(channel, {
       sessionId: this.options.sessionId,
       maxMessageSize: this.options.maxMessageSize,
     });
     const maxBytes = this.options.maxDownloadBytes ?? DEFAULT_MAX_DOWNLOAD_BYTES;
+    const maxQueue = this.options.maxWriteQueueBytes ?? DEFAULT_MAX_WRITE_QUEUE_BYTES;
+    const idleMs = this.options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
 
     let download!: DownloadState;
-    const result = new Promise<{ data: Uint8Array; totalBytes: number }>((resolve, reject) => {
+    const result = new Promise<P2pDownloadResult>((resolve, reject) => {
       download = {
         transferId: params.transferId,
         chunks: [],
@@ -135,15 +191,27 @@ export class P2pTransferClient {
         eof: false,
         complete: false,
         rejected: false,
+        resolving: false,
+        streaming: params.write !== undefined,
+        writtenBytes: 0,
+        queuedBytes: 0,
+        writeChain: Promise.resolve(),
+        idleTimer: null,
         resolve,
         reject,
       };
     });
     this.downloads.set(params.transferId, download);
 
+    const armIdle = () => {
+      if (download.idleTimer) clearTimeout(download.idleTimer);
+      download.idleTimer = setTimeout(() => {
+        this.rejectDownload(download, new P2pTransferError('P2P 下载超时', 'download', 'timeout'));
+      }, idleMs);
+    };
+
     const onAbort = () => {
-      this.cancel(params.transferId, 'user_cancel');
-      this.rejectDownload(download, new Error('下载已取消'));
+      this.rejectDownload(download, new P2pTransferError('下载已取消', 'download', 'aborted'), 'user_cancel');
     };
     params.signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -153,31 +221,83 @@ export class P2pTransferClient {
       try {
         frame = decodeP2pFrame(raw);
       } catch (err) {
-        this.rejectDownload(download, err instanceof Error ? err : new Error('P2P 帧解码失败'));
+        this.rejectDownload(download, err instanceof Error ? err : new P2pTransferError('P2P 帧解码失败', 'download', 'protocol'));
         return;
       }
       if (frame.transferId !== params.transferId || frame.kind !== 'download') return;
+      armIdle();
       if (frame.seq !== download.expectedSeq) {
-        this.rejectDownload(download, new Error(`P2P 下载序号不连续: expected=${download.expectedSeq}, got=${frame.seq}`));
+        this.rejectDownload(download, new P2pTransferError(
+          `P2P 下载序号不连续: expected=${download.expectedSeq}, got=${frame.seq}`,
+          'download',
+          'protocol',
+        ));
         return;
       }
       if (frame.seq === 0) {
         if (!frame.meta) {
-          this.rejectDownload(download, new Error('P2P 下载首帧缺少元数据'));
+          this.rejectDownload(download, new P2pTransferError('P2P 下载首帧缺少元数据', 'download', 'protocol'));
           return;
         }
         download.meta = frame.meta;
+        if (
+          params.expectedEtag !== undefined &&
+          frame.meta.etag !== undefined &&
+          params.expectedEtag !== frame.meta.etag
+        ) {
+          this.rejectDownload(download, new P2pTransferError(
+            'P2P 下载文件与授权时不一致（ETag 已变化）',
+            'download',
+            'protocol',
+          ));
+          return;
+        }
+        if (
+          params.expectedSize !== undefined &&
+          params.expectedSize > 0 &&
+          frame.meta.totalSize !== params.expectedSize
+        ) {
+          this.rejectDownload(download, new P2pTransferError(
+            'P2P 下载文件大小与授权时不一致',
+            'download',
+            'protocol',
+          ));
+          return;
+        }
       }
       if (!download.meta) {
-        this.rejectDownload(download, new Error('P2P 下载缺少元数据'));
+        this.rejectDownload(download, new P2pTransferError('P2P 下载缺少元数据', 'download', 'protocol'));
         return;
       }
       download.receivedBytes += frame.data.byteLength;
-      if (download.receivedBytes > maxBytes) {
-        this.rejectDownload(download, new Error('P2P 下载超过内存上限'));
-        return;
+
+      if (params.write) {
+        if (download.queuedBytes + frame.data.byteLength > maxQueue) {
+          this.rejectDownload(download, new P2pTransferError('P2P 接收缓冲超过上限', 'download', 'protocol'));
+          return;
+        }
+        const chunk = frame.data;
+        download.queuedBytes += chunk.byteLength;
+        download.writeChain = download.writeChain
+          .then(() => params.write!(chunk))
+          .then(() => {
+            download.queuedBytes -= chunk.byteLength;
+            download.writtenBytes += chunk.byteLength;
+          })
+          .catch((err) => {
+            this.rejectDownload(
+              download,
+              err instanceof Error ? err : new P2pTransferError('写入下载文件失败', 'download', 'channel'),
+            );
+          });
+      } else {
+        if (download.receivedBytes > maxBytes) {
+          this.rejectDownload(download, new P2pTransferError('P2P 下载超过内存上限', 'download', 'protocol'));
+          return;
+        }
+        download.chunks.push(frame.data);
       }
-      download.chunks.push(frame.data);
+
       download.expectedSeq += 1;
       if (frame.eof) {
         download.eof = true;
@@ -185,7 +305,7 @@ export class P2pTransferClient {
           ? 0
           : download.meta.rangeEnd - download.meta.rangeStart + 1;
         if (download.receivedBytes !== expectedBytes) {
-          this.rejectDownload(download, new Error('P2P 下载字节数与声明不一致'));
+          this.rejectDownload(download, new P2pTransferError('P2P 下载字节数与声明不一致', 'download', 'protocol'));
           return;
         }
       }
@@ -193,12 +313,14 @@ export class P2pTransferClient {
     });
 
     try {
+      armIdle();
       this.options.sendControl({
         type: WSMessageType.CMD_P2P_TRANSFER_START,
         payload: {
           transferId: params.transferId,
           mode: 'download',
-          token: params.token,
+          ...(params.p2pHandle !== undefined ? { p2pHandle: params.p2pHandle } : {}),
+          ...(params.token !== undefined ? { token: params.token } : {}),
           ...(params.rangeStart !== undefined ? { rangeStart: params.rangeStart } : {}),
           ...(params.rangeEnd !== undefined ? { rangeEnd: params.rangeEnd } : {}),
           clientId: this.options.clientId,
@@ -208,11 +330,14 @@ export class P2pTransferClient {
         sessionId: this.options.sessionId,
       });
 
-      return await withTimeout(result, this.options.controlTimeoutMs ?? DEFAULT_CONTROL_TIMEOUT_MS, 'P2P 下载超时');
+      // 整体完成时间不设上限：大文件可能传输数分钟。
+      // 失败回退由首帧/帧间 idle 超时驱动。
+      return await result;
     } catch (err) {
-      this.rejectDownload(download, err instanceof Error ? err : new Error('P2P 下载失败'));
+      this.rejectDownload(download, err instanceof Error ? err : new P2pTransferError('P2P 下载失败', 'download'));
       throw err;
     } finally {
+      if (download.idleTimer) clearTimeout(download.idleTimer);
       unsubscribe();
       await transport.close('download finished');
       this.downloads.delete(params.transferId);
@@ -234,11 +359,18 @@ export class P2pTransferClient {
     const timeoutMs = this.options.controlTimeoutMs ?? DEFAULT_CONTROL_TIMEOUT_MS;
     const transferId = params.transferId;
     this.uploads.add(transferId);
+    let phase: P2pUploadPhase = 'start';
 
     try {
+      // ACCEPTED 与任何终态错误共用同一个 waiter，避免拒绝时干等超时
       const accepted = this.waitForControl(
-        (msg) => msg.type === WSMessageType.RESP_P2P_TRANSFER_ACCEPTED
-          && (msg.payload as any)?.transferId === transferId,
+        (msg) => {
+          const payload = msg.payload as any;
+          if (payload?.transferId !== transferId && payload?.uploadId !== transferId) return false;
+          return msg.type === WSMessageType.RESP_P2P_TRANSFER_ACCEPTED
+            || msg.type === WSMessageType.RESP_UPLOAD_ERROR
+            || msg.type === WSMessageType.RESP_P2P_TRANSFER_ERROR;
+        },
         timeoutMs,
         params.signal,
       );
@@ -254,6 +386,9 @@ export class P2pTransferClient {
         timeoutMs,
         params.signal,
       );
+      // completion waiter 可能先于 accepted 命中终态错误；吞掉它的 rejection，
+      // 由 acceptedOrError 统一抛出
+      completion.catch(() => {});
 
       this.options.sendControl({
         type: WSMessageType.CMD_P2P_TRANSFER_START,
@@ -268,7 +403,16 @@ export class P2pTransferClient {
         sessionId: this.options.sessionId,
       });
 
-      await accepted;
+      const first = await accepted;
+      if (first.type !== WSMessageType.RESP_P2P_TRANSFER_ACCEPTED) {
+        const payload = first.payload as any;
+        throw new P2pTransferError(
+          payload?.message || 'P2P 上传被拒绝',
+          'start',
+          'start_rejected',
+        );
+      }
+      phase = 'streaming';
 
       const chunkSize = Math.max(
         1024,
@@ -279,7 +423,7 @@ export class P2pTransferClient {
       while (offset < params.file.size) {
         if (params.signal?.aborted) {
           this.cancel(transferId, 'user_cancel');
-          throw new Error('上传已取消');
+          throw new P2pTransferError('上传已取消', phase, 'aborted');
         }
         const slice = params.file.slice(offset, Math.min(offset + chunkSize, params.file.size));
         const data = new Uint8Array(await slice.arrayBuffer());
@@ -304,18 +448,55 @@ export class P2pTransferClient {
         }), params.signal);
       }
 
+      phase = 'finalizing';
       const done = await completion;
       const payload = done.payload as any;
       if (done.type === WSMessageType.RESP_UPLOAD_ERROR || done.type === WSMessageType.RESP_P2P_TRANSFER_ERROR) {
-        throw new Error(payload?.message || 'P2P 上传失败');
+        throw new P2pTransferError(payload?.message || 'P2P 上传失败', phase, 'channel');
       }
     } catch (err) {
-      this.cancel(transferId, params.signal?.aborted ? 'user_cancel' : 'timeout');
-      throw err;
+      // 用户取消才终止 Host 上传；通道/超时失败保留 Host 侧续传点
+      if (params.signal?.aborted) {
+        this.cancel(transferId, 'user_cancel');
+      }
+      if (err instanceof P2pTransferError) throw err;
+      throw new P2pTransferError(
+        err instanceof Error ? err.message : 'P2P 上传失败',
+        params.signal?.aborted ? 'streaming' : (err as any)?.phase ?? phase,
+        params.signal?.aborted ? 'aborted' : 'channel',
+      );
     } finally {
       this.uploads.delete(transferId);
       await transport.close('upload finished');
     }
+  }
+
+  /**
+   * 请求 Host 暂停上传并返回磁盘已确认的续传点。通道失败后的 WS 回退入口。
+   */
+  async stopUpload(
+    transferId: string,
+    signal?: AbortSignal,
+  ): Promise<RespP2pUploadStoppedPayload> {
+    const timeoutMs = this.options.controlTimeoutMs ?? DEFAULT_CONTROL_TIMEOUT_MS;
+    const stopped = this.waitForControl(
+      (msg) => msg.type === WSMessageType.RESP_P2P_UPLOAD_STOPPED
+        && (msg.payload as any)?.transferId === transferId,
+      timeoutMs,
+      signal,
+    );
+    this.options.sendControl({
+      type: WSMessageType.CMD_P2P_UPLOAD_STOP,
+      payload: {
+        transferId,
+        clientId: this.options.clientId,
+        sessionId: this.options.sessionId,
+      },
+      timestamp: Date.now(),
+      sessionId: this.options.sessionId,
+    });
+    const message = await stopped;
+    return message.payload as RespP2pUploadStoppedPayload;
   }
 
   private applyDownloadControl(state: DownloadState, message: WSMessage): boolean {
@@ -334,7 +515,7 @@ export class P2pTransferClient {
         this.maybeResolveDownload(state);
         return true;
       case WSMessageType.RESP_P2P_TRANSFER_ERROR:
-        this.rejectDownload(state, new Error(payload?.message || 'P2P 下载失败'));
+        this.rejectDownload(state, new P2pTransferError(payload?.message || 'P2P 下载失败', 'download', 'channel'));
         return true;
       default:
         return false;
@@ -342,22 +523,50 @@ export class P2pTransferClient {
   }
 
   private maybeResolveDownload(state: DownloadState): void {
-    if (state.rejected || !state.eof || !state.complete) return;
-    const totalLength = state.chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
-    const data = new Uint8Array(totalLength);
-    let offset = 0;
-    for (const chunk of state.chunks) {
-      data.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    state.rejected = true;
-    state.resolve({ data, totalBytes: totalLength });
+    if (state.rejected || state.resolving || !state.eof || !state.complete) return;
+    state.resolving = true;
+    void this.finishDownload(state);
   }
 
-  private rejectDownload(state: DownloadState, error: Error): void {
+  private async finishDownload(state: DownloadState): Promise<void> {
+    try {
+      await state.writeChain;
+    } catch {
+      // writeChain 内的错误已通过 rejectDownload 处理
+    }
+    if (state.rejected) return;
+    if (state.idleTimer) clearTimeout(state.idleTimer);
+    state.rejected = true;
+
+    let data: Uint8Array | undefined;
+    if (!state.streaming) {
+      const totalLength = state.chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+      data = new Uint8Array(totalLength);
+      let offset = 0;
+      for (const chunk of state.chunks) {
+        data.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+    }
+    state.resolve({
+      ...(data ? { data } : {}),
+      totalBytes: state.receivedBytes,
+      bytesWritten: state.streaming ? state.writtenBytes : state.receivedBytes,
+      ...(state.meta ? { meta: state.meta } : {}),
+      ...(state.meta?.etag ? { etag: state.meta.etag } : {}),
+    });
+  }
+
+  private rejectDownload(
+    state: DownloadState,
+    error: Error,
+    cancelReason: 'timeout' | 'user_cancel' | 'client_disconnect' = 'timeout',
+  ): void {
     if (state.rejected) return;
     state.rejected = true;
-    this.cancel(state.transferId, 'timeout');
+    if (state.idleTimer) clearTimeout(state.idleTimer);
+    // 已有部分数据时也要取消 Host 侧读取；上层会从 sink 已写入字节处回退
+    this.cancel(state.transferId, cancelReason);
     state.reject(error);
   }
 
@@ -382,7 +591,7 @@ export class P2pTransferClient {
   ): Promise<WSMessage> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
-        reject(new Error('传输已取消'));
+        reject(new P2pTransferError('传输已取消', 'streaming', 'aborted'));
         return;
       }
       const waiter: ControlWaiter = {
@@ -391,13 +600,13 @@ export class P2pTransferClient {
         reject,
         timer: setTimeout(() => {
           this.finishWaiter(waiter);
-          reject(new Error('等待控制消息超时'));
+          reject(new P2pTransferError('等待控制消息超时', 'streaming', 'timeout'));
         }, timeoutMs),
         signal,
       };
       const onAbort = () => {
         this.finishWaiter(waiter);
-        reject(new Error('传输已取消'));
+        reject(new P2pTransferError('传输已取消', 'streaming', 'aborted'));
       };
       waiter.onAbort = onAbort;
       signal?.addEventListener('abort', onAbort, { once: true });
@@ -420,12 +629,3 @@ export class P2pTransferClient {
   }
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), ms);
-    promise.then(
-      (value) => { clearTimeout(timer); resolve(value); },
-      (err) => { clearTimeout(timer); reject(err); },
-    );
-  });
-}
