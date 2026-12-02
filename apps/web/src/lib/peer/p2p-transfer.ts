@@ -215,6 +215,17 @@ export class P2pTransferClient {
     };
     params.signal?.addEventListener('abort', onAbort, { once: true });
 
+    // 通道在中途关闭：立即失败并交给 Source Router 从已写入字节回退 HTTP，
+    // 不等到 idle/control 超时。
+    const unsubscribeClose = transport.onClose((err) => {
+      if (download.rejected || download.eof || download.complete) return;
+      this.rejectDownload(download, new P2pTransferError(
+        err?.message || 'P2P 数据通道已关闭',
+        'download',
+        'channel',
+      ));
+    });
+
     const unsubscribe = transport.onFrame((raw) => {
       if (download.rejected) return;
       let frame;
@@ -339,6 +350,7 @@ export class P2pTransferClient {
     } finally {
       if (download.idleTimer) clearTimeout(download.idleTimer);
       unsubscribe();
+      unsubscribeClose();
       await transport.close('download finished');
       this.downloads.delete(params.transferId);
       params.signal?.removeEventListener('abort', onAbort);
@@ -360,6 +372,13 @@ export class P2pTransferClient {
     const transferId = params.transferId;
     this.uploads.add(transferId);
     let phase: P2pUploadPhase = 'start';
+
+    // 通道关闭时不再干等控制超时：调用方会立即走 CMD_P2P_UPLOAD_STOP 取 offset
+    let rejectOnClose: ((error: Error) => void) | null = null;
+    const closed = new Promise<never>((_, reject) => { rejectOnClose = reject; });
+    const unsubscribeClose = transport.onClose((err) => {
+      rejectOnClose?.(new P2pTransferError(err?.message || 'P2P 数据通道已关闭', phase, 'channel'));
+    });
 
     try {
       // ACCEPTED 与任何终态错误共用同一个 waiter，避免拒绝时干等超时
@@ -449,7 +468,7 @@ export class P2pTransferClient {
       }
 
       phase = 'finalizing';
-      const done = await completion;
+      const done = await Promise.race([completion, closed]);
       const payload = done.payload as any;
       if (done.type === WSMessageType.RESP_UPLOAD_ERROR || done.type === WSMessageType.RESP_P2P_TRANSFER_ERROR) {
         throw new P2pTransferError(payload?.message || 'P2P 上传失败', phase, 'channel');
@@ -467,6 +486,7 @@ export class P2pTransferClient {
       );
     } finally {
       this.uploads.delete(transferId);
+      unsubscribeClose();
       await transport.close('upload finished');
     }
   }
