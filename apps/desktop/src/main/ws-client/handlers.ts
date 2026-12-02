@@ -19,6 +19,7 @@ import type {
 } from '@remotebridge/shared';
 import { BrowserWindow, Notification } from 'electron';
 import { getRelayClient } from './client';
+import { closeWriteStream, writeChunkToStream } from '../transfer/upload-writer';
 import { db } from '../db/client';
 import { config, getDefaultUploadPaths } from '../config/store';
 import path from 'path';
@@ -60,7 +61,7 @@ const uploadTransfers = new Map<string, UploadTransferV2>();
 // 前者的 writeStream/超时 timer 成为孤儿。此集合在查重后同步占位，set 成功或
 // 初始化失败后移除，把查重与登记之间的窗口闭合为同步区间。
 const pendingUploadStarts = new Set<string>();
-// 每个 transfer 的二进制分块处理链（见 onBinary 注册处）：writeUploadChunk 在
+// 每个 transfer 的二进制分块处理链（见 onBinary 注册处）：writeTransferChunk 在
 // 背压 drain 时最长等待 5s，并发处理会让后续帧被当作乱序全部丢弃
 const chunkQueues = new Map<string, Promise<void>>();
 
@@ -73,6 +74,30 @@ const UPLOAD_PART_PREFIX = '.rb-upload-';
 const UPLOAD_PART_SUFFIX = '.part';
 const UPLOAD_SIDECAR_SUFFIX = '.json';
 const SHA256_HEX = /^[0-9a-f]{64}$/i;
+
+// 写入/关闭临时文件的底层逻辑在 transfer/upload-writer.ts（Legacy WS 与未来
+// DataChannel 共用）。这里保留 transfer 状态更新语义。
+async function writeTransferChunk(
+  transfer: UploadTransferV2,
+  chunk: Buffer,
+): Promise<void> {
+  const stream = transfer.writeStream;
+  if (!stream || stream.destroyed) {
+    throw new Error('上传写入流不可用');
+  }
+  await writeChunkToStream(stream, chunk);
+}
+
+async function closeTransferWriteStream(
+  transfer: UploadTransferV2,
+): Promise<void> {
+  const stream = transfer.writeStream;
+  if (!stream || stream.destroyed) {
+    return;
+  }
+  await closeWriteStream(stream);
+  transfer.writeStream = null;
+}
 
 /**
  * 清理异常退出遗留的上传临时文件：
@@ -362,110 +387,6 @@ async function getUniqueSavePathV2(dir: string, fileName: string): Promise<strin
   }
 }
 
-// P1-01: Write chunk with backpressure — waits for 'drain' if kernel buffer is full
-async function writeUploadChunk(
-  transfer: UploadTransferV2,
-  chunk: Buffer,
-): Promise<void> {
-  const ws = transfer.writeStream;
-  if (!ws || ws.destroyed) {
-    throw new Error('上传写入流不可用');
-  }
-  if (!ws.write(chunk)) {
-    // Backpressure: wait for drain, but don't let it block forever
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-
-      const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          cleanup();
-          resolve(); // proceed even if drain times out
-        }
-      }, 5000);
-
-      const cleanup = () => {
-        clearTimeout(timer);
-        ws.removeListener('drain', onDrain);
-        ws.removeListener('error', onError);
-        ws.removeListener('close', onClose);
-      };
-
-      const onDrain = () => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve();
-      };
-
-      const onError = (err: Error) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(err);
-      };
-
-      const onClose = () => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(); // stream closed, proceed
-      };
-
-      ws.once('drain', onDrain);
-      ws.once('error', onError);
-      ws.once('close', onClose);
-    });
-  }
-}
-
-// P1-03: Close write stream and wait for OS handle release before rename
-async function closeUploadWriteStream(
-  transfer: UploadTransferV2,
-): Promise<void> {
-  const ws = transfer.writeStream;
-  if (!ws || ws.destroyed) {
-    return;
-  }
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        cleanup();
-        reject(new Error('关闭上传写入流超时'));
-      }
-    }, 30000);
-
-    const cleanup = () => {
-      clearTimeout(timer);
-      ws.removeListener('error', onError);
-      ws.removeListener('close', onClose);
-    };
-
-    const onError = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(err);
-    };
-
-    const onClose = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve();
-    };
-
-    ws.once('error', onError);
-    ws.once('close', onClose);
-
-    ws.end();
-  });
-
-  transfer.writeStream = null;
-}
 
 // Unified abort: destroy stream, cleanup temp, remove from map, notify peer
 async function abortUploadTransfer(
@@ -613,7 +534,7 @@ async function pauseUpload(uploadId: string): Promise<void> {
   uploadTransfers.delete(uploadId);
 
   try {
-    await closeUploadWriteStream(transfer);
+    await closeTransferWriteStream(transfer);
   } catch (err) {
     log.warn(`暂停上传时关闭写入流失败: ${uploadId}`, err);
   }
@@ -859,7 +780,7 @@ async function uploadFinalize(uploadId: string): Promise<void> {
 
   try {
     // P1-03: Close stream and wait for OS handle release before rename
-    await closeUploadWriteStream(transfer);
+    await closeTransferWriteStream(transfer);
 
     // SEC-H1: actual byte count check (final guard)
     if (transfer.actualBytes > MAX_FILE_BYTES) {
@@ -1024,7 +945,7 @@ async function uploadFinalize(uploadId: string): Promise<void> {
     // Ensure map entry is removed on failure; 若提交阶段数据仍完整保留在临时文件，
     // 不要删除它（preserveTemp），否则覆盖失败会同时丢掉旧文件与新数据
     uploadTransfers.delete(uploadId);
-    // closeUploadWriteStream 超时抛错时流仍开着：Windows 上句柄未释放会使
+    // closeTransferWriteStream 超时抛错时流仍开着：Windows 上句柄未释放会使
     // 下面的 unlink 失败、临时文件滞留；先销毁流再清理
     transfer.writeStream?.destroy();
     if (err?.preserveTemp) {
@@ -1484,7 +1405,7 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
       }
 
       // Write chunk to temp file with backpressure handling
-      await writeUploadChunk(transfer, chunkData);
+      await writeTransferChunk(transfer, chunkData);
       // 摘要只覆盖真正写入磁盘、且按序到达的字节
       transfer.hasher?.update(chunkData);
       transfer.actualBytes += chunkData.length;
