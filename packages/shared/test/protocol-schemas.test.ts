@@ -424,6 +424,14 @@ describe('validator registry — every message type validates a sample', () => {
       totalSize: 2,
     }],
     [WSMessageType.HOST_DIRS_UPDATED, { timestamp: 1 }],
+    [WSMessageType.RTC_SIGNAL, {
+      version: 1,
+      kind: 'offer',
+      sessionId: 's1',
+      signalId: 'sig-1',
+      description: { type: 'offer', sdp: 'v=0' },
+      sentAt: 1,
+    }],
     [WSMessageType.ERROR, { code: 'E', message: 'failed' }],
     [WSMessageType.ACK, { message: 'ok', type: 'client' }],
   ];
