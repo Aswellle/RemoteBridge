@@ -6,7 +6,7 @@ import { verifyHostTokenActive } from '../utils/host-token-check';
 import { db, isSessionRevoked } from '../db/client';
 import { sessions, messages } from '../db/schema';
 import { eq } from 'drizzle-orm';
-import { WSMessage, WSMessageType, validateMessage } from '@remotebridge/shared';
+import { WSMessage, WSMessageType, validateMessage, type RtcSignalPayload } from '@remotebridge/shared';
 import {
   sendWSMessage,
   relayMessage,
@@ -36,6 +36,7 @@ import {
 import { resolvePendingRequest, rejectPendingRequestsForHost, rejectAllPendingRequests } from './pending-requests';
 import { connectionLimiter, type ConnectionLease } from './connection-limits';
 import { MessageTokenBucket } from './message-rate-limit';
+import { handleRtcSignal } from './rtc-signaling';
 
 // ===== 每连接消息写入限速（固定窗口） =====
 // 认证后的连接可高频灌 32KB 消息：90 天保留期内 messages 表无界增长，
@@ -451,6 +452,12 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
         timestamp: Date.now(),
       } as Partial<WSMessage>);
       break;
+
+    case WSMessageType.RTC_SIGNAL: {
+      // 信令只做 session-scoped 转发；目标由连接元数据推导，不进入持久化/中继路径
+      handleRtcSignal(socket, meta, message.payload as RtcSignalPayload);
+      break;
+    }
 
     case WSMessageType.MSG_TEXT: {
       // Host 连接的 meta 没有 sessionId（一个 Host 可对应多个会话），
