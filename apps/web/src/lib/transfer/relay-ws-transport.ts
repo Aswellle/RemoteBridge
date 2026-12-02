@@ -27,6 +27,11 @@ export interface RelayWsTransportOptions {
   highWater?: number;
   pollMs?: number;
   timeoutMs?: number;
+  /**
+   * 连接是否仍是当前活动控制通道。
+   * 重连后旧 socket 可能短暂保持 OPEN，靠该回调及时让等待退出。
+   */
+  isActive?: () => boolean;
   /** 测试注入 */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -39,6 +44,7 @@ export class RelayWsTransferTransport extends BaseTransferTransport {
   private readonly highWater: number;
   private readonly pollMs: number;
   private readonly timeoutMs: number;
+  private readonly isActive?: () => boolean;
   private readonly now?: () => number;
   private readonly sleep?: (ms: number) => Promise<void>;
 
@@ -75,6 +81,7 @@ export class RelayWsTransferTransport extends BaseTransferTransport {
     this.highWater = options.highWater ?? SEND_BUFFER_HIGH_WATER;
     this.pollMs = options.pollMs ?? SEND_BUFFER_POLL_MS;
     this.timeoutMs = options.timeoutMs ?? SEND_BUFFER_TIMEOUT_MS;
+    this.isActive = options.isActive;
     this.now = options.now;
     this.sleep = options.sleep;
 
@@ -89,7 +96,8 @@ export class RelayWsTransferTransport extends BaseTransferTransport {
   }
 
   isOpen(): boolean {
-    return !this.isClosed && this.socket.readyState === WebSocket.OPEN;
+    if (this.isClosed || this.socket.readyState !== WebSocket.OPEN) return false;
+    return this.isActive ? this.isActive() : true;
   }
 
   getBufferedAmount(): number {

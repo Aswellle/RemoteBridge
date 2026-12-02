@@ -9,11 +9,12 @@ import {
   UploadConflictPolicy,
   MAX_UPLOAD_FILE_BYTES,
   MessageType,
+  TransferTransportError,
 } from '@remotebridge/shared';
 import api from '@/lib/api';
 import { logger } from '@/lib/logger';
 import { clearRuntimeCaches } from '@/lib/pwa';
-import { waitForSendCapacity } from '@/lib/send-backpressure';
+import { RelayWsTransferTransport } from '@/lib/transfer/relay-ws-transport';
 import { getUploadCategoryForFile } from '@/lib/upload-options';
 import { FileTooLargeError, hashFileSha256 } from '@/lib/file-hash';
 import { requestUploadResume } from '@/lib/upload-negotiation';
@@ -283,13 +284,17 @@ function markUploadPaused(uploadId: string): void {
   });
 }
 
-function sendUploadFrame(
-  socket: WebSocket,
+/**
+ * 浏览器侧上传帧编码（浏览器没有 Buffer，不能直接用 shared 的 Node codec）。
+ * 与 packages/shared/src/file-tunnel-codec.ts 的 UPLOAD_VERSION=1 布局保持一致：
+ * [version][flags][transferIdLen u16BE][transferId][seq u32BE][dataLen u32BE][payload]
+ */
+function buildUploadFrame(
   uploadId: string,
   seq: number,
   eof: boolean,
   data: Uint8Array,
-): void {
+): Uint8Array {
   const transferIdBytes = new TextEncoder().encode(uploadId);
   const headerLen = 1 + 1 + 2 + transferIdBytes.length + 4 + 4;
   const frame = new Uint8Array(headerLen + data.length);
@@ -302,7 +307,7 @@ function sendUploadFrame(
   view.setUint32(pos, seq); pos += 4;
   view.setUint32(pos, data.length); pos += 4;
   frame.set(data, pos);
-  socket.send(frame.buffer);
+  return frame;
 }
 
 function sendUploadEnd(socket: WebSocket, uploadId: string, sessionId?: string | null): void {
@@ -346,79 +351,99 @@ async function streamUpload(
   let offset = startOffset;
   let seq = startSeq;
 
-  while (offset < file.size) {
-    if (useAppStore.getState().wsInstance !== socket || socket.readyState !== WebSocket.OPEN) {
-      markUploadPaused(uploadId);
-      return 'paused';
-    }
+  // 二进制帧统一经 TransferTransport 发送。Legacy Relay 适配器共享控制连接，
+  // close() 只解除订阅，不会关闭控制通道。
+  const transport = new RelayWsTransferTransport(socket, {
+    sessionId: sessionId || '',
+    isActive: () => useAppStore.getState().wsInstance === socket,
+  });
 
-    const message = useAppStore.getState().messages.find((m) => m.uploadId === uploadId);
-    if (!message) {
-      return 'aborted';
-    }
-    if (message.uploadStatus === 'paused') {
-      // 另一个恢复流程（重连）已接管；本循环不得继续发送
-      return 'paused';
-    }
-    if (message.uploadStatus !== 'uploading') {
-      // 用户取消或 Host 已返回失败
-      return 'aborted';
-    }
+  try {
+    while (offset < file.size) {
+      if (useAppStore.getState().wsInstance !== socket || socket.readyState !== WebSocket.OPEN) {
+        markUploadPaused(uploadId);
+        return 'paused';
+      }
 
-    const slice = file.slice(offset, Math.min(offset + CHUNK_SIZE, file.size));
-    const data = new Uint8Array(await slice.arrayBuffer());
-    if (data.length === 0) break;
-
-    // 读取期间连接可能再次断开
-    if (useAppStore.getState().wsInstance !== socket || socket.readyState !== WebSocket.OPEN) {
-      markUploadPaused(uploadId);
-      return 'paused';
-    }
-
-    // 浏览器 WS 无 drain 事件，按 bufferedAmount 高水位等待，
-    // 避免慢连接下整份文件堆在内存里
-    const capacity = await waitForSendCapacity({
-      getBufferedAmount: () => socket.bufferedAmount,
-      isOpen: () => useAppStore.getState().wsInstance === socket && socket.readyState === WebSocket.OPEN,
-    });
-    if (capacity !== 'ready') {
-      if (capacity === 'timeout') {
-        // 等待期间可能已被 HOST_OFFLINE 流程置 paused：暂停优先于超时错误，
-        // 不能把「主机离线的暂停」误报成「发送中断」
-        const duringWait = useAppStore.getState().messages.find((m) => m.uploadId === uploadId);
-        if (duringWait?.uploadStatus === 'paused') {
-          return 'paused';
-        }
-        const reason = '发送缓冲区长时间未释放';
-        useAppStore.getState().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: reason });
-        sendUploadCancel(socket, uploadId, 'timeout', sessionId);
-        showErrorToast('发送中断', reason);
+      const message = useAppStore.getState().messages.find((m) => m.uploadId === uploadId);
+      if (!message) {
         return 'aborted';
       }
-      markUploadPaused(uploadId);
-      return 'paused';
+      if (message.uploadStatus === 'paused') {
+        // 另一个恢复流程（重连）已接管；本循环不得继续发送
+        return 'paused';
+      }
+      if (message.uploadStatus !== 'uploading') {
+        // 用户取消或 Host 已返回失败
+        return 'aborted';
+      }
+
+      const slice = file.slice(offset, Math.min(offset + CHUNK_SIZE, file.size));
+      const data = new Uint8Array(await slice.arrayBuffer());
+      if (data.length === 0) break;
+
+      // 读取期间连接可能再次断开
+      if (useAppStore.getState().wsInstance !== socket || socket.readyState !== WebSocket.OPEN) {
+        markUploadPaused(uploadId);
+        return 'paused';
+      }
+
+      // 浏览器 WS 无 drain 事件，按 bufferedAmount 高水位等待，
+      // 避免慢连接下整份文件堆在内存里
+      try {
+        await transport.waitForCapacity(CHUNK_SIZE);
+      } catch (err) {
+        if (err instanceof TransferTransportError && err.code === 'capacity-timeout') {
+          // 等待期间可能已被 HOST_OFFLINE 流程置 paused：暂停优先于超时错误，
+          // 不能把「主机离线的暂停」误报成「发送中断」
+          const duringWait = useAppStore.getState().messages.find((m) => m.uploadId === uploadId);
+          if (duringWait?.uploadStatus === 'paused') {
+            return 'paused';
+          }
+          const reason = '发送缓冲区长时间未释放';
+          useAppStore.getState().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: reason });
+          sendUploadCancel(socket, uploadId, 'timeout', sessionId);
+          showErrorToast('发送中断', reason);
+          return 'aborted';
+        }
+        if (err instanceof TransferTransportError) {
+          markUploadPaused(uploadId);
+          return 'paused';
+        }
+        throw err;
+      }
+
+      // 缓冲等待期间状态可能变化：HOST_OFFLINE 置 paused / 用户取消。
+      // 不复查会把暂停后的下一块继续发出，且误报超时错误
+      const postWait = useAppStore.getState().messages.find((m) => m.uploadId === uploadId);
+      if (!postWait || postWait.uploadStatus !== 'uploading') {
+        return postWait?.uploadStatus === 'paused' ? 'paused' : 'aborted';
+      }
+      if (useAppStore.getState().wsInstance !== socket || socket.readyState !== WebSocket.OPEN) {
+        markUploadPaused(uploadId);
+        return 'paused';
+      }
+
+      const isEof = offset + data.length >= file.size;
+      try {
+        await transport.sendFrame(buildUploadFrame(uploadId, seq, isEof, data));
+      } catch (err) {
+        if (err instanceof TransferTransportError) {
+          markUploadPaused(uploadId);
+          return 'paused';
+        }
+        throw err;
+      }
+      // 进度由 Host 的 RESP_UPLOAD_PROGRESS 按已确认写入的字节回写，
+      // 这里不再用本地已发送字节冒充进度
+      offset += data.length;
+      seq++;
     }
 
-    // 缓冲等待期间状态可能变化：HOST_OFFLINE 置 paused / 用户取消。
-    // 不复查会把暂停后的下一块继续发出，且误报超时错误
-    const postWait = useAppStore.getState().messages.find((m) => m.uploadId === uploadId);
-    if (!postWait || postWait.uploadStatus !== 'uploading') {
-      return postWait?.uploadStatus === 'paused' ? 'paused' : 'aborted';
-    }
-    if (useAppStore.getState().wsInstance !== socket || socket.readyState !== WebSocket.OPEN) {
-      markUploadPaused(uploadId);
-      return 'paused';
-    }
-
-    const isEof = offset + data.length >= file.size;
-    sendUploadFrame(socket, uploadId, seq, isEof, data);
-    // 进度由 Host 的 RESP_UPLOAD_PROGRESS 按已确认写入的字节回写，
-    // 这里不再用本地已发送字节冒充进度
-    offset += data.length;
-    seq++;
+    return 'sent';
+  } finally {
+    await transport.close('upload stream finished');
   }
-
-  return 'sent';
 }
 
 // ===== 创建 Store =====
