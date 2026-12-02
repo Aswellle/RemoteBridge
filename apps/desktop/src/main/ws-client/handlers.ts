@@ -1293,6 +1293,14 @@ export async function processUploadChunkFrame(data: Buffer): Promise<void> {
   await processUploadChunkData(frame.transferId, frame.seq, frame.eof, frame.data);
 }
 
+/** P2P 通道关闭/取消时终止对应上传（与 WS UPLOAD_CANCEL 共享清理逻辑） */
+export async function cancelUploadTransfer(
+  uploadId: string,
+  reason = 'P2P 传输已取消',
+): Promise<void> {
+  await abortUploadTransfer(uploadId, 'CANCELLED', reason);
+}
+
 // ===== 设置消息处理器 =====
 export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null): void {
   // 以 getter 取窗口而非捕获实例：窗口销毁重建（macOS activate 等）后，
