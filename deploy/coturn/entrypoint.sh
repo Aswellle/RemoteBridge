@@ -22,7 +22,7 @@ CONF=/tmp/turnserver.conf
   echo "use-auth-secret"
   echo "static-auth-secret=${TURN_SHARED_SECRET}"
   echo "fingerprint"
-  echo "lt-cred-mech"
+  # use-auth-secret 覆盖长期用户名/密码机制；不要同时启用 lt-cred-mech
   echo "stale-nonce=600"
   echo "no-cli"
   echo "listening-port=3478"
@@ -57,6 +57,9 @@ CONF=/tmp/turnserver.conf
   fi
   echo "log-file=stdout"
   echo "simple-log"
+  if [ "${TURN_VERBOSE:-0}" = "1" ]; then
+    echo "verbose"
+  fi
 } > "$CONF"
 
 # 只打印非敏感配置摘要

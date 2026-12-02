@@ -22,6 +22,7 @@ services:
       TURN_MAX_BPS: ${TURN_MAX_BPS:-0}
       TURN_BPS_CAPACITY: ${TURN_BPS_CAPACITY:-0}
       TURN_DENY_PRIVATE_PEERS: ${TURN_DENY_PRIVATE_PEERS:-1}
+      TURN_VERBOSE: ${TURN_VERBOSE:-0}
       TURN_CERT_DIR: ${TURN_CERT_DIR:-/etc/coturn/certs}
     volumes:
       - ./entrypoint.sh:/entrypoint.sh:ro

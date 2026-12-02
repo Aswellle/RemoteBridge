@@ -68,7 +68,7 @@ function buildCredentials() {
   if (process.env.TURN_SHARED_SECRET) {
     const ttl = Number(process.env.TURN_TTL_SECONDS) || DEFAULT_TTL_SECONDS;
     const expiry = Math.floor(Date.now() / 1000) + ttl;
-    const username = `${expiry}:rb:client:turn-e2e`;
+    const username = `${expiry}:rb:client:turn-${crypto.randomBytes(4).toString('hex')}`;
     const password = crypto.createHmac('sha1', process.env.TURN_SHARED_SECRET)
       .update(username)
       .digest('base64');

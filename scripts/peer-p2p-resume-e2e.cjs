@@ -37,6 +37,9 @@ const DESKTOP_AUTH = path.join(ROOT, 'apps', 'desktop', 'src', 'main', 'transfer
 const WEB_PEER = path.join(ROOT, 'apps', 'web', 'src', 'lib', 'peer', 'peer-manager.ts');
 const WEB_P2P = path.join(ROOT, 'apps', 'web', 'src', 'lib', 'peer', 'p2p-transfer.ts');
 const ndc = requireFromDesktop('node-datachannel');
+if (process.env.TURN_DEBUG === '1') {
+  ndc.initLogger('Debug', (level, message) => console.log('[ndc]', level, message));
+}
 const { build } = requireFromDesktop('esbuild');
 const { decodeUploadChunkFrame } = requireFromDesktop('@remotebridge/shared');
 
@@ -65,7 +68,7 @@ function parseTurnServer(raw, username, password) {
   };
 }
 
-function buildTurnConfig() {
+function buildTurnConfig(role = 'client') {
   const urls = (process.env.TURN_URLS || '').split(',').map((u) => u.trim()).filter(Boolean);
   if (urls.length === 0) return null;
   if (process.env.TURN_USERNAME && process.env.TURN_PASSWORD) {
@@ -74,7 +77,8 @@ function buildTurnConfig() {
   if (process.env.TURN_SHARED_SECRET) {
     const ttl = Number(process.env.TURN_TTL_SECONDS) || 600;
     const expiry = Math.floor(Date.now() / 1000) + ttl;
-    const username = `${expiry}:rb:client:resume-e2e`;
+    // Host/Client 使用不同凭证，与生产 Server 按 role+identity 签发一致
+    const username = `${expiry}:rb:${role}:${role}-${crypto.randomBytes(4).toString('hex')}`;
     const password = crypto.createHmac('sha1', process.env.TURN_SHARED_SECRET)
       .update(username)
       .digest('base64');
@@ -323,8 +327,9 @@ async function main() {
       logger: { info: () => {}, warn: () => {}, error: console.error },
     });
 
-    const turnConfig = buildTurnConfig();
-    const relayOnly = turnConfig !== null;
+    const turnConfig = buildTurnConfig('host');
+    const browserTurnConfig = buildTurnConfig('client');
+    const relayOnly = turnConfig !== null && browserTurnConfig !== null;
     const hostIceServers = relayOnly
       ? turnConfig.urls.map((url) => parseTurnServer(url, turnConfig.username, turnConfig.password)).filter(Boolean)
       : [];
@@ -346,10 +351,15 @@ async function main() {
         return true;
       },
       iceConfig: relayOnly
-        ? { iceServers: hostIceServers, iceTransportPolicy: 'relay' }
+        ? {
+          iceServers: hostIceServers,
+          iceTransportPolicy: process.env.TURN_HOST_POLICY === 'all' ? 'all' : 'relay',
+        }
         : { iceServers: [], iceTransportPolicy: 'all' },
       logger: {
-        debug: (...args) => console.log('[host]', ...args),
+        debug: process.env.TURN_DEBUG === '1'
+          ? (...args) => console.log('[host]', ...args)
+          : () => {},
         info: (...args) => console.log('[host]', ...args),
         warn: (...args) => console.warn('[host]', ...args),
         error: (...args) => console.error('[host]', ...args),
@@ -378,7 +388,9 @@ async function main() {
       }
       try {
         const msg = JSON.parse(data.toString());
-        if (msg.type === 'RTC_SIGNAL') peer.handleSignal(msg.payload);
+        if (msg.type === 'RTC_SIGNAL') {
+          peer.handleSignal(msg.payload);
+        }
         else if (msg.type === 'CMD_P2P_TRANSFER_START') p2p.handleStart(msg.payload);
         else if (msg.type === 'CMD_P2P_TRANSFER_CANCEL') p2p.handleCancel(msg.payload);
         else if (msg.type === 'CMD_P2P_UPLOAD_STOP') p2p.handleStop(msg.payload);
@@ -454,8 +466,9 @@ async function main() {
         ws.onmessage = (event) => {
           try {
             const msg = JSON.parse(event.data);
-            if (msg.type === 'RTC_SIGNAL') peer?.handleSignal(msg.payload);
-            else {
+            if (msg.type === 'RTC_SIGNAL') {
+              peer?.handleSignal(msg.payload);
+            } else {
               p2p?.handleControlMessage(msg);
               if (msg.type === 'RESP_UPLOAD_ACK' && msg.payload?.uploadId === 'up-1') ackResolve(msg.payload);
               if (msg.type === 'RESP_UPLOAD_ERROR' && msg.payload?.uploadId === 'up-1') {
@@ -492,7 +505,10 @@ async function main() {
                 }
                 : { iceServers: [] },
               onStateChange: (state) => console.log('[ice] connection', state),
-              onPathChange: (path) => console.log('[ice] path', path),
+              onPathChange: (path) => {
+                console.log('[ice] path', path);
+                void peer.getDiagnostics().then((d) => console.log('[ice] diag', JSON.stringify(d)));
+              },
               onError: (err) => {
                 console.log('[ice] error', String(err));
                 reject(err);
@@ -607,11 +623,11 @@ async function main() {
       handle1,
       handle2,
       fileEtag,
-      turn: turnConfig
+      turn: browserTurnConfig
         ? {
-          urls: turnConfig.urls,
-          username: turnConfig.username,
-          password: turnConfig.password,
+          urls: browserTurnConfig.urls,
+          username: browserTurnConfig.username,
+          password: browserTurnConfig.password,
         }
         : null,
     }, { timeout: 130000 });
