@@ -65,7 +65,8 @@ export class RelayWsTransferTransport extends BaseTransferTransport {
   };
 
   private readonly handleClose = (): void => {
-    this.emitClose(new TransferTransportError('closed', '控制连接已关闭'));
+    // 走 close() 以便 onCloseTransport 解除监听；重复关闭是幂等的。
+    void this.close('控制连接已关闭');
   };
 
   constructor(socket: WebSocket, options: RelayWsTransportOptions) {

@@ -65,9 +65,8 @@ export class RelayWsTransferTransport extends BaseTransferTransport {
 
     client.onBinary(this.handleBinary);
     this.unsubscribeClose = client.onConnectionClose((error) => {
-      this.emitClose(
-        new TransferTransportError('closed', error?.message || '控制连接已关闭'),
-      );
+      // 走 close() 以便解除 onBinary/关闭订阅；重复关闭是幂等的。
+      void this.close(error?.message || '控制连接已关闭');
     });
   }
 

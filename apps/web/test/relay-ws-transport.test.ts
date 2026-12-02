@@ -24,6 +24,10 @@ class FakeWebSocket {
     this.listeners.get(type)?.delete(handler);
   }
 
+  listenerCount(type: string): number {
+    return this.listeners.get(type)?.size ?? 0;
+  }
+
   send(data: Uint8Array | ArrayBuffer | string): void {
     this.sent.push(data);
   }
@@ -148,6 +152,9 @@ describe('RelayWsTransferTransport (web)', () => {
     expect(transport.isOpen()).toBe(false);
     expect(reasons).toHaveLength(1);
     expect(reasons[0]).toBeInstanceOf(TransferTransportError);
+    // 底层关闭后应解除自身监听，避免共享控制 socket 上残留订阅
+    expect(socket.listenerCount('message')).toBe(0);
+    expect(socket.listenerCount('close')).toBe(0);
     await expect(transport.sendFrame(new Uint8Array([1]))).rejects.toMatchObject({
       code: 'closed',
     });

@@ -154,6 +154,9 @@ describe('RelayWsTransferTransport (desktop)', () => {
     client.emitClose(new Error('socket closed'));
     expect(reasons).toHaveLength(1);
     expect(reasons[0]).toBeInstanceOf(TransferTransportError);
+    // 底层断开后适配器应自行解除 onBinary/关闭订阅
+    expect(client.binaryHandlers).toHaveLength(0);
+    expect(client.closeHandlers).toHaveLength(0);
   });
 
   it('delivers incoming binary frames and supports unsubscribe', () => {
