@@ -12,6 +12,7 @@ import {
   type RtcSignalPayload,
 } from '@remotebridge/shared';
 import { sendWSMessage } from './relay';
+import { recordSignaling } from '../rtc/metrics';
 import {
   getClientHost,
   getClientSocket,
@@ -101,6 +102,7 @@ function reject(
   reason: string,
   sessionId?: string,
 ): void {
+  recordSignaling('rejected', code);
   sendWSMessage(socket, {
     type: WSMessageType.ERROR,
     payload: { code, message: 'RTC 信令被拒绝' },
@@ -179,6 +181,7 @@ export function handleRtcSignal(
       timestamp: now,
     });
     state.seen.set(payload.signalId, now + SEEN_TTL_MS);
+    recordSignaling('forwarded');
     logger.debug(
       {
         signalKind: payload.kind,
@@ -231,6 +234,7 @@ export function handleRtcSignal(
     timestamp: now,
   });
   state.seen.set(payload.signalId, now + SEEN_TTL_MS);
+  recordSignaling('forwarded');
   logger.debug(
     {
       signalKind: payload.kind,

@@ -6,7 +6,13 @@ import { verifyHostTokenActive } from '../utils/host-token-check';
 import { db, isSessionRevoked } from '../db/client';
 import { sessions, messages } from '../db/schema';
 import { eq } from 'drizzle-orm';
-import { WSMessage, WSMessageType, validateMessage, type RtcSignalPayload } from '@remotebridge/shared';
+import {
+  WSMessage,
+  WSMessageType,
+  validateMessage,
+  type RtcSignalPayload,
+  type RtcStatsPayload,
+} from '@remotebridge/shared';
 import {
   sendWSMessage,
   relayMessage,
@@ -37,6 +43,7 @@ import { resolvePendingRequest, rejectPendingRequestsForHost, rejectAllPendingRe
 import { connectionLimiter, type ConnectionLease } from './connection-limits';
 import { MessageTokenBucket } from './message-rate-limit';
 import { handleRtcSignal } from './rtc-signaling';
+import { recordRtcStats } from '../rtc/metrics';
 
 // ===== 每连接消息写入限速（固定窗口） =====
 // 认证后的连接可高频灌 32KB 消息：90 天保留期内 messages 表无界增长，
@@ -456,6 +463,15 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     case WSMessageType.RTC_SIGNAL: {
       // 信令只做 session-scoped 转发；目标由连接元数据推导，不进入持久化/中继路径
       handleRtcSignal(socket, meta, message.payload as RtcSignalPayload);
+      break;
+    }
+
+    case WSMessageType.RTC_STATS: {
+      // 端侧连接路径统计：Relay 消费后丢弃，绝不转发给对端
+      recordRtcStats(
+        meta.type === 'host' ? 'host' : 'client',
+        message.payload as RtcStatsPayload,
+      );
       break;
     }
 
