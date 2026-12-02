@@ -7,6 +7,8 @@ import {
   AllowedDirectory,
   UploadCategory,
   UploadConflictPolicy,
+  UploadStartPayload,
+  RespP2pUploadStoppedPayload,
   MAX_UPLOAD_FILE_BYTES,
   MessageType,
   TransferTransportError,
@@ -18,6 +20,7 @@ import { RelayWsTransferTransport } from '@/lib/transfer/relay-ws-transport';
 import { getUploadCategoryForFile } from '@/lib/upload-options';
 import { FileTooLargeError, hashFileSha256 } from '@/lib/file-hash';
 import { requestUploadResume } from '@/lib/upload-negotiation';
+import { getWebPeerSession } from '@/lib/peer/session';
 import { clearRetryableUploads, rememberRetryableUpload, takeRetryableUpload } from '@/lib/upload-retry';
 import {
   clearPersistedUploads,
@@ -82,7 +85,7 @@ function showErrorToast(message: string, description?: string) {
 // ===== 设备级持久 clientId =====
 // clientId 标识"这台设备"，必须跨会话稳定 —— 每次连接随机生成会导致
 // Host 端的"信任客户端"永远无法命中同一设备
-function getOrCreateClientId(): string {
+export function getOrCreateClientId(): string {
   if (typeof window === 'undefined') return crypto.randomUUID();
   try {
     let id = localStorage.getItem('clientId');
@@ -148,6 +151,10 @@ export interface AppState {
     /** Host 返回的失败/跳过原因，直接展示给用户 */
     uploadError?: string;
     savedPath?: string;
+    /** 实际上传通道：P2P DataChannel 或 Legacy WS */
+    transport?: 'p2p' | 'ws';
+    /** P2P 失败自动回退到 Legacy WS 时的原因 */
+    fallbackReason?: string;
   }>;
   unreadCount: number;
 
@@ -163,6 +170,10 @@ export interface AppState {
     downloadUrl?: string;
     speed?: number;        // bytes/s，由 download-manager 流式下载时实测
     eta?: number;          // 剩余秒数
+    /** 实际数据通道：P2P DataChannel 或 Relay HTTP 代理 */
+    transport?: 'p2p' | 'relay-http';
+    /** P2P 失败自动回退到中继时的原因（展示给用户） */
+    fallbackReason?: string;
     startedAt: number;
   }>;
 
@@ -446,6 +457,137 @@ async function streamUpload(
   }
 }
 
+type P2pUploadOutcome = 'sent' | 'paused' | 'aborted' | 'failed' | 'ws-restart';
+
+/**
+ * 先走 P2P 上传；失败时用 Host 已确认写入的 offset 回退到 Legacy WS 续传。
+ *
+ * - 只有用户取消 / Host 明确拒绝才终止上传；
+ * - DataChannel 断开、超时：调用 CMD_P2P_UPLOAD_STOP 让 Host 暂停并回传
+ *   `receivedBytes/nextSeq`（来自磁盘实际写入，不是已发送队列）；
+ * - 再用 CMD_UPLOAD_RESUME 重开 Host 侧写入流，继续发送剩余字节；
+ * - Host 完全没有该上传的落盘状态时返回 'ws-restart'，由调用方从 0 发 UPLOAD_START。
+ */
+async function streamUploadP2p(
+  uploadId: string,
+  file: File,
+  uploadMeta: UploadStartPayload,
+  socket: WebSocket,
+  sessionId: string | null,
+): Promise<P2pUploadOutcome> {
+  const session = getWebPeerSession();
+  if (!session) return 'ws-restart';
+
+  const pending = pendingUploads.get(uploadId);
+  if (pending) {
+    // CMD_P2P_TRANSFER_START 已把上传登记到 Host；重连恢复走 CMD_UPLOAD_RESUME
+    pending.started = true;
+    pending.socket = socket;
+  }
+  useAppStore.getState().updateFileMessage(uploadId, { transport: 'p2p' });
+
+  let p2pError: unknown;
+  try {
+    await session.getP2pTransferClient().upload({
+      transferId: uploadId,
+      file,
+      upload: uploadMeta,
+    });
+    return 'sent';
+  } catch (err) {
+    p2pError = err;
+  }
+
+  const latest = useAppStore.getState().messages.find((m) => m.uploadId === uploadId);
+  // Host 明确拒绝（配额/冲突/取消）或用户取消：不再自动回退
+  if (!latest || latest.uploadStatus === 'error' || latest.uploadStatus === 'skipped') {
+    return 'aborted';
+  }
+  if (latest.uploadStatus === 'completed') return 'sent';
+
+  // DataChannel 已不可用：先停住 Host 写入并取回磁盘确认 offset
+  let stopped: RespP2pUploadStoppedPayload;
+  try {
+    stopped = await session.getP2pTransferClient().stopUpload(uploadId);
+  } catch (err) {
+    logger.error('获取 P2P 上传续传点失败:', err, p2pError);
+    return 'failed';
+  }
+
+  if (stopped.status === 'completed') {
+    useAppStore.getState().updateFileMessage(uploadId, {
+      uploadStatus: 'completed',
+      uploadProgress: 100,
+      savedPath: stopped.savedPath,
+      transport: 'p2p',
+    });
+    finishPendingUpload(uploadId);
+    return 'sent';
+  }
+  if (stopped.status === 'unknown' || stopped.receivedBytes === 0) {
+    return 'ws-restart';
+  }
+
+  const fallbackReason = p2pError instanceof Error ? p2pError.message : 'P2P 上传中断';
+  useAppStore.getState().updateFileMessage(uploadId, {
+    transport: 'ws',
+    fallbackReason,
+    uploadStatus: 'uploading',
+  });
+  if (socket.readyState !== WebSocket.OPEN || useAppStore.getState().wsInstance !== socket) {
+    markUploadPaused(uploadId);
+    return 'paused';
+  }
+
+  let info;
+  try {
+    info = await requestUploadResume(socket, uploadId, sessionId);
+  } catch (err) {
+    logger.error('P2P 回退续传请求失败:', err);
+    return 'failed';
+  }
+  if (info.error) {
+    useAppStore.getState().updateFileMessage(uploadId, {
+      uploadStatus: 'error',
+      uploadError: info.error,
+    });
+    showErrorToast('续传失败', info.error);
+    return 'failed';
+  }
+  if (info.status === 'completed') {
+    useAppStore.getState().updateFileMessage(uploadId, {
+      uploadStatus: 'completed',
+      uploadProgress: 100,
+      savedPath: info.savedPath,
+    });
+    finishPendingUpload(uploadId);
+    return 'sent';
+  }
+  if (info.status === 'skipped') {
+    useAppStore.getState().updateFileMessage(uploadId, {
+      uploadStatus: 'skipped',
+      uploadError: '同名文件已存在，已跳过',
+    });
+    finishPendingUpload(uploadId);
+    return 'sent';
+  }
+
+  const progress = info.totalSize > 0
+    ? Math.min(99, Math.floor((info.receivedBytes / info.totalSize) * 100))
+    : 0;
+  useAppStore.getState().updateFileMessage(uploadId, {
+    uploadStatus: 'uploading',
+    uploadProgress: progress,
+    uploadError: undefined,
+  });
+
+  const result = await streamUpload(uploadId, file, socket, info.receivedBytes, info.nextSeq, sessionId);
+  if (result === 'sent') {
+    sendUploadEnd(socket, uploadId, sessionId);
+  }
+  return result === 'paused' ? 'paused' : result === 'sent' ? 'sent' : 'aborted';
+}
+
 // ===== 创建 Store =====
 export const useAppStore = create<AppState>((set, get) => ({
   // 初始状态（会话信息从 localStorage 恢复，刷新后无需重新输 PIN）
@@ -663,31 +805,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
-    // V2: Send UPLOAD_START control message (JSON)
-    const startMsg: WSMessage = {
-      id: crypto.randomUUID(),
-      type: WSMessageType.UPLOAD_START,
-      payload: {
-        uploadId,
-        fileName: file.name,
-        mimeType: file.type || 'application/octet-stream',
-        category,
-        totalSize: file.size,
-        ...(options?.targetCategory ? { targetCategory: options.targetCategory } : {}),
-        conflictPolicy: options?.conflictPolicy ?? 'rename',
-        integrity: { algorithm: 'sha256', digest },
-        resumable: true,
-        clientId: getOrCreateClientId(),
-      },
-      timestamp: Date.now(),
-      sessionId: sessionId || undefined,
+    // V2: UPLOAD_START 元数据（Legacy WS 与 P2P 共用同一套校验/冲突/完整性语义）
+    const uploadMeta: UploadStartPayload = {
+      uploadId,
+      fileName: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      category,
+      totalSize: file.size,
+      ...(options?.targetCategory ? { targetCategory: options.targetCategory } : {}),
+      conflictPolicy: options?.conflictPolicy ?? 'rename',
+      integrity: { algorithm: 'sha256', digest },
+      resumable: true,
+      clientId: getOrCreateClientId(),
     };
-    currentWs.send(JSON.stringify(startMsg));
-    const pending = pendingUploads.get(uploadId);
-    if (pending) {
-      pending.started = true;
-      pending.socket = currentWs;
-    }
     // 页面刷新会丢掉 File；保存元数据，刷新后用户重新选择同一文件即可续传
     persistPendingUpload({
       uploadId,
@@ -701,6 +831,51 @@ export const useAppStore = create<AppState>((set, get) => ({
       sessionId: sessionId || '',
       createdAt: Date.now(),
     });
+
+    // 通道已就绪则优先 P2P；失败会携带 Host 确认 offset 自动回退 WS。
+    const peerSession = getWebPeerSession();
+    if (peerSession?.isChannelOpen()) {
+      const outcome = await streamUploadP2p(uploadId, file, uploadMeta, currentWs, sessionId);
+      if (outcome === 'sent') return;
+      if (outcome === 'paused') {
+        // 保留 pendingUploads，重连后 resumePendingUploads 用 CMD_UPLOAD_RESUME 继续
+        return;
+      }
+      if (outcome === 'aborted') {
+        movePendingUploadToRetry(uploadId);
+        return;
+      }
+      if (outcome === 'failed') {
+        get().updateFileMessage(uploadId, {
+          uploadStatus: 'error',
+          uploadError: 'P2P 上传中断且无法恢复续传点',
+        });
+        showErrorToast('发送失败', 'P2P 上传中断且无法恢复续传点');
+        movePendingUploadToRetry(uploadId);
+        return;
+      }
+      // 'ws-restart'：Host 没有该上传的落盘状态，从 0 走 Legacy WS
+      get().updateFileMessage(uploadId, {
+        transport: 'ws',
+        fallbackReason: 'P2P 上传未建立，已回退中继',
+      });
+    } else {
+      get().updateFileMessage(uploadId, { transport: 'ws' });
+    }
+
+    const startMsg: WSMessage = {
+      id: crypto.randomUUID(),
+      type: WSMessageType.UPLOAD_START,
+      payload: uploadMeta,
+      timestamp: Date.now(),
+      sessionId: sessionId || undefined,
+    };
+    currentWs.send(JSON.stringify(startMsg));
+    const pending = pendingUploads.get(uploadId);
+    if (pending) {
+      pending.started = true;
+      pending.socket = currentWs;
+    }
 
     try {
       const result = await streamUpload(uploadId, file, currentWs, 0, 0, sessionId);
@@ -784,6 +959,11 @@ export const useAppStore = create<AppState>((set, get) => ({
             uploadStatus: 'uploading',
             uploadError: undefined,
             uploadProgress: progress,
+            // 重连恢复一律走 Legacy WS；此前若为 P2P，记录回退原因
+            transport: 'ws',
+            ...(current.transport === 'p2p' && !current.fallbackReason
+              ? { fallbackReason: '连接中断，已回退中继续传' }
+              : {}),
           });
 
           pending.socket = ws;
