@@ -65,6 +65,9 @@ export async function setup(): Promise<void> {
       // rate-limit.test.ts 使用独立 relay（不传这些变量），仍以真实默认值测试限流行为。
       RL_REGISTER_MAX: '100',
       RL_AUTH_MAX: '100',
+      // 测试会为同一 Host 创建多个会话，放宽 Connect 会话上限
+      CONNECT_MAX_ACTIVE_SESSIONS_PER_HOST: '200',
+      CONNECT_MAX_ACTIVE_SESSIONS_PER_CLIENT: '200',
       // 文件隧道/代理相关测试共用 :3099，放宽代理路由限流避免并发文件互相 429；
       // proxy-ratelimit.test.ts 使用独立 relay（不设置该变量）验证真实默认值。
       RL_PROXY_MAX: '1000',
