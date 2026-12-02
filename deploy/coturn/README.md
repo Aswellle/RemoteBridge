@@ -137,7 +137,24 @@ coturn 自身：
 - 完全禁止直连：Server `ICE_POLICY=relay`，Browser/Host 只用 relay candidates；
 - TURN 也不可达：P2P 放弃，文件传输继续走 Legacy WSS（不丢请求）。
 
-## 6. 限制
+## 6. 受限网络下的本地镜像
+
+Docker Hub 不可达时，可用 Debian 的 coturn 包构建等价镜像（版本以发行版为准）：
+
+```sh
+docker build -t coturn/coturn:4.6.3 - <<'EOF'
+FROM debian:bookworm-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends coturn ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+ENTRYPOINT ["/usr/bin/turnserver"]
+EOF
+```
+
+构建后 `docker compose up -d` 会优先使用本地镜像。生产仍应固定官方镜像
+digest 并复验 release notes；本地构建仅用于 staging 排障。
+
+## 7. 限制
 
 - 本目录是 staging 编排示例，不含真实域名/证书/公网地址；
 - 生产必须固定 coturn 镜像 digest，并复核 release notes；
