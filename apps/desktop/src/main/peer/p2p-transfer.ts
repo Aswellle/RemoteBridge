@@ -174,7 +174,14 @@ export class P2pTransferManager {
     const { transferId, sessionId, clientId } = payload;
     this.uploads.delete(transferId);
     try {
-      const snapshot = await this.options.pauseUpload(transferId, clientId, sessionId);
+      let snapshot = await this.options.pauseUpload(transferId, clientId, sessionId);
+      // 通道关闭与 CMD_P2P_UPLOAD_STOP 可能并发触发暂停：第一个调用完成
+      // 关闭写入流后才会登记 pausedUploads。短暂重试，避免把正在暂停的
+      // 上传误报成 unknown（会让浏览器放弃续传点）。
+      for (let i = 0; !snapshot && i < 10; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        snapshot = await this.options.pauseUpload(transferId, clientId, sessionId);
+      }
       this.sendStopped(transferId, snapshot, sessionId, clientId);
     } catch (err) {
       this.options.logger?.error('P2P 上传停止失败:', err);
