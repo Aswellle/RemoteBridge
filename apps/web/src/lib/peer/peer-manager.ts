@@ -70,6 +70,24 @@ function defaultFactory(config: RTCConfiguration): RTCPeerConnection {
   return new RTCPeerConnection(config);
 }
 
+/** 等待 ICE gathering 完成（relay-only 用），超时后使用当前 SDP 继续。 */
+async function waitForGathering(pc: RTCPeerConnection, timeoutMs: number): Promise<void> {
+  if (pc.iceGatheringState === 'complete') return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      pc.removeEventListener('icegatheringstatechange', onChange);
+      resolve();
+    }, timeoutMs);
+    const onChange = () => {
+      if (pc.iceGatheringState !== 'complete') return;
+      clearTimeout(timer);
+      pc.removeEventListener('icegatheringstatechange', onChange);
+      resolve();
+    };
+    pc.addEventListener('icegatheringstatechange', onChange);
+  });
+}
+
 export class BrowserPeerManager {
   private readonly options: BrowserPeerManagerOptions;
   private readonly label: string;
@@ -180,8 +198,13 @@ export class BrowserPeerManager {
 
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
+    // relay-only：先收集完 TURN 候选再发 offer，避免 trickle 阶段泄漏
+    // host/prflx 候选导致选中非 relay 路径。all 模式保持 trickle 低延迟。
+    if (this.options.iceConfig?.iceTransportPolicy === 'relay') {
+      await waitForGathering(pc, 5000);
+    }
     this.sendSignal('offer', {
-      description: { type: 'offer', sdp: offer.sdp ?? '' },
+      description: { type: 'offer', sdp: pc.localDescription?.sdp ?? offer.sdp ?? '' },
     });
   }
 
