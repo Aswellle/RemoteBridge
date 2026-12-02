@@ -29,6 +29,7 @@ const files = readdirSync(dir)
     const full = join(dir, name);
     return statSync(full).isFile()
       && extensions.some((ext) => name.endsWith(ext))
+      && name !== 'builder-debug.yml'
       && !name.startsWith('SHA256SUMS-');
   })
   .sort();
