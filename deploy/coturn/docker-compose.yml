@@ -1,0 +1,37 @@
+# RemoteBridge TURN staging（coturn）
+#
+# 仅用于 staging/自托管排障：生产部署请固定镜像 digest，并按
+# deploy/coturn/README.md 的检查清单验证匿名/过期凭证/配额。
+#
+# 运行：
+#   cd deploy/coturn
+#   cp .env.example .env   # 填写 TURN_SHARED_SECRET / TURN_REALM / TURN_EXTERNAL_IP
+#   docker compose up -d
+#
+# 端口：
+#   3478/udp+tcp  STUN/TURN
+#   5349/tcp      TURN over TLS（需挂载证书；未配置时不会监听）
+#   49160-49200/udp  relay 端口范围（与 relay-min-port/relay-max-port 一致）
+services:
+  coturn:
+    # 生产前核对 coturn release notes 并固定 digest
+    image: coturn/coturn:4.6.3
+    container_name: remotebridge-coturn
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TURN_REALM: ${TURN_REALM:?set TURN_REALM}
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?set TURN_SHARED_SECRET}
+      TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
+      TURN_MIN_PORT: ${TURN_MIN_PORT:-49160}
+      TURN_MAX_PORT: ${TURN_MAX_PORT:-49200}
+      TURN_TOTAL_QUOTA: ${TURN_TOTAL_QUOTA:-1000}
+      TURN_USER_QUOTA: ${TURN_USER_QUOTA:-10}
+      TURN_MAX_BPS: ${TURN_MAX_BPS:-0}
+      TURN_BPS_CAPACITY: ${TURN_BPS_CAPACITY:-0}
+      TURN_DENY_PRIVATE_PEERS: ${TURN_DENY_PRIVATE_PEERS:-1}
+      TURN_CERT_DIR: ${TURN_CERT_DIR:-/etc/coturn/certs}
+    volumes:
+      - ./entrypoint.sh:/entrypoint.sh:ro
+      - ./certs:/etc/coturn/certs:ro
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
