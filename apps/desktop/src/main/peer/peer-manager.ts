@@ -1,0 +1,420 @@
+/**
+ * Host PeerManager（M3 Spike 实现）
+ *
+ * 每个 session 懒创建一个 node-datachannel PeerConnection；浏览器发起 offer，
+ * Host 设置远端描述后由 libdatachannel 自动生成 answer，并通过现有
+ * RTC_SIGNAL 控制通道回传。文件数据不经过本模块之外的业务路径。
+ *
+ * - 只接受 rb-file-v1 标签的 DataChannel；
+ * - 远端描述生效前到达的 candidate 先排队；
+ * - 记录 selected candidate pair，relay 类型标记为 turn，其余标记为 direct；
+ * - failed/closed 立即清理；disconnected 等待宽限期后清理；
+ * - session revoke / 控制连接断开时关闭对应 peer；
+ * - restart 语义：关闭旧 peer，等待对端新的 offer（libdatachannel 不支持 ICE restart）。
+ */
+import { randomUUID } from 'node:crypto';
+import type { RtcSignalPayload } from '@remotebridge/shared';
+import type { RtcIceConfig } from './ice-config';
+
+export interface NativeDataChannel {
+  getLabel(): string;
+  isOpen(): boolean;
+  bufferedAmount(): number;
+  maxMessageSize(): number;
+  close(): void;
+  sendMessageBinary(data: Uint8Array): boolean;
+  onClosed(cb: () => void): void;
+  onError(cb: (err: string) => void): void;
+  onMessage(cb: (msg: string | ArrayBuffer | Uint8Array) => void): void;
+  onBufferedAmountLow(cb: () => void): void;
+  setBufferedAmountLowThreshold(value: number): void;
+}
+
+export interface NativeSelectedPair {
+  local: { type: string };
+  remote: { type: string };
+}
+
+export interface NativePeerConnection {
+  close(): void;
+  setRemoteDescription(sdp: string, type: 'offer' | 'answer'): void;
+  addRemoteCandidate(candidate: string, mid: string): void;
+  createDataChannel(label: string, config?: { ordered?: boolean; protocol?: string }): NativeDataChannel;
+  localDescription(): { sdp: string; type: string } | null;
+  state(): string;
+  iceState(): string;
+  gatheringState(): string;
+  onLocalDescription(cb: (sdp: string, type: string) => void): void;
+  onLocalCandidate(cb: (candidate: string, mid: string) => void): void;
+  onStateChange(cb: (state: string) => void): void;
+  onIceStateChange(cb: (state: string) => void): void;
+  onDataChannel(cb: (dc: NativeDataChannel) => void): void;
+  getSelectedCandidatePair(): NativeSelectedPair | null;
+}
+
+export interface NativePeerConfig {
+  iceServers: string[];
+  iceTransportPolicy: 'all' | 'relay';
+}
+
+export type NativePeerFactory = (name: string, config: NativePeerConfig) => NativePeerConnection;
+
+export type PeerPath = 'direct' | 'turn';
+
+export interface PeerManagerOptions {
+  createPeerConnection: NativePeerFactory;
+  /** 通过 ControlChannel 发送 RTC_SIGNAL；返回 false 表示控制连接不可用 */
+  sendSignal: (payload: RtcSignalPayload) => boolean;
+  iceConfig: RtcIceConfig;
+  maxPeers?: number;
+  dataChannelLabel?: string;
+  disconnectedGraceMs?: number;
+  onDataChannel?: (sessionId: string, dc: NativeDataChannel) => void;
+  onPathChange?: (sessionId: string, path: PeerPath) => void;
+  logger?: {
+    info: (...args: unknown[]) => void;
+    warn: (...args: unknown[]) => void;
+    error: (...args: unknown[]) => void;
+  };
+}
+
+interface PeerEntry {
+  sessionId: string;
+  clientId?: string;
+  pc: NativePeerConnection;
+  dc: NativeDataChannel | null;
+  remoteSet: boolean;
+  pendingCandidates: Array<{ candidate: string; mid: string }>;
+  path: PeerPath | null;
+  disconnectTimer: NodeJS.Timeout | null;
+}
+
+const DEFAULT_MAX_PEERS = 16;
+const DEFAULT_DISCONNECT_GRACE_MS = 10_000;
+const DATA_CHANNEL_LABEL = 'rb-file-v1';
+
+let cachedNativeModule: any = null;
+
+/** 懒加载原生模块：RTC 关闭时完全不加载，避免默认路径引入 native 依赖风险 */
+export function loadNodeDatachannel(): any {
+  if (!cachedNativeModule) {
+    // electron-vite 将 main 输出为 CJS，node-datachannel 在外部依赖列表中
+    cachedNativeModule = require('node-datachannel');
+  }
+  return cachedNativeModule;
+}
+
+export function createNativePeerConnection(name: string, config: NativePeerConfig): NativePeerConnection {
+  const ndc = loadNodeDatachannel();
+  return new ndc.PeerConnection(name, config);
+}
+
+export class PeerManager {
+  private readonly peers = new Map<string, PeerEntry>();
+  private readonly options: PeerManagerOptions;
+  private readonly maxPeers: number;
+  private readonly dataChannelLabel: string;
+  private readonly disconnectedGraceMs: number;
+  private disposed = false;
+
+  constructor(options: PeerManagerOptions) {
+    this.options = options;
+    this.maxPeers = options.maxPeers ?? DEFAULT_MAX_PEERS;
+    this.dataChannelLabel = options.dataChannelLabel ?? DATA_CHANNEL_LABEL;
+    this.disconnectedGraceMs = options.disconnectedGraceMs ?? DEFAULT_DISCONNECT_GRACE_MS;
+  }
+
+  handleSignal(payload: RtcSignalPayload): void {
+    if (this.disposed) return;
+    switch (payload.kind) {
+      case 'offer':
+        this.handleOffer(payload);
+        break;
+      case 'answer':
+        this.handleAnswer(payload);
+        break;
+      case 'ice-candidate':
+        this.handleCandidate(payload);
+        break;
+      case 'close':
+        this.closePeer(payload.sessionId, 'remote close');
+        break;
+      case 'restart':
+        // libdatachannel 不支持 ICE restart；关闭后等待对端重新 offer
+        this.closePeer(payload.sessionId, 'restart requested');
+        break;
+      case 'ice-complete':
+        break;
+    }
+  }
+
+  get size(): number {
+    return this.peers.size;
+  }
+
+  hasPeer(sessionId: string): boolean {
+    return this.peers.has(sessionId);
+  }
+
+  getPath(sessionId: string): PeerPath | null {
+    return this.peers.get(sessionId)?.path ?? null;
+  }
+
+  getSelectedPair(sessionId: string): NativeSelectedPair | null {
+    const entry = this.peers.get(sessionId);
+    if (!entry) return null;
+    try {
+      return entry.pc.getSelectedCandidatePair();
+    } catch {
+      return null;
+    }
+  }
+
+  getDataChannel(sessionId: string): NativeDataChannel | null {
+    return this.peers.get(sessionId)?.dc ?? null;
+  }
+
+  closePeer(sessionId: string, reason = 'closed'): boolean {
+    const entry = this.peers.get(sessionId);
+    if (!entry) return false;
+    this.peers.delete(sessionId);
+    if (entry.disconnectTimer) {
+      clearTimeout(entry.disconnectTimer);
+      entry.disconnectTimer = null;
+    }
+    try {
+      entry.dc?.close();
+    } catch {
+      // ignore
+    }
+    try {
+      entry.pc.close();
+    } catch {
+      // ignore
+    }
+    this.options.logger?.info('RTC peer closed', { sessionId, reason });
+    return true;
+  }
+
+  closeAll(reason = 'closed'): void {
+    for (const sessionId of [...this.peers.keys()]) {
+      this.closePeer(sessionId, reason);
+    }
+  }
+
+  dispose(reason = 'manager disposed'): void {
+    this.disposed = true;
+    this.closeAll(reason);
+  }
+
+  private handleOffer(payload: RtcSignalPayload): void {
+    if (!payload.sessionId || !payload.description) return;
+    const sessionId = payload.sessionId;
+
+    // 重复 offer（如 restart 后的重新协商）先清理旧 peer
+    if (this.peers.has(sessionId)) {
+      this.closePeer(sessionId, 'new offer');
+    }
+    if (this.peers.size >= this.maxPeers) {
+      this.options.logger?.warn('RTC peer 数量达到上限，拒绝新连接', {
+        sessionId,
+        maxPeers: this.maxPeers,
+      });
+      this.sendControl(sessionId, payload.clientId, 'close', 'peer limit');
+      return;
+    }
+
+    let pc: NativePeerConnection;
+    try {
+      pc = this.options.createPeerConnection(`rb-${sessionId.slice(0, 16)}`, {
+        iceServers: this.options.iceConfig.iceServers,
+        iceTransportPolicy: this.options.iceConfig.iceTransportPolicy,
+      });
+    } catch (err) {
+      this.options.logger?.error('创建 PeerConnection 失败', err);
+      this.sendControl(sessionId, payload.clientId, 'close', 'peer creation failed');
+      return;
+    }
+
+    const entry: PeerEntry = {
+      sessionId,
+      clientId: payload.clientId,
+      pc,
+      dc: null,
+      remoteSet: false,
+      pendingCandidates: [],
+      path: null,
+      disconnectTimer: null,
+    };
+    this.peers.set(sessionId, entry);
+
+    pc.onLocalDescription((sdp, type) => {
+      // Host 只负责 answer（浏览器 offer 策略）
+      if (type !== 'answer') return;
+      this.sendSignal({
+        version: 1,
+        kind: 'answer',
+        sessionId,
+        clientId: payload.clientId,
+        signalId: randomUUID(),
+        description: { type: 'answer', sdp },
+        sentAt: Date.now(),
+      });
+    });
+
+    pc.onLocalCandidate((candidate, mid) => {
+      this.sendSignal({
+        version: 1,
+        kind: 'ice-candidate',
+        sessionId,
+        clientId: payload.clientId,
+        signalId: randomUUID(),
+        candidate: { candidate, sdpMid: mid || '0', sdpMLineIndex: Number(mid) || 0 },
+        sentAt: Date.now(),
+      });
+    });
+
+    pc.onStateChange((state) => {
+      this.handleStateChange(entry, state);
+    });
+
+    pc.onDataChannel((dc) => {
+      if (dc.getLabel() !== this.dataChannelLabel) {
+        this.options.logger?.warn('忽略未知 DataChannel', { sessionId, label: dc.getLabel() });
+        try {
+          dc.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      entry.dc = dc;
+      this.options.logger?.info('RTC DataChannel 已建立', { sessionId, label: dc.getLabel() });
+      this.options.onDataChannel?.(sessionId, dc);
+    });
+
+    try {
+      pc.setRemoteDescription(payload.description.sdp, 'offer');
+      entry.remoteSet = true;
+      this.flushCandidates(entry);
+    } catch (err) {
+      this.options.logger?.error('设置远端 offer 失败', err);
+      this.closePeer(sessionId, 'setRemoteDescription failed');
+    }
+  }
+
+  private handleAnswer(payload: RtcSignalPayload): void {
+    const entry = this.peers.get(payload.sessionId);
+    if (!entry || !payload.description) return;
+    try {
+      entry.pc.setRemoteDescription(payload.description.sdp, 'answer');
+      entry.remoteSet = true;
+      this.flushCandidates(entry);
+    } catch (err) {
+      this.options.logger?.error('设置远端 answer 失败', err);
+      this.closePeer(payload.sessionId, 'setRemoteDescription failed');
+    }
+  }
+
+  private handleCandidate(payload: RtcSignalPayload): void {
+    const entry = this.peers.get(payload.sessionId);
+    if (!entry || !payload.candidate) {
+      // peer 已关闭/从未创建：迟到 candidate 直接丢弃
+      return;
+    }
+    const candidate = {
+      candidate: payload.candidate.candidate,
+      mid: payload.candidate.sdpMid ?? '0',
+    };
+    if (!entry.remoteSet) {
+      entry.pendingCandidates.push(candidate);
+      return;
+    }
+    this.addCandidate(entry, candidate);
+  }
+
+  private flushCandidates(entry: PeerEntry): void {
+    for (const candidate of entry.pendingCandidates.splice(0)) {
+      this.addCandidate(entry, candidate);
+    }
+  }
+
+  private addCandidate(entry: PeerEntry, candidate: { candidate: string; mid: string }): void {
+    try {
+      entry.pc.addRemoteCandidate(candidate.candidate, candidate.mid);
+    } catch (err) {
+      this.options.logger?.warn('添加远端 candidate 失败', { sessionId: entry.sessionId, err });
+    }
+  }
+
+  private handleStateChange(entry: PeerEntry, state: string): void {
+    if (!this.peers.has(entry.sessionId)) return;
+
+    if (state === 'connected') {
+      if (entry.disconnectTimer) {
+        clearTimeout(entry.disconnectTimer);
+        entry.disconnectTimer = null;
+      }
+      this.updatePath(entry);
+      return;
+    }
+
+    if (state === 'failed' || state === 'closed') {
+      this.closePeer(entry.sessionId, `peer state ${state}`);
+      return;
+    }
+
+    if (state === 'disconnected' && !entry.disconnectTimer) {
+      entry.disconnectTimer = setTimeout(() => {
+        entry.disconnectTimer = null;
+        if (this.peers.has(entry.sessionId) && entry.pc.state() !== 'connected') {
+          this.closePeer(entry.sessionId, 'disconnected timeout');
+        }
+      }, this.disconnectedGraceMs);
+      entry.disconnectTimer.unref?.();
+    }
+  }
+
+  private updatePath(entry: PeerEntry): void {
+    let pair: NativeSelectedPair | null;
+    try {
+      pair = entry.pc.getSelectedCandidatePair();
+    } catch {
+      return;
+    }
+    if (!pair) return;
+    const path: PeerPath = pair.local.type === 'relay' || pair.remote.type === 'relay'
+      ? 'turn'
+      : 'direct';
+    if (entry.path === path) return;
+    entry.path = path;
+    this.options.logger?.info('RTC 连接路径已确定', {
+      sessionId: entry.sessionId,
+      path,
+      localType: pair.local.type,
+      remoteType: pair.remote.type,
+    });
+    this.options.onPathChange?.(entry.sessionId, path);
+  }
+
+  private sendSignal(payload: RtcSignalPayload): void {
+    if (this.disposed) return;
+    try {
+      this.options.sendSignal(payload);
+    } catch (err) {
+      this.options.logger?.warn('发送 RTC_SIGNAL 失败', err);
+    }
+  }
+
+  private sendControl(sessionId: string, clientId: string | undefined, kind: 'close', reason: string): void {
+    this.options.logger?.warn('发送 RTC 控制信令', { sessionId, kind, reason });
+    this.sendSignal({
+      version: 1,
+      kind,
+      sessionId,
+      clientId,
+      signalId: randomUUID(),
+      sentAt: Date.now(),
+    });
+  }
+}
