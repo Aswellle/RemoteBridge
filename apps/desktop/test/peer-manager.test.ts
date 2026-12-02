@@ -32,6 +32,9 @@ class FakePeerConnection implements NativePeerConnection {
   closed = false;
   stateValue = 'new';
   pair: NativeSelectedPair | null = null;
+  rttValue = 42;
+  sentBytes = 100;
+  receivedBytes = 200;
   remoteDescriptions: Array<{ sdp: string; type: 'offer' | 'answer' }> = [];
   candidates: Array<{ candidate: string; mid: string }> = [];
 
@@ -62,6 +65,9 @@ class FakePeerConnection implements NativePeerConnection {
   onIceStateChange(): void {}
   onDataChannel(cb: (dc: NativeDataChannel) => void): void { this.dataChannelCb = cb; }
   getSelectedCandidatePair(): NativeSelectedPair | null { return this.pair; }
+  rtt(): number { return this.rttValue; }
+  bytesSent(): number { return this.sentBytes; }
+  bytesReceived(): number { return this.receivedBytes; }
 
   triggerAnswer(sdp: string): void { this.localDescriptionCb?.(sdp, 'answer'); }
   triggerCandidate(candidate: string, mid: string): void { this.localCandidateCb?.(candidate, mid); }
@@ -249,6 +255,50 @@ describe('PeerManager', () => {
     expect(pcs).toHaveLength(1);
     expect(manager.hasPeer('session-2')).toBe(false);
     expect(sent.some((p) => p.kind === 'close' && p.sessionId === 'session-2')).toBe(true);
+  });
+
+  it('reports selected candidate diagnostics without addresses', () => {
+    const { manager, pcs } = createManager();
+    manager.handleSignal(offerPayload({ sessionId: 'diag' }));
+    const pc = pcs[0];
+    pc.pair = {
+      local: { type: 'relay', transportType: 'udp' },
+      remote: { type: 'host' },
+    };
+
+    const diag = manager.getDiagnostics('diag');
+    expect(diag).toMatchObject({
+      sessionId: 'diag',
+      path: null,
+      selectedLocalType: 'relay',
+      selectedRemoteType: 'host',
+      transportType: 'udp',
+      rttMs: 42,
+      bytesSent: 100,
+      bytesReceived: 200,
+      state: 'new',
+    });
+    expect(diag).not.toHaveProperty('address');
+    expect(manager.getDiagnostics('missing')).toBeNull();
+  });
+
+  it('applies refreshed ICE config to new peer connections', () => {
+    const { manager, pcs } = createManager();
+    manager.setIceConfig({
+      iceServers: [{
+        hostname: 'turn.example.test',
+        port: 3478,
+        username: 'u',
+        password: 'p',
+        relayType: 'TurnUdp',
+      }],
+      iceTransportPolicy: 'relay',
+    });
+    manager.handleSignal(offerPayload({ sessionId: 'turn-peer' }));
+    expect(pcs[0].config).toMatchObject({
+      iceTransportPolicy: 'relay',
+      iceServers: [{ hostname: 'turn.example.test', relayType: 'TurnUdp' }],
+    });
   });
 
   it('closeAll and dispose are idempotent', () => {

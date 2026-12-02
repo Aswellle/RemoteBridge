@@ -26,12 +26,18 @@ import {
   pauseUploadTransfer,
   processUploadChunkData,
 } from '../ws-client/handlers';
-import { getRtcIceConfig } from './ice-config';
+import { isIceConfigUsable, type RtcIceConfig } from './ice-config';
+import {
+  resolveHostIceConfig,
+  startHostIceRefresh,
+  stopHostIceRefresh,
+} from './ice-config-client';
 import { PeerManager, createNativePeerConnection } from './peer-manager';
 import { P2pTransferManager } from './p2p-transfer';
 
 let manager: PeerManager | null = null;
 let p2pManager: P2pTransferManager | null = null;
+let setupGeneration = 0;
 
 function positiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
@@ -44,6 +50,7 @@ export function setupPeerManager(): void {
   manager = null;
   p2pManager?.dispose('relay client replaced');
   p2pManager = null;
+  stopHostIceRefresh();
   // 先撤销旧句柄签发；只有本次初始化成功才重新开启
   setP2pDownloadAuthorizationEnabled(false);
 
@@ -51,11 +58,21 @@ export function setupPeerManager(): void {
     return;
   }
 
+  void initializePeerManager(++setupGeneration);
+}
+
+async function initializePeerManager(generation: number): Promise<void> {
   const client = getRelayClient();
   if (!client) return;
 
   try {
-    const iceConfig = getRtcIceConfig();
+    // 优先使用 Server 下发的短时 TURN 凭证；失败时退回本地 STUN-only。
+    const iceConfig = await resolveHostIceConfig();
+    if (generation !== setupGeneration) return;
+    if (!isIceConfigUsable(iceConfig)) {
+      log.error('ICE 配置不可用（relay-only 但无 TURN），RTC 关闭，继续使用 Legacy WSS');
+      return;
+    }
     const p2p = new P2pTransferManager({
       sendControl: (message) => client.send(message),
       openDownload: openAuthorizedDownload,
@@ -79,7 +96,30 @@ export function setupPeerManager(): void {
       iceConfig,
       maxPeers: positiveInt(process.env.RB_MAX_RTC_PEERS, 16),
       logger: log,
-      onDataChannel: (sessionId, dc) => p2p.attachChannel(sessionId, dc),
+      onDataChannel: (sessionId, dc) => {
+        p2p.attachChannel(sessionId, dc);
+        // 连接建立后上报一次 Host 侧路径/候选统计（Relay 聚合，不转发）
+        const timer = setTimeout(() => {
+          const diag = current.getDiagnostics(sessionId);
+          if (!diag) return;
+          client.send({
+            type: WSMessageType.RTC_STATS,
+            payload: {
+              version: 1,
+              path: diag.path === 'turn' ? 'turn' : diag.path === 'direct' ? 'direct' : 'failed',
+              role: 'host',
+              selectedLocalType: diag.selectedLocalType,
+              selectedRemoteType: diag.selectedRemoteType,
+              transportType: diag.transportType,
+              ...(diag.rttMs !== undefined ? { rttMs: diag.rttMs } : {}),
+              ...(diag.bytesSent !== undefined ? { bytesSent: diag.bytesSent } : {}),
+              ...(diag.bytesReceived !== undefined ? { bytesReceived: diag.bytesReceived } : {}),
+            },
+            sessionId,
+          });
+        }, 1000);
+        timer.unref?.();
+      },
     });
 
     client.on(WSMessageType.RTC_SIGNAL, (payload: RtcSignalPayload) => {
@@ -105,8 +145,18 @@ export function setupPeerManager(): void {
 
     manager = current;
     setP2pDownloadAuthorizationEnabled(true);
+    // TURN 短时凭证到期前刷新；刷新失败时回到环境变量回退配置。
+    startHostIceRefresh((next: RtcIceConfig) => {
+      if (generation !== setupGeneration) return;
+      current.setIceConfig(next);
+      if (!isIceConfigUsable(next)) {
+        log.warn('刷新后的 ICE 配置不可用，关闭现有 PeerConnection');
+        current.closeAll('ice config unusable');
+      }
+    });
     log.info('RTC PeerManager 已启用', {
       iceServers: iceConfig.iceServers.length,
+      turnServers: iceConfig.iceServers.filter((server) => typeof server !== 'string').length,
       iceTransportPolicy: iceConfig.iceTransportPolicy,
       maxPeers: positiveInt(process.env.RB_MAX_RTC_PEERS, 16),
     });
@@ -122,6 +172,8 @@ export function getPeerManager(): PeerManager | null {
 }
 
 export function shutdownPeerManager(reason = 'shutdown'): void {
+  setupGeneration += 1;
+  stopHostIceRefresh();
   manager?.dispose(reason);
   manager = null;
   p2pManager?.dispose(reason);

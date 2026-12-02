@@ -14,7 +14,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { RtcSignalPayload } from '@remotebridge/shared';
-import type { RtcIceConfig } from './ice-config';
+import type { NativeIceServer, RtcIceConfig } from './ice-config';
 
 export interface NativeDataChannel {
   getLabel(): string;
@@ -30,9 +30,14 @@ export interface NativeDataChannel {
   setBufferedAmountLowThreshold(value: number): void;
 }
 
+export interface NativeSelectedCandidate {
+  type: string;
+  transportType?: string;
+}
+
 export interface NativeSelectedPair {
-  local: { type: string };
-  remote: { type: string };
+  local: NativeSelectedCandidate;
+  remote: NativeSelectedCandidate;
 }
 
 export interface NativePeerConnection {
@@ -50,16 +55,58 @@ export interface NativePeerConnection {
   onIceStateChange(cb: (state: string) => void): void;
   onDataChannel(cb: (dc: NativeDataChannel) => void): void;
   getSelectedCandidatePair(): NativeSelectedPair | null;
+  rtt?(): number;
+  bytesSent?(): number;
+  bytesReceived?(): number;
 }
 
 export interface NativePeerConfig {
-  iceServers: string[];
+  iceServers: NativeIceServer[];
   iceTransportPolicy: 'all' | 'relay';
 }
 
 export type NativePeerFactory = (name: string, config: NativePeerConfig) => NativePeerConnection;
 
 export type PeerPath = 'direct' | 'turn';
+
+export type RtcCandidateKind = 'host' | 'srflx' | 'prflx' | 'relay' | 'unknown';
+export type RtcTransportKind = 'udp' | 'tcp' | 'tls' | 'unknown';
+
+export interface PeerDiagnostics {
+  sessionId: string;
+  path: PeerPath | null;
+  selectedLocalType: RtcCandidateKind;
+  selectedRemoteType: RtcCandidateKind;
+  transportType: RtcTransportKind;
+  rttMs?: number;
+  bytesSent?: number;
+  bytesReceived?: number;
+  state: string;
+}
+
+function normalizeCandidateType(raw: string | undefined): RtcCandidateKind {
+  const value = (raw ?? '').toLowerCase();
+  if (value === 'host' || value === 'srflx' || value === 'prflx' || value === 'relay') {
+    return value;
+  }
+  return 'unknown';
+}
+
+function normalizeTransportType(raw: string | undefined): RtcTransportKind {
+  const value = (raw ?? '').toLowerCase();
+  if (value === 'udp') return 'udp';
+  if (value === 'tcp') return 'tcp';
+  if (value === 'tls') return 'tls';
+  return 'unknown';
+}
+
+function safeState(pc: NativePeerConnection): string {
+  try {
+    return pc.state();
+  } catch {
+    return 'unknown';
+  }
+}
 
 export interface PeerManagerOptions {
   createPeerConnection: NativePeerFactory;
@@ -168,6 +215,42 @@ export class PeerManager {
     } catch {
       return null;
     }
+  }
+
+  /** 运行中刷新 ICE 配置（Server 下发的短时 TURN 凭证到期前更新）。 */
+  setIceConfig(config: RtcIceConfig): void {
+    this.options.iceConfig = config;
+  }
+
+  /**
+   * 连接路径诊断：selected candidate 类型、传输协议、RTT 与字节数。
+   * 不返回 address/port/candidate 文本，避免把 IP 写入运营指标。
+   */
+  getDiagnostics(sessionId: string): PeerDiagnostics | null {
+    const entry = this.peers.get(sessionId);
+    if (!entry) return null;
+    const pair = this.getSelectedPair(sessionId);
+    let rttMs: number | undefined;
+    let bytesSent: number | undefined;
+    let bytesReceived: number | undefined;
+    try {
+      rttMs = entry.pc.rtt?.();
+      bytesSent = entry.pc.bytesSent?.();
+      bytesReceived = entry.pc.bytesReceived?.();
+    } catch {
+      // 原生统计不可用时保持 undefined
+    }
+    return {
+      sessionId,
+      path: entry.path,
+      selectedLocalType: normalizeCandidateType(pair?.local.type),
+      selectedRemoteType: normalizeCandidateType(pair?.remote.type),
+      transportType: normalizeTransportType(pair?.local.transportType),
+      ...(rttMs !== undefined && Number.isFinite(rttMs) ? { rttMs: Math.max(0, Math.round(rttMs)) } : {}),
+      ...(bytesSent !== undefined && Number.isFinite(bytesSent) ? { bytesSent: Math.max(0, Math.round(bytesSent)) } : {}),
+      ...(bytesReceived !== undefined && Number.isFinite(bytesReceived) ? { bytesReceived: Math.max(0, Math.round(bytesReceived)) } : {}),
+      state: safeState(entry.pc),
+    };
   }
 
   getDataChannel(sessionId: string): NativeDataChannel | null {
