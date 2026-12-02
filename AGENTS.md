@@ -101,6 +101,8 @@ Host disk I/O is transport-neutral and must be reused, not forked, by future Dat
 
 RTC signaling (`apps/server/src/ws/rtc-signaling.ts`) is a session-scoped broker for `RTC_SIGNAL` (`packages/shared/src/ws-types.ts`, schema in `protocol/schemas.ts`, direction `both`). Routing derives the target exclusively from authenticated `ConnectionMeta`: Client→Host uses the client's own host/session; Host→Client requires `payload.clientId` bound to the same host and session. It enforces a per-connection token bucket, a 60-second `signalId` dedupe window and a per-session candidate quota, returns generic `RTC_*` errors, never persists SDP/candidates and never logs their contents. Disabled by default via `RTC_SIGNALING_ENABLED`; when off, valid `RTC_SIGNAL` frames receive `RTC_DISABLED`. Legacy file transfer is untouched.
 
+RTC PeerConnection (M3) — Desktop `apps/desktop/src/main/peer/peer-manager.ts` uses `node-datachannel` (lazy `require`, only when `RB_RTC_ENABLED=1`), follows browser-offer/host-answer, accepts only `rb-file-v1`, queues remote candidates until the offer is applied, classifies the selected candidate pair as `direct` (host/srflx) or `turn` (relay), and closes on failed/closed/disconnected-timeout, session revoke or control disconnect. `peer/setup.ts` wires it into `RelayClient`; any native load failure falls back to Legacy WSS. Web `apps/web/src/lib/peer/peer-manager.ts` uses native `RTCPeerConnection`, serializes signaling, queues candidates, supports `restartIce()`, and derives the path from `getStats()`. `node-datachannel` is externalized in `electron.vite.config.ts`; its platform `.node` is covered by `asarUnpack: ['**/*.node']`. Verification harness: `node scripts/peer-spike-browser.cjs` (Chromium ↔ node-datachannel echo + SHA-256; prefix with `ELECTRON_RUN_AS_NODE=1 <packaged electron>` to exercise the Electron Node runtime).
+
 ---
 
 ## Key Directories
@@ -161,6 +163,7 @@ RTC signaling (`apps/server/src/ws/rtc-signaling.ts`) is a session-scoped broker
   main/config/            electron-store configuration (safeStorage-encrypted secrets)
   main/local-relay.ts     embedded relay runner (utilityProcess.fork / spawn node)
   main/transfer/          transport-neutral Host disk I/O: file-stream (Range read loop), upload-writer
+  main/peer/              node-datachannel PeerManager (rb-file-v1, signaling wiring, ICE config)
   main/updater.ts         electron-updater (GitHub Releases)
   main/ipc/               auth, dirs, clients, messages, settings handlers
   preload/index.ts        contextBridge-exposed IPC (~40 invoke channels + 9 event:* push channels)
@@ -366,9 +369,9 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 
 Server (`apps/server/.env`): `JWT_SECRET`, `JWT_REFRESH_SECRET` (required, ≥32 chars, non-default, independent, non-derived in production), `ALLOWED_ORIGINS`, `RELAY_PORT` (3002), `RELAY_HOST`, `RB_DATA_DIR`, `NODE_ENV` (production enforces secret strength), `RATE_LIMIT_MAX` (10), `RATE_LIMIT_WINDOW` (60000), `LOG_LEVEL`, `RB_INSTANCE_ID`, `RTC_SIGNALING_ENABLED` (default false), `RTC_SIGNAL_RATE_PER_MIN` (120), `RTC_SIGNAL_BURST` (30), `RTC_SIGNAL_MAX_CANDIDATES_PER_SESSION` (64).
 
-Web (build-time, public): `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` — embedded at build, require rebuild to change; `NEXT_PUBLIC_RTC_ENABLED` (default false).
+Web (build-time, public): `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` — embedded at build, require rebuild to change; `NEXT_PUBLIC_RTC_ENABLED` (default false), `NEXT_PUBLIC_RTC_STUN_URLS` (empty = host candidates only), `NEXT_PUBLIC_RTC_ICE_POLICY` (`all`/`relay`).
 
-Desktop (runtime): `RELAY_URL`, `RELAY_API` (fallback ws/http://127.0.0.1:3002), `ELECTRON_RENDERER_URL` (dev), `LOG_LEVEL`, `RB_RTC_ENABLED` (default false), optional `REMOTEBRIDGE_CONNECT_API_URL`/`REMOTEBRIDGE_CONNECT_WS_URL` for the feature-gated cloud profile.
+Desktop (runtime): `RELAY_URL`, `RELAY_API` (fallback ws/http://127.0.0.1:3002), `ELECTRON_RENDERER_URL` (dev), `LOG_LEVEL`, `RB_RTC_ENABLED` (default false), `RTC_STUN_URLS` (comma-separated stun:/stuns:), `RTC_ICE_POLICY` (`all`/`relay`), `RB_MAX_RTC_PEERS` (16), optional `REMOTEBRIDGE_CONNECT_API_URL`/`REMOTEBRIDGE_CONNECT_WS_URL` for the feature-gated cloud profile.
 
 ---
 
