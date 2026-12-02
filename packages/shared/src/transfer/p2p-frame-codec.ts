@@ -15,7 +15,8 @@
  *   u32BE  dataLen
  *   -- hasMeta（仅 download 且 seq===0）：
  *      u64BE totalSize, u64BE rangeStart, u64BE rangeEnd,
- *      u16BE contentTypeLen + UTF-8, u16BE fileNameLen + UTF-8
+ *      u16BE contentTypeLen + UTF-8, u16BE fileNameLen + UTF-8,
+ *      [可选 etag：u16BE etagLen + UTF-8（仅 flags.bit2 置位时存在）]
  *   -- payload: dataLen 字节
  *
  * 解码对版本/kind/flags/长度/尾部多余字节全部 fail-closed。
@@ -29,13 +30,16 @@ export const P2P_MAX_FRAME_BYTES = 1024 * 1024;
 const MAX_TRANSFER_ID_BYTES = 128;
 const MAX_CONTENT_TYPE_BYTES = 255;
 const MAX_FILE_NAME_BYTES = 1024;
+const MAX_ETAG_BYTES = 256;
 const TRANSFER_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 const KIND_DOWNLOAD = 1;
 const KIND_UPLOAD = 2;
 const FLAG_EOF = 0b01;
 const FLAG_HAS_META = 0b10;
-const KNOWN_FLAGS = FLAG_EOF | FLAG_HAS_META;
+/** 首帧元数据在 fileName 之后携带 etag（续传身份校验） */
+const FLAG_META_ETAG = 0b100;
+const KNOWN_FLAGS = FLAG_EOF | FLAG_HAS_META | FLAG_META_ETAG;
 
 export type P2pFrameKind = 'download' | 'upload';
 
@@ -45,6 +49,8 @@ export interface P2pFrameMeta {
   rangeEnd: number;
   contentType: string;
   fileName: string;
+  /** 文件身份校验器（强 ETag）；跨 transport 续传时与 RESP_DOWNLOAD_READY 比对 */
+  etag?: string;
 }
 
 export interface P2pFrame {
@@ -139,11 +145,17 @@ export function encodeP2pFrame(frame: P2pFrame): Uint8Array {
   let metaBytes = 0;
   let contentTypeBytes: Uint8Array = new Uint8Array(0);
   let fileNameBytes: Uint8Array = new Uint8Array(0);
+  let etagBytes: Uint8Array | null = null;
   if (frame.meta) {
     contentTypeBytes = encodeUtf8(frame.meta.contentType, 'contentType', MAX_CONTENT_TYPE_BYTES);
     fileNameBytes = encodeUtf8(frame.meta.fileName, 'fileName', MAX_FILE_NAME_BYTES);
     if (fileNameBytes.length === 0) fail('fileName must not be empty');
-    metaBytes = 8 + 8 + 8 + 2 + 2 + contentTypeBytes.length + fileNameBytes.length;
+    if (frame.meta.etag !== undefined) {
+      etagBytes = encodeUtf8(frame.meta.etag, 'etag', MAX_ETAG_BYTES);
+      if (etagBytes.length === 0) fail('etag must not be empty');
+    }
+    metaBytes = 8 + 8 + 8 + 2 + 2 + contentTypeBytes.length + fileNameBytes.length
+      + (etagBytes ? 2 + etagBytes.length : 0);
   }
 
   const headerLength = 1 + 1 + 1 + 2 + idBytes.length + 4 + 4 + metaBytes;
@@ -157,7 +169,9 @@ export function encodeP2pFrame(frame: P2pFrame): Uint8Array {
   let pos = 0;
   view.setUint8(pos, P2P_FRAME_VERSION); pos += 1;
   view.setUint8(pos, encodeKind(frame.kind)); pos += 1;
-  const flags = (frame.eof ? FLAG_EOF : 0) | (frame.meta ? FLAG_HAS_META : 0);
+  const flags = (frame.eof ? FLAG_EOF : 0)
+    | (frame.meta ? FLAG_HAS_META : 0)
+    | (etagBytes ? FLAG_META_ETAG : 0);
   view.setUint8(pos, flags); pos += 1;
   view.setUint16(pos, idBytes.length); pos += 2;
   out.set(idBytes, pos); pos += idBytes.length;
@@ -172,6 +186,10 @@ export function encodeP2pFrame(frame: P2pFrame): Uint8Array {
     view.setUint16(pos, fileNameBytes.length); pos += 2;
     out.set(contentTypeBytes, pos); pos += contentTypeBytes.length;
     out.set(fileNameBytes, pos); pos += fileNameBytes.length;
+    if (etagBytes) {
+      view.setUint16(pos, etagBytes.length); pos += 2;
+      out.set(etagBytes, pos); pos += etagBytes.length;
+    }
   }
 
   out.set(frame.data, pos);
@@ -194,6 +212,8 @@ export function decodeP2pFrame(input: Uint8Array): P2pFrame {
   if ((flags & ~KNOWN_FLAGS) !== 0) fail('unknown flags: ' + flags);
   const eof = (flags & FLAG_EOF) !== 0;
   const hasMeta = (flags & FLAG_HAS_META) !== 0;
+  const hasMetaEtag = (flags & FLAG_META_ETAG) !== 0;
+  if (hasMetaEtag && !hasMeta) fail('etag flag requires meta');
 
   const idLength = view.getUint16(pos); pos += 2;
   if (idLength === 0 || idLength > MAX_TRANSFER_ID_BYTES) fail('invalid transferId length');
@@ -221,6 +241,15 @@ export function decodeP2pFrame(input: Uint8Array): P2pFrame {
     pos += contentTypeLength;
     const fileName = new TextDecoder().decode(input.subarray(pos, pos + fileNameLength));
     pos += fileNameLength;
+    let etag: string | undefined;
+    if (hasMetaEtag) {
+      if (pos + 2 > view.byteLength) fail('truncated etag length');
+      const etagLength = view.getUint16(pos); pos += 2;
+      if (etagLength === 0 || etagLength > MAX_ETAG_BYTES) fail('invalid etag length');
+      if (pos + etagLength > view.byteLength) fail('truncated etag');
+      etag = new TextDecoder().decode(input.subarray(pos, pos + etagLength));
+      pos += etagLength;
+    }
     if (total.value > 0) {
       if (
         rangeStart.value >= total.value ||
@@ -238,6 +267,7 @@ export function decodeP2pFrame(input: Uint8Array): P2pFrame {
       rangeEnd: rangeEnd.value,
       contentType,
       fileName,
+      ...(etag !== undefined ? { etag } : {}),
     };
   } else if (kind === 'download' && seq === 0) {
     fail('first download frame must carry meta');

@@ -20,6 +20,7 @@ import type {
   CmdListUploadTargetsPayload,
   CmdP2pTransferCancelPayload,
   CmdP2pTransferStartPayload,
+  CmdP2pUploadStopPayload,
   CmdRequestDownloadPayload,
   CmdRequestPreviewPayload,
   CmdUploadFileChunkPayload,
@@ -41,6 +42,7 @@ import type {
   RespP2pTransferCompletePayload,
   RespP2pTransferErrorPayload,
   RespP2pTransferProgressPayload,
+  RespP2pUploadStoppedPayload,
   RespPreviewErrorPayload,
   RespPreviewReadyPayload,
   RespTransferStatePayload,
@@ -610,6 +612,7 @@ function validateRespDownloadReadyPayload(payload: unknown): RespDownloadReadyPa
     fileSize: asNonNegativeInt(p.fileSize, 'fileSize', Number.MAX_SAFE_INTEGER),
     expiresAt: asNonNegativeInt(p.expiresAt, 'expiresAt', Number.MAX_SAFE_INTEGER),
     resourceId: asOptionalNonEmptyString(p.resourceId, 'resourceId'),
+    p2pHandle: asOptionalNonEmptyString(p.p2pHandle, 'p2pHandle', LIMITS.id),
     etag: asOptionalNonEmptyString(p.etag, 'etag', LIMITS.etag),
     lastModified: asOptionalNonEmptyString(p.lastModified, 'lastModified', LIMITS.httpDate),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
@@ -766,13 +769,19 @@ function validateCmdP2pTransferStartPayload(payload: unknown): CmdP2pTransferSta
   const mode = asEnum(p.mode, 'mode', P2P_TRANSFER_MODES);
   const transferId = asP2pTransferId(p.transferId);
   const token = p.token === undefined ? undefined : asNonEmptyString(p.token, 'token', LIMITS.token);
+  const p2pHandle = p.p2pHandle === undefined
+    ? undefined
+    : asNonEmptyString(p.p2pHandle, 'p2pHandle', LIMITS.id);
   const rangeStart = asOptionalNonNegativeInt(p.rangeStart, 'rangeStart', Number.MAX_SAFE_INTEGER);
   const rangeEnd = asOptionalNonNegativeInt(p.rangeEnd, 'rangeEnd', Number.MAX_SAFE_INTEGER);
   const upload = p.upload === undefined ? undefined : validateUploadStartPayload(p.upload);
 
   if (mode === 'download') {
-    if (!token) {
-      throw new InvalidPayloadError(WSMessageType.CMD_P2P_TRANSFER_START, 'token is required for download');
+    if ((token === undefined) === (p2pHandle === undefined)) {
+      throw new InvalidPayloadError(
+        WSMessageType.CMD_P2P_TRANSFER_START,
+        'exactly one of token or p2pHandle is required for download',
+      );
     }
     if (upload) {
       throw new InvalidPayloadError(WSMessageType.CMD_P2P_TRANSFER_START, 'upload metadata is not allowed for download');
@@ -781,8 +790,8 @@ function validateCmdP2pTransferStartPayload(payload: unknown): CmdP2pTransferSta
     if (!upload) {
       throw new InvalidPayloadError(WSMessageType.CMD_P2P_TRANSFER_START, 'upload metadata is required for upload');
     }
-    if (token) {
-      throw new InvalidPayloadError(WSMessageType.CMD_P2P_TRANSFER_START, 'token is not allowed for upload');
+    if (token || p2pHandle) {
+      throw new InvalidPayloadError(WSMessageType.CMD_P2P_TRANSFER_START, 'download authorization is not allowed for upload');
     }
     if (rangeStart !== undefined || rangeEnd !== undefined) {
       throw new InvalidPayloadError(WSMessageType.CMD_P2P_TRANSFER_START, 'range is not allowed for upload');
@@ -796,6 +805,7 @@ function validateCmdP2pTransferStartPayload(payload: unknown): CmdP2pTransferSta
     transferId,
     mode,
     token,
+    p2pHandle,
     rangeStart,
     rangeEnd,
     upload,
@@ -814,11 +824,24 @@ function validateCmdP2pTransferCancelPayload(payload: unknown): CmdP2pTransferCa
   };
 }
 
+function validateCmdP2pUploadStopPayload(payload: unknown): CmdP2pUploadStopPayload {
+  const p = asPayloadObject(payload, WSMessageType.CMD_P2P_UPLOAD_STOP);
+  return {
+    transferId: asP2pTransferId(p.transferId),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
 function validateRespP2pTransferAcceptedPayload(payload: unknown): RespP2pTransferAcceptedPayload {
   const p = asPayloadObject(payload, WSMessageType.RESP_P2P_TRANSFER_ACCEPTED);
   return {
     transferId: asP2pTransferId(p.transferId),
     mode: asEnum(p.mode, 'mode', P2P_TRANSFER_MODES),
+    totalSize: asOptionalNonNegativeInt(p.totalSize, 'totalSize', Number.MAX_SAFE_INTEGER),
+    rangeStart: asOptionalNonNegativeInt(p.rangeStart, 'rangeStart', Number.MAX_SAFE_INTEGER),
+    rangeEnd: asOptionalNonNegativeInt(p.rangeEnd, 'rangeEnd', Number.MAX_SAFE_INTEGER),
+    etag: asOptionalNonEmptyString(p.etag, 'etag', LIMITS.etag),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
     sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
@@ -860,6 +883,26 @@ function validateRespP2pTransferErrorPayload(payload: unknown): RespP2pTransferE
     transferId: asP2pTransferId(p.transferId),
     code: asNonEmptyString(p.code, 'code', LIMITS.errorCode),
     message: asString(p.message, 'message', LIMITS.errorMessage),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+const P2P_UPLOAD_STOP_STATUSES = ['paused', 'completed', 'unknown'] as const;
+
+function validateRespP2pUploadStoppedPayload(payload: unknown): RespP2pUploadStoppedPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_P2P_UPLOAD_STOPPED);
+  return {
+    transferId: asP2pTransferId(p.transferId),
+    status: asEnum(p.status, 'status', P2P_UPLOAD_STOP_STATUSES),
+    receivedBytes: asNonNegativeInt(p.receivedBytes, 'receivedBytes', Number.MAX_SAFE_INTEGER),
+    nextSeq: asNonNegativeInt(p.nextSeq, 'nextSeq', Number.MAX_SAFE_INTEGER),
+    totalSize: asNonNegativeInt(p.totalSize, 'totalSize', Number.MAX_SAFE_INTEGER),
+    savedPath: asOptionalNonEmptyString(p.savedPath, 'savedPath', LIMITS.path),
+    sha256: p.sha256 === undefined
+      ? undefined
+      : asOptionalNonEmptyString(p.sha256, 'sha256', 64)?.toLowerCase(),
+    message: asOptionalString(p.message, 'message', LIMITS.errorMessage),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
     sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
@@ -1028,10 +1071,12 @@ const validators = new Map<WSMessageType, ValidatorFn>([
   [WSMessageType.RTC_SIGNAL, validateRtcSignalPayload],
   [WSMessageType.CMD_P2P_TRANSFER_START, validateCmdP2pTransferStartPayload],
   [WSMessageType.CMD_P2P_TRANSFER_CANCEL, validateCmdP2pTransferCancelPayload],
+  [WSMessageType.CMD_P2P_UPLOAD_STOP, validateCmdP2pUploadStopPayload],
   [WSMessageType.RESP_P2P_TRANSFER_ACCEPTED, validateRespP2pTransferAcceptedPayload],
   [WSMessageType.RESP_P2P_TRANSFER_PROGRESS, validateRespP2pTransferProgressPayload],
   [WSMessageType.RESP_P2P_TRANSFER_COMPLETE, validateRespP2pTransferCompletePayload],
   [WSMessageType.RESP_P2P_TRANSFER_ERROR, validateRespP2pTransferErrorPayload],
+  [WSMessageType.RESP_P2P_UPLOAD_STOPPED, validateRespP2pUploadStoppedPayload],
   [WSMessageType.ERROR, validateErrorPayload],
   [WSMessageType.ACK, validateAckPayload],
 ]);
@@ -1085,10 +1130,12 @@ export const MESSAGE_DIRECTION: Record<WSMessageType, DirectionPolicy> = {
   [WSMessageType.RTC_SIGNAL]: 'both',
   [WSMessageType.CMD_P2P_TRANSFER_START]: 'client',
   [WSMessageType.CMD_P2P_TRANSFER_CANCEL]: 'client',
+  [WSMessageType.CMD_P2P_UPLOAD_STOP]: 'client',
   [WSMessageType.RESP_P2P_TRANSFER_ACCEPTED]: 'host',
   [WSMessageType.RESP_P2P_TRANSFER_PROGRESS]: 'host',
   [WSMessageType.RESP_P2P_TRANSFER_COMPLETE]: 'host',
   [WSMessageType.RESP_P2P_TRANSFER_ERROR]: 'host',
+  [WSMessageType.RESP_P2P_UPLOAD_STOPPED]: 'host',
   [WSMessageType.ERROR]: 'relay',
   [WSMessageType.ACK]: 'relay',
 };

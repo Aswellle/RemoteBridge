@@ -39,6 +39,37 @@ describe('P2P frame codec', () => {
     expect(decoded.meta).toEqual(frame.meta);
   });
 
+  it('roundtrips an optional etag in download metadata', () => {
+    const frame = downloadFrame({
+      meta: {
+        totalSize: 12,
+        rangeStart: 0,
+        rangeEnd: 11,
+        contentType: 'text/plain',
+        fileName: 'a.txt',
+        etag: '"12-1700000000000"',
+      },
+    });
+    const decoded = decodeP2pFrame(encodeP2pFrame(frame));
+    expect(decoded.meta?.etag).toBe('"12-1700000000000"');
+    // 无 etag 的旧帧仍可解码
+    const plain = decodeP2pFrame(encodeP2pFrame(downloadFrame()));
+    expect(plain.meta?.etag).toBeUndefined();
+  });
+
+  it('rejects an etag flag without metadata', () => {
+    const encoded = encodeP2pFrame({
+      kind: 'upload',
+      transferId: 'u-1',
+      seq: 1,
+      eof: false,
+      data: new Uint8Array([1]),
+    });
+    const bad = encoded.slice();
+    bad[2] |= 0b100;
+    expect(() => decodeP2pFrame(bad)).toThrow(InvalidBinaryFrameError);
+  });
+
   it('roundtrips upload frames and an empty eof frame', () => {
     const upload: P2pFrame = {
       kind: 'upload',

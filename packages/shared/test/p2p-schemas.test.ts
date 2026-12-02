@@ -115,6 +115,62 @@ describe('P2P transfer control schemas', () => {
     }))).toThrow(InvalidPayloadError);
   });
 
+  it('accepts a download start with an opaque p2pHandle', () => {
+    const msg = validateMessage(envelope(WSMessageType.CMD_P2P_TRANSFER_START, {
+      transferId: 't-1',
+      mode: 'download',
+      p2pHandle: 'handle-1',
+      rangeStart: 10,
+    }), 'client');
+    expect(msg.payload).toMatchObject({ p2pHandle: 'handle-1', mode: 'download' });
+  });
+
+  it('requires exactly one download authorization for download mode', () => {
+    expect(() => validateMessage(envelope(WSMessageType.CMD_P2P_TRANSFER_START, {
+      transferId: 't-1',
+      mode: 'download',
+      token: 'tok',
+      p2pHandle: 'h',
+    }))).toThrow(InvalidPayloadError);
+
+    expect(() => validateMessage(envelope(WSMessageType.CMD_P2P_TRANSFER_START, {
+      transferId: 'u-1',
+      mode: 'upload',
+      p2pHandle: 'h',
+      upload,
+    }))).toThrow(InvalidPayloadError);
+  });
+
+  it('validates upload stop and host-confirmed stopped responses', () => {
+    expect(() => validateMessage(envelope(WSMessageType.CMD_P2P_UPLOAD_STOP, {
+      transferId: 'u-1',
+    }), 'client')).not.toThrow();
+
+    expect(() => validateMessage(envelope(WSMessageType.RESP_P2P_UPLOAD_STOPPED, {
+      transferId: 'u-1',
+      status: 'paused',
+      receivedBytes: 100,
+      nextSeq: 1,
+      totalSize: 200,
+    }), 'host')).not.toThrow();
+
+    expect(() => validateMessage(envelope(WSMessageType.RESP_P2P_UPLOAD_STOPPED, {
+      transferId: 'u-1',
+      status: 'paused',
+      receivedBytes: 100,
+      nextSeq: 1,
+      totalSize: 200,
+    }), 'client')).toThrow();
+
+    expect(() => validateMessage(envelope(WSMessageType.RESP_P2P_UPLOAD_STOPPED, {
+      transferId: 'u-1',
+      status: 'running',
+      receivedBytes: 1,
+      nextSeq: 0,
+      totalSize: 2,
+    }))).toThrow(InvalidPayloadError);
+  });
+
   it('accepts cancel with a bounded reason', () => {
     expect(() => validateMessage(envelope(WSMessageType.CMD_P2P_TRANSFER_CANCEL, {
       transferId: 't-1',

@@ -70,10 +70,13 @@ export enum WSMessageType {
   // P2P 文件传输控制面（文件块走 DataChannel，不经 Relay）
   CMD_P2P_TRANSFER_START = 'CMD_P2P_TRANSFER_START',
   CMD_P2P_TRANSFER_CANCEL = 'CMD_P2P_TRANSFER_CANCEL',
+  /** 上传 DataChannel 失败时请求 Host 暂停并回传已确认写入的 offset */
+  CMD_P2P_UPLOAD_STOP = 'CMD_P2P_UPLOAD_STOP',
   RESP_P2P_TRANSFER_ACCEPTED = 'RESP_P2P_TRANSFER_ACCEPTED',
   RESP_P2P_TRANSFER_PROGRESS = 'RESP_P2P_TRANSFER_PROGRESS',
   RESP_P2P_TRANSFER_COMPLETE = 'RESP_P2P_TRANSFER_COMPLETE',
   RESP_P2P_TRANSFER_ERROR = 'RESP_P2P_TRANSFER_ERROR',
+  RESP_P2P_UPLOAD_STOPPED = 'RESP_P2P_UPLOAD_STOPPED',
   // 错误处理
   ERROR = 'ERROR',
   ACK = 'ACK',
@@ -169,6 +172,8 @@ export interface RespDownloadReadyPayload extends RelayRoutingFields {
   expiresAt: number;
   /** P1-04: Opaque resource ID for URL-safe file access (filePath not in URL) */
   resourceId?: string;
+  /** P2P 下载的一次性授权句柄（Host 启用 RTC 时下发） */
+  p2pHandle?: string;
   /** File identity validator for conditional Range resume (strong ETag). */
   etag?: string;
   /** HTTP-date identity validator, used when If-Range carries a date. */
@@ -501,6 +506,11 @@ export interface CmdP2pTransferStartPayload extends RelayRoutingFields {
   mode: P2pTransferMode;
   /** 下载：复用 Host 签发的短时、clientId-bound 下载令牌 */
   token?: string;
+  /**
+   * 下载：RESP_DOWNLOAD_READY 下发的一次性授权句柄。
+   * 句柄由 Host 映射到下载令牌，避免令牌出现在控制面 payload 中。
+   */
+  p2pHandle?: string;
   /** 下载：可选 Range（含端点） */
   rangeStart?: number;
   rangeEnd?: number;
@@ -513,9 +523,20 @@ export interface CmdP2pTransferCancelPayload extends RelayRoutingFields {
   reason?: P2pCancelReason;
 }
 
+/** 上传 DataChannel 不可继续时，把字节流停在 Host 已确认写入的位置，保留续传点。 */
+export interface CmdP2pUploadStopPayload extends RelayRoutingFields {
+  transferId: string;
+}
+
 export interface RespP2pTransferAcceptedPayload extends RelayRoutingFields {
   transferId: string;
   mode: P2pTransferMode;
+  /** 下载：Host 实际打开的文件大小与区间（供客户端校验首帧） */
+  totalSize?: number;
+  rangeStart?: number;
+  rangeEnd?: number;
+  /** 下载：Host 打开文件时计算的强 ETag；与 RESP_DOWNLOAD_READY 不一致时不得拼接 */
+  etag?: string;
 }
 
 export interface RespP2pTransferProgressPayload extends RelayRoutingFields {
@@ -537,4 +558,18 @@ export interface RespP2pTransferErrorPayload extends RelayRoutingFields {
   transferId: string;
   code: string;
   message: string;
+}
+
+export type P2pUploadStopStatus = 'paused' | 'completed' | 'unknown';
+
+export interface RespP2pUploadStoppedPayload extends RelayRoutingFields {
+  transferId: string;
+  status: P2pUploadStopStatus;
+  /** Host 磁盘已确认写入（重开后仍需核对 stat）的字节数 */
+  receivedBytes: number;
+  nextSeq: number;
+  totalSize: number;
+  savedPath?: string;
+  sha256?: string;
+  message?: string;
 }

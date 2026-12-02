@@ -533,6 +533,7 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     case WSMessageType.CMD_UPLOAD_RESUME:
     case WSMessageType.CMD_P2P_TRANSFER_START:
     case WSMessageType.CMD_P2P_TRANSFER_CANCEL:
+    case WSMessageType.CMD_P2P_UPLOAD_STOP:
       // P1-04: Create an opaque resource grant for download/preview requests
       // from clients, so the Host's RESP_*_READY can carry a resourceId.
       if (
@@ -600,6 +601,7 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     case WSMessageType.RESP_P2P_TRANSFER_PROGRESS:
     case WSMessageType.RESP_P2P_TRANSFER_COMPLETE:
     case WSMessageType.RESP_P2P_TRANSFER_ERROR:
+    case WSMessageType.RESP_P2P_UPLOAD_STOPPED:
     case WSMessageType.MSG_NOTIFICATION:
       // 文件上传成功：persist 一条 type:'file' 的消息，否则这次文件发送在
       // P1-04: Inject resourceId into download/preview responses (host → client).
