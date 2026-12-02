@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { Shield, Monitor, Loader2, Clock, ChevronRight, History } from 'lucide-react';
 import { toast } from 'sonner';
@@ -205,6 +206,11 @@ export default function HomePage() {
                 ) : '连接'}
               </button>
             </form>
+            <p className="mt-4 text-center text-xs text-muted-foreground">
+              <Link href="/privacy" className="underline-offset-2 hover:underline">
+                隐私与 P2P 说明
+              </Link>
+            </p>
           </motion.div>
         </div>
       </div>
