@@ -1,9 +1,17 @@
 import Store from 'electron-store';
 import { Rectangle, safeStorage } from 'electron';
+import type { ConnectionProfile } from '@remotebridge/shared';
 import log from '../logger';
 import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
+import {
+  CONNECTION_PROFILE_VERSION,
+  deriveModeFromUrls,
+  normalizeConnectionProfile,
+  resolveConnectionProfile,
+  type ProfileResolution,
+} from './connection-profile';
 
 // ===== 文件上传保存路径 =====
 export interface UploadPaths {
@@ -21,6 +29,9 @@ interface ConfigSchema {
   hostToken: string;
   relayUrl: string;
   relayApiUrl: string;
+  /** 版本化连接配置；旧用户由 relayUrl/relayApiUrl 自动迁移 */
+  connectionProfile: ConnectionProfile | null;
+  connectionProfileVersion: number;
   windowBounds: Rectangle | null;
   autoStart: boolean;
   minimizeToTray: boolean;
@@ -44,6 +55,8 @@ const defaults: ConfigSchema = {
   // 而 relay 默认只监听 IPv4，localhost 会导致首次自动连接 EACCES/ECONNREFUSED
   relayUrl: 'ws://127.0.0.1:3002/ws',
   relayApiUrl: 'http://127.0.0.1:3002/api/v1',
+  connectionProfile: null,
+  connectionProfileVersion: 0,
   windowBounds: null,
   autoStart: false,
   minimizeToTray: true,
@@ -95,6 +108,61 @@ const configStore = new Store<ConfigSchema>({
   defaults,
 });
 
+// ===== 连接配置：旧 relayUrl/relayApiUrl 自动迁移 =====
+function persistConnectionProfile(profile: ConnectionProfile): void {
+  configStore.set('connectionProfile', profile);
+  configStore.set('connectionProfileVersion', CONNECTION_PROFILE_VERSION);
+}
+
+function readConnectionProfile(): ProfileResolution {
+  const resolution = resolveConnectionProfile({
+    stored: configStore.get('connectionProfile', null),
+    storedVersion: configStore.get('connectionProfileVersion', 0),
+    legacy: {
+      relayUrl: configStore.get('relayUrl', defaults.relayUrl),
+      relayApiUrl: configStore.get('relayApiUrl', defaults.relayApiUrl),
+    },
+    fallbackLegacy: {
+      relayUrl: defaults.relayUrl,
+      relayApiUrl: defaults.relayApiUrl,
+    },
+    cloudEndpoints: {
+      apiUrl: process.env.REMOTEBRIDGE_CONNECT_API_URL,
+      wsUrl: process.env.REMOTEBRIDGE_CONNECT_WS_URL,
+    },
+    rtcEnabled: process.env.RB_RTC_ENABLED === '1',
+  });
+
+  if (resolution.persist) {
+    persistConnectionProfile(resolution.profile);
+  }
+  if (resolution.warning) {
+    log.warn(resolution.warning);
+  }
+  return resolution;
+}
+
+/**
+ * 旧设置页仍只编辑 relayUrl/relayApiUrl；保存后同步刷新 profile，
+ * 模式按地址是否为回环自动归类，传输策略沿用当前值（默认 legacy-ws）。
+ */
+function syncConnectionProfileFromLegacy(): void {
+  const wsUrl = configStore.get('relayUrl', defaults.relayUrl);
+  const apiUrl = configStore.get('relayApiUrl', defaults.relayApiUrl);
+  const current = configStore.get('connectionProfileVersion', 0) === CONNECTION_PROFILE_VERSION
+    ? normalizeConnectionProfile(configStore.get('connectionProfile', null))
+    : null;
+
+  persistConnectionProfile({
+    mode: deriveModeFromUrls(wsUrl, apiUrl),
+    wsUrl,
+    apiUrl,
+    transferPolicy: current?.transferPolicy ?? 'legacy-ws',
+    rtcEnabled: current?.rtcEnabled ?? false,
+    ...(current?.webOrigin ? { webOrigin: current.webOrigin } : {}),
+  });
+}
+
 // ===== 导出配置操作 =====
 export const config = {
   // Host ID
@@ -109,13 +177,34 @@ export const config = {
   getHostToken: (): string => decryptField(configStore.get('hostToken', '')),
   setHostToken: (value: string): void => { configStore.set('hostToken', encryptField(value)); },
 
-  // Relay URL (WebSocket)
-  getRelayUrl: (): string => configStore.get('relayUrl', defaults.relayUrl),
-  setRelayUrl: (value: string): void => { configStore.set('relayUrl', value); },
+  // Relay URL (WebSocket) — 由 ConnectionProfile 派生，旧配置自动迁移
+  getRelayUrl: (): string => readConnectionProfile().profile.wsUrl,
+  setRelayUrl: (value: string): void => {
+    configStore.set('relayUrl', value);
+    syncConnectionProfileFromLegacy();
+  },
 
   // Relay API URL
-  getRelayApiUrl: (): string => configStore.get('relayApiUrl', defaults.relayApiUrl),
-  setRelayApiUrl: (value: string): void => { configStore.set('relayApiUrl', value); },
+  getRelayApiUrl: (): string => readConnectionProfile().profile.apiUrl,
+  setRelayApiUrl: (value: string): void => {
+    configStore.set('relayApiUrl', value);
+    syncConnectionProfileFromLegacy();
+  },
+
+  // 版本化连接配置
+  getConnectionProfile: (): ConnectionProfile => readConnectionProfile().profile,
+  getConnectionProfileResolution: (): ProfileResolution => readConnectionProfile(),
+  isCloudProfileAvailable: (): boolean => readConnectionProfile().cloudAvailable,
+  getRtcEnabled: (): boolean => readConnectionProfile().profile.rtcEnabled,
+  setConnectionProfile: (value: ConnectionProfile): boolean => {
+    const normalized = normalizeConnectionProfile(value);
+    if (!normalized) return false;
+    persistConnectionProfile(normalized);
+    // 保持旧字段同步，避免回滚到旧版本时丢失用户地址
+    configStore.set('relayUrl', normalized.wsUrl);
+    configStore.set('relayApiUrl', normalized.apiUrl);
+    return true;
+  },
 
   // Window Bounds
   getWindowBounds: (): Rectangle | null => configStore.get('windowBounds', null),
