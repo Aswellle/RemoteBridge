@@ -6,6 +6,7 @@ import { normalizePathForComparison, validatePath } from '../security/path-guard
 import { logAccess } from '../security/audit-logger';
 import { createDownloadToken } from '../file-server/token-manager';
 import { getFileServerPort } from '../file-server/server';
+import { createP2pDownloadAuthorization } from '../transfer/p2p-download-auth';
 import fs from 'fs/promises';
 import path from 'path';
 import log from '../logger';
@@ -325,6 +326,17 @@ export function setupDirWsHandlers(_mainWindow: BrowserWindow | null): void {
       //    与句柄读取都作用于它，链接路径不再出现在授权链路里
       const token = createDownloadToken(realFilePath, clientId);
 
+      // P2P 可用时下发一次性句柄：浏览器用 DataChannel 取文件时不接触令牌，
+      // 回退 HTTP 时仍走 Relay 的 resourceId 链路，两者互不影响。
+      const p2pHandle = clientId && sessionId
+        ? createP2pDownloadAuthorization({
+          token: token.token,
+          clientId,
+          sessionId,
+          expiresAt: token.expiresAt,
+        })
+        : null;
+
       // 5. 构建下载 URL
       const port = getFileServerPort();
       const downloadUrl = `http://127.0.0.1:${port}/download?token=${token.token}`;
@@ -347,6 +359,7 @@ export function setupDirWsHandlers(_mainWindow: BrowserWindow | null): void {
           fileName: path.basename(filePath),
           fileSize: stat.size,
           expiresAt: token.expiresAt,
+          ...(p2pHandle ? { p2pHandle } : {}),
           // 下载端用它们做条件 Range 续传：只有文件身份未变化才允许拼接
           etag: buildFileEtag(stat.size, stat.mtimeMs),
           lastModified: stat.mtime.toUTCString(),

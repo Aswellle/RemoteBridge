@@ -8,6 +8,7 @@ import {
   WSMessageType,
   type CmdP2pTransferCancelPayload,
   type CmdP2pTransferStartPayload,
+  type CmdP2pUploadStopPayload,
   type RtcSignalPayload,
   type SessionRevokedPayload,
 } from '@remotebridge/shared';
@@ -16,8 +17,13 @@ import { getRelayClient } from '../ws-client/client';
 import log from '../logger';
 import { openAuthorizedDownload } from '../transfer/open-download';
 import {
+  consumeP2pDownloadAuthorization,
+  setP2pDownloadAuthorizationEnabled,
+} from '../transfer/p2p-download-auth';
+import {
   beginUploadTransfer,
   cancelUploadTransfer,
+  pauseUploadTransfer,
   processUploadChunkData,
 } from '../ws-client/handlers';
 import { getRtcIceConfig } from './ice-config';
@@ -38,6 +44,8 @@ export function setupPeerManager(): void {
   manager = null;
   p2pManager?.dispose('relay client replaced');
   p2pManager = null;
+  // 先撤销旧句柄签发；只有本次初始化成功才重新开启
+  setP2pDownloadAuthorizationEnabled(false);
 
   if (!config.getRtcEnabled()) {
     return;
@@ -51,9 +59,11 @@ export function setupPeerManager(): void {
     const p2p = new P2pTransferManager({
       sendControl: (message) => client.send(message),
       openDownload: openAuthorizedDownload,
+      consumeDownloadHandle: consumeP2pDownloadAuthorization,
       beginUpload: beginUploadTransfer,
       processUploadChunk: processUploadChunkData,
       cancelUpload: cancelUploadTransfer,
+      pauseUpload: pauseUploadTransfer,
       logger: log,
     });
     p2pManager = p2p;
@@ -81,6 +91,9 @@ export function setupPeerManager(): void {
     client.on(WSMessageType.CMD_P2P_TRANSFER_CANCEL, (payload: CmdP2pTransferCancelPayload) => {
       p2p.handleCancel(payload);
     });
+    client.on(WSMessageType.CMD_P2P_UPLOAD_STOP, (payload: CmdP2pUploadStopPayload) => {
+      p2p.handleStop(payload);
+    });
     client.on(WSMessageType.SESSION_REVOKED, (payload: SessionRevokedPayload) => {
       current.closePeer(payload.sessionId, 'session revoked');
       p2p.detachChannel(payload.sessionId, 'session revoked');
@@ -91,6 +104,7 @@ export function setupPeerManager(): void {
     });
 
     manager = current;
+    setP2pDownloadAuthorizationEnabled(true);
     log.info('RTC PeerManager 已启用', {
       iceServers: iceConfig.iceServers.length,
       iceTransportPolicy: iceConfig.iceTransportPolicy,
@@ -112,4 +126,5 @@ export function shutdownPeerManager(reason = 'shutdown'): void {
   manager = null;
   p2pManager?.dispose(reason);
   p2pManager = null;
+  setP2pDownloadAuthorizationEnabled(false);
 }

@@ -10,7 +10,7 @@
 import fs from 'fs/promises';
 import type { FileHandle } from 'fs/promises';
 import path from 'path';
-import { validateRangeAgainstSize } from '@remotebridge/shared';
+import { buildFileEtag, validateRangeAgainstSize } from '@remotebridge/shared';
 import db from '../db/client';
 import { validatePath, validatePathTOCTOU } from '../security/path-guard';
 import { logAccess } from '../security/audit-logger';
@@ -38,6 +38,8 @@ export type OpenDownloadResult =
     end: number;
     contentType: string;
     fileName: string;
+    /** 与 RESP_DOWNLOAD_READY / HTTP 文件服务一致的强 ETag */
+    etag: string;
   }
   | {
     ok: false;
@@ -111,6 +113,7 @@ export async function openAuthorizedDownload(
   const ext = path.extname(filePath).slice(1).toLowerCase();
   const contentType = getContentTypeForExt(ext);
   const fileName = path.basename(filePath);
+  const etag = buildFileEtag(stat.size, stat.mtimeMs);
 
   await logAccess({ clientId, action: params.action, path: filePath, status: 'OK' });
 
@@ -124,5 +127,6 @@ export async function openAuthorizedDownload(
     end,
     contentType,
     fileName,
+    etag,
   };
 }

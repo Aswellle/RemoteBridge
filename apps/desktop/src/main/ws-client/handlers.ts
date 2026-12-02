@@ -527,14 +527,49 @@ async function discardPausedUploadsFor(predicate: (paused: PausedUpload) => bool
   }
 }
 
-async function pauseUpload(uploadId: string): Promise<void> {
+export interface UploadPauseSnapshot {
+  status: 'paused' | 'completed' | 'unknown';
+  receivedBytes: number;
+  nextSeq: number;
+  totalSize: number;
+  savedPath?: string;
+}
+
+/**
+ * 暂停上传并返回 Host 已确认写入的续传点。
+ *
+ * P2P 通道失败、客户端断开共用这条路径：返回的字节数来自 `actualBytes`
+ * （真正落盘并计入摘要的字节），不是客户端已发送/已排队的字节。
+ * 幂等：已经暂停的任务直接返回现有恢复点。
+ */
+export async function pauseUploadTransfer(uploadId: string): Promise<UploadPauseSnapshot | null> {
+  const alreadyPaused = pausedUploads.get(uploadId);
+  if (alreadyPaused) {
+    return {
+      status: 'paused',
+      receivedBytes: alreadyPaused.actualBytes,
+      nextSeq: alreadyPaused.seq,
+      totalSize: alreadyPaused.totalSize,
+    };
+  }
+  const recent = recentUploadResults.get(uploadId);
+  if (recent) {
+    return {
+      status: 'completed',
+      receivedBytes: recent.totalSize,
+      nextSeq: 0,
+      totalSize: recent.totalSize,
+      ...(recent.savedPath ? { savedPath: recent.savedPath } : {}),
+    };
+  }
+
   const transfer = uploadTransfers.get(uploadId);
-  if (!transfer || transfer.completed) return;
+  if (!transfer || transfer.completed) return null;
 
   transfer.completed = true;
   clearTimeout(transfer.timer);
   uploadTransfers.delete(uploadId);
-    transferTransportRegistry.release(uploadId);
+  transferTransportRegistry.release(uploadId);
 
   try {
     await closeTransferWriteStream(transfer);
@@ -552,7 +587,7 @@ async function pauseUpload(uploadId: string): Promise<void> {
     log.warn(`客户端暂停上传已达上限，放弃恢复点 uploadId=${uploadId}`);
     await unlink(transfer.tempPath).catch(() => {});
     await removeUploadSidecar(transfer.sidecarPath);
-    return;
+    return null;
   }
 
   const timer = setTimeout(() => {
@@ -579,6 +614,16 @@ async function pauseUpload(uploadId: string): Promise<void> {
     timer,
   });
   log.info(`上传已暂停，等待续传: ${uploadId} (${transfer.actualBytes}/${transfer.totalSize})`);
+  return {
+    status: 'paused',
+    receivedBytes: transfer.actualBytes,
+    nextSeq: transfer.seq,
+    totalSize: transfer.totalSize,
+  };
+}
+
+async function pauseUpload(uploadId: string): Promise<void> {
+  await pauseUploadTransfer(uploadId);
 }
 
 function pauseUploadsFor(predicate: (transfer: UploadTransferV2) => boolean): void {

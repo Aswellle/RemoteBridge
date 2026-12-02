@@ -15,6 +15,7 @@ import {
   encodeP2pFrame,
   type CmdP2pTransferCancelPayload,
   type CmdP2pTransferStartPayload,
+  type CmdP2pUploadStopPayload,
   type P2pFrame,
   type WSMessage,
 } from '@remotebridge/shared';
@@ -33,12 +34,29 @@ const DEFAULT_CHUNK_SIZE = 256 * 1024;
 const FRAME_HEADROOM = 2048;
 const PROGRESS_INTERVAL_MS = 250;
 
+/** Host 已确认写入的续传点（来自 pausedUploads） */
+export interface UploadPauseSnapshot {
+  receivedBytes: number;
+  nextSeq: number;
+  totalSize: number;
+  status: 'paused' | 'completed' | 'unknown';
+  savedPath?: string;
+  sha256?: string;
+}
+
 export interface P2pTransferManagerOptions {
   sendControl: (message: Partial<WSMessage>) => boolean;
   openDownload: (params: OpenDownloadParams) => Promise<OpenDownloadResult>;
+  /** p2pHandle → 下载令牌（一次性、clientId/sessionId 绑定） */
+  consumeDownloadHandle?: (handle: string, clientId: string, sessionId: string) => string | null;
   beginUpload: typeof beginUploadTransfer;
   processUploadChunk: typeof processUploadChunkData;
   cancelUpload: typeof cancelUploadTransfer;
+  /**
+   * 把上传停在 Host 已确认写入的位置（保留临时文件与 sidecar）。
+   * 返回 null 表示没有可续传状态。
+   */
+  pauseUpload: (transferId: string) => Promise<UploadPauseSnapshot | null>;
   logger?: {
     info: (...args: unknown[]) => void;
     warn: (...args: unknown[]) => void;
@@ -64,6 +82,8 @@ export class P2pTransferManager {
   private readonly downloads = new Map<string, ActiveDownload>();
   private readonly uploads = new Map<string, string>(); // transferId -> sessionId
   private readonly uploadQueues = new Map<string, Promise<void>>();
+  /** 已收到 eof、正在 finalize 的上传：通道关闭时不能暂停它们 */
+  private readonly uploadFinalizing = new Set<string>();
   private readonly lastProgressAt = new Map<string, number>();
   private disposed = false;
 
@@ -103,10 +123,15 @@ export class P2pTransferManager {
       }
     }
     for (const [transferId, sid] of [...this.uploads]) {
-      if (sid === sessionId) {
-        this.uploads.delete(transferId);
-        void this.options.cancelUpload(transferId, 'P2P 通道已关闭');
-      }
+      if (sid !== sessionId) continue;
+      this.uploads.delete(transferId);
+      if (this.uploadFinalizing.has(transferId)) continue;
+      // 通道意外关闭：保留 Host 已落盘的临时文件，等浏览器用
+      // CMD_P2P_UPLOAD_STOP / CMD_UPLOAD_RESUME 拿到确认 offset 后续传。
+      void this.options.pauseUpload(transferId).catch((err) => {
+        this.options.logger?.warn('P2P 上传暂停失败，改为取消:', { transferId, err });
+        return this.options.cancelUpload(transferId, 'P2P 通道已关闭').then(() => null);
+      });
     }
   }
 
@@ -132,6 +157,46 @@ export class P2pTransferManager {
     }
   }
 
+  /** 浏览器检测到 DataChannel 不可用时，要求 Host 暂停并返回确认 offset */
+  handleStop(payload: CmdP2pUploadStopPayload): void {
+    if (this.disposed) return;
+    void this.stopUpload(payload);
+  }
+
+  private async stopUpload(payload: CmdP2pUploadStopPayload): Promise<void> {
+    const { transferId, sessionId, clientId } = payload;
+    this.uploads.delete(transferId);
+    try {
+      const snapshot = await this.options.pauseUpload(transferId);
+      this.sendStopped(transferId, snapshot, sessionId, clientId);
+    } catch (err) {
+      this.options.logger?.error('P2P 上传停止失败:', err);
+      this.sendStopped(transferId, null, sessionId, clientId);
+    }
+  }
+
+  private sendStopped(
+    transferId: string,
+    snapshot: UploadPauseSnapshot | null,
+    sessionId?: string,
+    clientId?: string,
+  ): void {
+    this.sendControl({
+      type: WSMessageType.RESP_P2P_UPLOAD_STOPPED,
+      payload: {
+        transferId,
+        status: snapshot?.status ?? 'unknown',
+        receivedBytes: snapshot?.receivedBytes ?? 0,
+        nextSeq: snapshot?.nextSeq ?? 0,
+        totalSize: snapshot?.totalSize ?? 0,
+        ...(snapshot?.savedPath ? { savedPath: snapshot.savedPath } : {}),
+        ...(snapshot?.sha256 ? { sha256: snapshot.sha256 } : {}),
+        clientId,
+        sessionId,
+      },
+    });
+  }
+
   dispose(reason = 'disposed'): void {
     this.disposed = true;
     for (const sessionId of [...this.channels.keys()]) {
@@ -146,9 +211,21 @@ export class P2pTransferManager {
   }
 
   private async startDownload(payload: CmdP2pTransferStartPayload): Promise<void> {
-    const { transferId, token, sessionId, clientId, rangeStart, rangeEnd } = payload;
-    if (!sessionId || !clientId || !token) {
-      this.sendError(transferId, 'INVALID_P2P_START', '缺少 session/client/token', sessionId, clientId);
+    const { transferId, sessionId, clientId, rangeStart, rangeEnd } = payload;
+    if (!sessionId || !clientId) {
+      this.sendError(transferId, 'INVALID_P2P_START', '缺少 session/client', sessionId, clientId);
+      return;
+    }
+    let token = payload.token;
+    if (!token && payload.p2pHandle) {
+      token = this.options.consumeDownloadHandle?.(payload.p2pHandle, clientId, sessionId) ?? undefined;
+      if (!token) {
+        this.sendError(transferId, 'INVALID_P2P_HANDLE', 'P2P 下载授权无效或已过期', sessionId, clientId);
+        return;
+      }
+    }
+    if (!token) {
+      this.sendError(transferId, 'INVALID_P2P_START', '缺少下载授权', sessionId, clientId);
       return;
     }
     const channel = this.channels.get(sessionId);
@@ -178,7 +255,16 @@ export class P2pTransferManager {
     this.downloads.set(transferId, { sessionId, clientId, controller });
     this.sendControl({
       type: WSMessageType.RESP_P2P_TRANSFER_ACCEPTED,
-      payload: { transferId, mode: 'download', clientId, sessionId },
+      payload: {
+        transferId,
+        mode: 'download',
+        totalSize: opened.totalSize,
+        rangeStart: opened.start,
+        rangeEnd: opened.end,
+        etag: opened.etag,
+        clientId,
+        sessionId,
+      },
     });
 
     try {
@@ -218,6 +304,7 @@ export class P2pTransferManager {
           rangeEnd: 0,
           contentType: opened.contentType,
           fileName: opened.fileName,
+          etag: opened.etag,
         },
       });
       await transport.sendFrame(frame, signal);
@@ -259,6 +346,7 @@ export class P2pTransferManager {
                 rangeEnd: opened.end,
                 contentType: opened.contentType,
                 fileName: opened.fileName,
+                etag: opened.etag,
               },
             }
             : {}),
@@ -329,6 +417,7 @@ export class P2pTransferManager {
       return;
     }
 
+    if (frame.eof) this.uploadFinalizing.add(frame.transferId);
     const prev = this.uploadQueues.get(frame.transferId) ?? Promise.resolve();
     const next = prev
       .then(() => this.options.processUploadChunk(frame.transferId, frame.seq, frame.eof, Buffer.from(frame.data)))
@@ -340,6 +429,9 @@ export class P2pTransferManager {
       })
       .catch((err) => {
         this.options.logger?.error('P2P 上传 chunk 处理失败:', err);
+      })
+      .finally(() => {
+        this.uploadFinalizing.delete(frame.transferId);
       });
     this.uploadQueues.set(frame.transferId, next);
   }
