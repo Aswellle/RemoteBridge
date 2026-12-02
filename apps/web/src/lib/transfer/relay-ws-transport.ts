@@ -134,7 +134,12 @@ export class RelayWsTransferTransport extends BaseTransferTransport {
     if (!this.isOpen()) {
       throw new TransferTransportError('closed', '控制连接已关闭');
     }
-    this.socket.send(frame);
+    // 契约允许 ArrayBufferLike；WebSocket.send 要求 ArrayBuffer-backed 视图。
+    // 上传帧由 new Uint8Array 构造，通常可直接窄化；SharedArrayBuffer 视图则复制。
+    const payload = frame.buffer instanceof ArrayBuffer
+      ? (frame as Uint8Array<ArrayBuffer>)
+      : new Uint8Array(frame);
+    this.socket.send(payload);
   }
 
   protected onCloseTransport(): void {
