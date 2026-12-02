@@ -11,6 +11,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 var spawned: string[] = [];
+var spawnedEnv: Array<NodeJS.ProcessEnv> = [];
 var healthResponse: { kind: 'relay' | 'other' | 'refuse' | 'timeout' } = { kind: 'refuse' };
 var ipcHandlers = new Map<string, (...args: any[]) => any>();
 var sentStatuses: any[] = [];
@@ -31,8 +32,9 @@ vi.mock('electron', () => ({
 }));
 
 vi.mock('child_process', () => ({
-  spawn: (_cmd: string, args: string[]) => {
+  spawn: (_cmd: string, args: string[], options?: { env?: NodeJS.ProcessEnv }) => {
     spawned.push(args[0]);
+    spawnedEnv.push(options?.env ?? {});
     return {
       pid: 4242,
       stdout: { on: vi.fn() },
@@ -106,6 +108,7 @@ import { startLocalRelay, getLocalRelayState, stopLocalRelay } from '../src/main
 describe('startLocalRelay port probe', () => {
   beforeEach(() => {
     spawned = [];
+    spawnedEnv = [];
     sentStatuses = [];
     stopLocalRelay();
   });
@@ -143,6 +146,9 @@ describe('startLocalRelay port probe', () => {
     // dev 模式下会复核一次端口，但只应产生一个子进程
     expect(spawned.length).toBe(1);
     expect(spawned[0]).toContain('apps');
+    // 内置 Relay 必须固定回环监听，不能因远程访问需求改成 0.0.0.0
+    expect(spawnedEnv[0].RELAY_HOST).toBe('127.0.0.1');
+    expect(spawnedEnv[0].RELAY_PORT).toBe('3002');
   });
 
   it('rejects concurrent start requests while probing', async () => {
