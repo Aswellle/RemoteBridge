@@ -105,6 +105,8 @@ RTC PeerConnection (M3) — Desktop `apps/desktop/src/main/peer/peer-manager.ts`
 
 P2P file transfer (M4/M5) — control messages `CMD_P2P_TRANSFER_START/CANCEL`, `CMD_P2P_UPLOAD_STOP` and `RESP_P2P_TRANSFER_*` / `RESP_P2P_UPLOAD_STOPPED` go over the existing Relay WS (relay routes them like other CMD/RESP); file chunks use `packages/shared/src/transfer/p2p-frame-codec.ts` (`Uint8Array`/`DataView`, strict version/kind/flags/length checks; optional first-frame ETag under flag bit 2). Host `apps/desktop/src/main/peer/p2p-transfer.ts` reuses `openAuthorizedDownload` + `streamFileRange` for downloads (DownloadToken/clientId binding, whitelist, TOCTOU, Range) and `beginUploadTransfer` + `processUploadChunkData` for uploads (temp file, hash, quota, conflict policy, atomic rename). Downloads may authorize via a one-time `p2pHandle` (`transfer/p2p-download-auth.ts`) instead of exposing the download token; the handle maps to token + clientId + sessionId and is consumed once. Upload pausing reuses the 10-minute `pausedUploads`/sidecar machinery (`pauseUploadTransfer`), and `CMD_P2P_UPLOAD_STOP` returns the Host-confirmed `receivedBytes/nextSeq` from disk. Web `apps/web/src/lib/peer/p2p-transfer.ts` implements the streaming download client (bounded write queue, ETag/size validation, idle-timeout fallback) and the upload client (failure does not auto-cancel, so the Host keeps a resume point). `apps/web/src/lib/peer/session.ts` owns the per-WS-session PeerConnection/P2pTransferClient singleton; `hooks/useWebSocket.ts` routes `RTC_SIGNAL` and P2P control messages into it when `NEXT_PUBLIC_RTC_ENABLED` is on. `lib/download/source-router.ts` prefers P2P and falls back to `/proxy/resource` with Range/If-Range; `lib/download/download-sink.ts` streams via `showSaveFilePicker` when available and otherwise enforces a bounded Blob path. `transfer/transfer-registry.ts` locks a transferId to one transport (WS or P2P); `WebRtcDataChannelTransport` on both ends does bufferedAmount backpressure, AbortSignal and detach-only close because one DataChannel per session is shared. RTC still defaults off; when off, all transfers stay on Legacy WSS. End-to-end spikes: `node scripts/peer-p2p-transfer-e2e.cjs` (300 KB download + 200 KB upload) and `node scripts/peer-p2p-resume-e2e.cjs` (p2pHandle + 120 KB Range resume + mid-upload channel loss → Host-confirmed offset → WS resume, all SHA-256 compared).
 
+TURN/ICE and network diagnostics (M6) — `GET /api/v1/network/ice-config` (`apps/server/src/routes/network.ts`, Host JWT or Client cookie/Bearer) returns STUN plus coturn REST-style short-lived TURN credentials (`apps/server/src/rtc/ice-config.ts`: `username=<expiry>:rb:<role>:<hash>`, `credential=base64(HMAC-SHA1(sharedSecret, username))`). The shared secret never leaves Server/Coturn. Partial TURN configuration fails closed (`ICE_CONFIG_UNAVAILABLE`), and `ICE_POLICY=relay` without TURN also fails closed; requests may tighten to `relay` but never loosen it. Issuance is rate-limited per route plus `TURN_CREDENTIAL_MAX_PER_HOUR` / `TURN_CREDENTIAL_GLOBAL_MAX_PER_MINUTE` (`rtc/credential-quota.ts`). Desktop fetches the config through `peer/ice-config-client.ts` (cached until `expiresAt-60s`, env fallback, periodic refresh) and passes structured `{hostname,port,relayType,username,password}` servers to node-datachannel; relay-only without TURN disables P2P and keeps Legacy WSS. Web fetches the same endpoint (`lib/peer/ice-config.ts`, cached, build-time STUN as fallback) before creating `WebPeerSession`. Both ends report `RTC_STATS` (path direct/turn/relay/failed, candidate types, protocol, RTT, bytes; no IP/SDP/candidate text) over the existing WS; the relay consumes it and aggregates in `apps/server/src/rtc/metrics.ts`, exposed at `/health.rtc` and Host-authenticated `/api/v1/metrics/rtc` with failure-rate/TURN-budget warn logs. TransferCenter labels `P2P` / `P2P·TURN` / `中继`. coturn staging: `deploy/coturn/` (entrypoint-generated `use-auth-secret` config, quotas/bandwidth caps, private-peer denial, TLS only when certs exist). TURN relay-only spike: `node scripts/peer-turn-e2e.cjs` (skips explicitly when `TURN_URLS` + credentials/secret are not provided).
+
 ---
 
 ## Key Directories
@@ -129,7 +131,9 @@ P2P file transfer (M4/M5) — control messages `CMD_P2P_TRANSFER_START/CANCEL`, 
 ### apps/server/src
 ```
   index.ts                Fastify bootstrap, plugin/route registration, /health, graceful shutdown
-  routes/                 auth, hosts, messages, security-logs, proxy (REST API under /api/v1)
+  routes/                 auth, hosts, messages, security-logs, proxy, network (ICE/TURN) under /api/v1
+  rtc/                    ice-config (TURN REST credentials, policy, fail-closed checks),
+                          credential-quota (issuance limits), metrics (path/TURN/failure aggregates)
   ws/                     handler (WS lifecycle + dual auth), relay (routing + clientId/sessionId injection),
                           connection-registry (in-memory room state), file-tunnel (Transfer Engine state machine),
                           rtc-signaling (session-scoped RTC_SIGNAL broker + quotas),
@@ -169,7 +173,8 @@ P2P file transfer (M4/M5) — control messages `CMD_P2P_TRANSFER_START/CANCEL`, 
   main/local-relay.ts     embedded relay runner (utilityProcess.fork / spawn node)
   main/transfer/          transport-neutral Host disk I/O: file-stream (Range read loop), upload-writer,
                           open-download (DownloadToken/PathGuard/TOCTOU), p2p-download-auth (one-time handles)
-  main/peer/              node-datachannel PeerManager (rb-file-v1, signaling wiring, ICE config),
+  main/peer/              node-datachannel PeerManager (rb-file-v1, signaling wiring, ICE config,
+                          selected-candidate diagnostics), dynamic ICE/TURN client,
                           P2P transfer manager (download/upload over DataChannel, pause/stop), DataChannel transport
   main/updater.ts         electron-updater (GitHub Releases)
   main/ipc/               auth, dirs, clients, messages, settings handlers
@@ -343,6 +348,8 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 |`apps/desktop/src/main/file-server/server.ts`|Local Fastify file server (127.0.0.1) with token auth|
 |`apps/server/src/routes/auth.ts`|PIN, register, connect, refresh, WS ticket, host-token-refresh|
 |`apps/server/src/routes/proxy.ts`|File download/preview proxy + tunnel streaming (reply.hijack)|
+|`apps/server/src/routes/network.ts`|ICE config + short-lived TURN credentials (authenticated, rate-limited)|
+|`apps/server/src/rtc/metrics.ts`|RTC path/TURN/failure aggregates + alert thresholds|
 |`apps/server/src/db/schema.ts`|Drizzle schema (hosts, sessions, messages, security_logs)|
 |`apps/web/src/store/app-store.ts`|Central client state machine (monolith)|
 |`apps/web/src/hooks/useWebSocket.ts`|WS connection manager (reconnect, revoke, backoff, ticket auth)|
@@ -374,11 +381,11 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 
 ### Environment variables
 
-Server (`apps/server/.env`): `JWT_SECRET`, `JWT_REFRESH_SECRET` (required, ≥32 chars, non-default, independent, non-derived in production), `ALLOWED_ORIGINS`, `RELAY_PORT` (3002), `RELAY_HOST`, `RB_DATA_DIR`, `NODE_ENV` (production enforces secret strength), `RATE_LIMIT_MAX` (10), `RATE_LIMIT_WINDOW` (60000), `LOG_LEVEL`, `RB_INSTANCE_ID`, `RTC_SIGNALING_ENABLED` (default false), `RTC_SIGNAL_RATE_PER_MIN` (120), `RTC_SIGNAL_BURST` (30), `RTC_SIGNAL_MAX_CANDIDATES_PER_SESSION` (64).
+Server (`apps/server/.env`): `JWT_SECRET`, `JWT_REFRESH_SECRET` (required, ≥32 chars, non-default, independent, non-derived in production), `ALLOWED_ORIGINS`, `RELAY_PORT` (3002), `RELAY_HOST`, `RB_DATA_DIR`, `NODE_ENV` (production enforces secret strength), `RATE_LIMIT_MAX` (10), `RATE_LIMIT_WINDOW` (60000), `LOG_LEVEL`, `RB_INSTANCE_ID`, `RTC_SIGNALING_ENABLED` (default false), `RTC_SIGNAL_RATE_PER_MIN` (120), `RTC_SIGNAL_BURST` (30), `RTC_SIGNAL_MAX_CANDIDATES_PER_SESSION` (64), `ICE_STUN_URLS`, `ICE_TURN_URLS`, `TURN_SHARED_SECRET` (≥32 chars; required when TURN URLs are set), `TURN_CREDENTIAL_TTL_SECONDS` (600, clamped 60–3600), `TURN_CREDENTIAL_MAX_PER_HOUR` (30), `TURN_CREDENTIAL_GLOBAL_MAX_PER_MINUTE` (120), `ICE_POLICY` (`all`/`relay`), `RTC_FAILURE_ALERT_PCT` (50), `RTC_FAILURE_ALERT_MIN_SAMPLES` (20), `RTC_TURN_DAILY_BYTES_ALERT` (0 = off).
 
-Web (build-time, public): `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` — embedded at build, require rebuild to change; `NEXT_PUBLIC_RTC_ENABLED` (default false), `NEXT_PUBLIC_RTC_STUN_URLS` (empty = host candidates only), `NEXT_PUBLIC_RTC_ICE_POLICY` (`all`/`relay`).
+Web (build-time, public): `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` — embedded at build, require rebuild to change; `NEXT_PUBLIC_RTC_ENABLED` (default false), `NEXT_PUBLIC_RTC_STUN_URLS` (supplemental STUN; TURN comes from `/network/ice-config`), `NEXT_PUBLIC_RTC_ICE_POLICY` (`all`/`relay`, can only tighten the server policy).
 
-Desktop (runtime): `RELAY_URL`, `RELAY_API` (fallback ws/http://127.0.0.1:3002), `ELECTRON_RENDERER_URL` (dev), `LOG_LEVEL`, `RB_RTC_ENABLED` (default false), `RTC_STUN_URLS` (comma-separated stun:/stuns:), `RTC_ICE_POLICY` (`all`/`relay`), `RB_MAX_RTC_PEERS` (16), optional `REMOTEBRIDGE_CONNECT_API_URL`/`REMOTEBRIDGE_CONNECT_WS_URL` for the feature-gated cloud profile.
+Desktop (runtime): `RELAY_URL`, `RELAY_API` (fallback ws/http://127.0.0.1:3002), `ELECTRON_RENDERER_URL` (dev), `LOG_LEVEL`, `RB_RTC_ENABLED` (default false), `RTC_STUN_URLS` (comma-separated stun:/stuns:; also a fallback when the ICE API fails), `RTC_ICE_POLICY` (`all`/`relay`), `RTC_TURN_URLS` + `RTC_TURN_USERNAME` + `RTC_TURN_PASSWORD` (static staging fallback only), `RB_MAX_RTC_PEERS` (16), optional `REMOTEBRIDGE_CONNECT_API_URL`/`REMOTEBRIDGE_CONNECT_WS_URL` for the feature-gated cloud profile.
 
 ---
 
