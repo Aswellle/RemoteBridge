@@ -99,6 +99,8 @@ Host disk I/O is transport-neutral and must be reused, not forked, by future Dat
 
 `ConnectionProfile` (`@remotebridge/shared`, migration in `apps/desktop/src/main/config/connection-profile.ts`): legacy `relayUrl`/`relayApiUrl` map to `local` when both hosts are loopback, otherwise `custom`. `cloud` remains unavailable until `REMOTEBRIDGE_CONNECT_API_URL`/`REMOTEBRIDGE_CONNECT_WS_URL` are explicitly set; no official domain is hardcoded. RTC is gated by `RB_RTC_ENABLED` (Desktop) and `NEXT_PUBLIC_RTC_ENABLED` (Web), both default false; when off, every transfer stays on the legacy WSS Relay. Embedded Relay remains `127.0.0.1`-only.
 
+RTC signaling (`apps/server/src/ws/rtc-signaling.ts`) is a session-scoped broker for `RTC_SIGNAL` (`packages/shared/src/ws-types.ts`, schema in `protocol/schemas.ts`, direction `both`). Routing derives the target exclusively from authenticated `ConnectionMeta`: Client→Host uses the client's own host/session; Host→Client requires `payload.clientId` bound to the same host and session. It enforces a per-connection token bucket, a 60-second `signalId` dedupe window and a per-session candidate quota, returns generic `RTC_*` errors, never persists SDP/candidates and never logs their contents. Disabled by default via `RTC_SIGNALING_ENABLED`; when off, valid `RTC_SIGNAL` frames receive `RTC_DISABLED`. Legacy file transfer is untouched.
+
 ---
 
 ## Key Directories
@@ -125,6 +127,7 @@ Host disk I/O is transport-neutral and must be reused, not forked, by future Dat
   routes/                 auth, hosts, messages, security-logs, proxy (REST API under /api/v1)
   ws/                     handler (WS lifecycle + dual auth), relay (routing + clientId/sessionId injection),
                           connection-registry (in-memory room state), file-tunnel (Transfer Engine state machine),
+                          rtc-signaling (session-scoped RTC_SIGNAL broker + quotas),
                           pending-requests (server-initiated CMD→RESP correlation), tickets (30s single-use)
   db/                     schema.ts (Drizzle: hosts, sessions, messages, security_logs), client.ts (init, retention)
   utils/                  pin (bcrypt + HMAC index), jwt (sign/verify), secrets (startup validation), logger (pino), cors
@@ -361,7 +364,7 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 
 ### Environment variables
 
-Server (`apps/server/.env`): `JWT_SECRET`, `JWT_REFRESH_SECRET` (required, ≥32 chars, non-default, independent, non-derived in production), `ALLOWED_ORIGINS`, `RELAY_PORT` (3002), `RELAY_HOST`, `RB_DATA_DIR`, `NODE_ENV` (production enforces secret strength), `RATE_LIMIT_MAX` (10), `RATE_LIMIT_WINDOW` (60000), `LOG_LEVEL`, `RB_INSTANCE_ID`.
+Server (`apps/server/.env`): `JWT_SECRET`, `JWT_REFRESH_SECRET` (required, ≥32 chars, non-default, independent, non-derived in production), `ALLOWED_ORIGINS`, `RELAY_PORT` (3002), `RELAY_HOST`, `RB_DATA_DIR`, `NODE_ENV` (production enforces secret strength), `RATE_LIMIT_MAX` (10), `RATE_LIMIT_WINDOW` (60000), `LOG_LEVEL`, `RB_INSTANCE_ID`, `RTC_SIGNALING_ENABLED` (default false), `RTC_SIGNAL_RATE_PER_MIN` (120), `RTC_SIGNAL_BURST` (30), `RTC_SIGNAL_MAX_CANDIDATES_PER_SESSION` (64).
 
 Web (build-time, public): `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` — embedded at build, require rebuild to change; `NEXT_PUBLIC_RTC_ENABLED` (default false).
 
