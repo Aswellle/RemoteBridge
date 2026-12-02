@@ -1,7 +1,8 @@
-# RemoteBridge Connect — 临时 staging 编排（非官方域名）
+# RemoteBridge Connect — staging 编排
 #
-# 域名：connect.staging.localhost（*.localhost 由系统解析到 127.0.0.1）
-# 仅用于 staging 验证；正式上线必须替换为运维确定的域名与证书。
+# 域名：CONNECT_DOMAIN，默认 connect.staging.localhost（*.localhost 由系统解析
+# 到 127.0.0.1）。真实域名部署时设置 CONNECT_DOMAIN / CONNECT_WEB_ORIGIN /
+# ICE_*，并重建 web（NEXT_PUBLIC_* 是构建期变量）。
 #
 #   cd deploy/staging
 #   cp .env.example .env    # 填写 JWT / TURN secret
@@ -60,11 +61,12 @@ services:
       context: ../..
       dockerfile: apps/web/Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: https://connect.staging.localhost/api/v1
-        NEXT_PUBLIC_WS_URL: wss://connect.staging.localhost/ws
-        NEXT_PUBLIC_RTC_ENABLED: "true"
-        NEXT_PUBLIC_CONNECT_API_URL: https://connect.staging.localhost/api/v1
-        NEXT_PUBLIC_CONNECT_WS_URL: wss://connect.staging.localhost/ws
+        # 构建期注入；真实域名只需设置 CONNECT_DOMAIN 并重建 web。
+        NEXT_PUBLIC_API_URL: https://${CONNECT_DOMAIN:-connect.staging.localhost}/api/v1
+        NEXT_PUBLIC_WS_URL: wss://${CONNECT_DOMAIN:-connect.staging.localhost}/ws
+        NEXT_PUBLIC_RTC_ENABLED: ${NEXT_PUBLIC_RTC_ENABLED:-true}
+        NEXT_PUBLIC_RTC_STUN_URLS: ${NEXT_PUBLIC_RTC_STUN_URLS:-}
+        NEXT_PUBLIC_RTC_ICE_POLICY: ${NEXT_PUBLIC_RTC_ICE_POLICY:-}
     restart: unless-stopped
     expose:
       - "3000"
@@ -123,6 +125,9 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    environment:
+      # Caddyfile 使用 {$CONNECT_DOMAIN:connect.staging.localhost}
+      CONNECT_DOMAIN: ${CONNECT_DOMAIN:-connect.staging.localhost}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
