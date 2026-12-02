@@ -21,10 +21,17 @@ RUN pnpm install --frozen-lockfile --filter @remotebridge/web...
 FROM deps AS builder
 # Baked into the client bundle at build time - point these at the public
 # hostname that Caddy terminates TLS for (see Caddyfile / docker-compose.yml).
+# 任何 NEXT_PUBLIC_* 都必须在这里声明，否则不会进入构建产物。
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_WS_URL
+ARG NEXT_PUBLIC_RTC_ENABLED
+ARG NEXT_PUBLIC_RTC_STUN_URLS
+ARG NEXT_PUBLIC_RTC_ICE_POLICY
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 ENV NEXT_PUBLIC_WS_URL=${NEXT_PUBLIC_WS_URL}
+ENV NEXT_PUBLIC_RTC_ENABLED=${NEXT_PUBLIC_RTC_ENABLED}
+ENV NEXT_PUBLIC_RTC_STUN_URLS=${NEXT_PUBLIC_RTC_STUN_URLS}
+ENV NEXT_PUBLIC_RTC_ICE_POLICY=${NEXT_PUBLIC_RTC_ICE_POLICY}
 COPY packages/shared packages/shared
 COPY apps/web apps/web
 RUN pnpm --filter @remotebridge/shared build \
