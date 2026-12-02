@@ -11,14 +11,21 @@
 # 端口：
 #   3478/udp+tcp  STUN/TURN
 #   5349/tcp      TURN over TLS（需挂载证书；未配置时不会监听）
-#   49160-49200/udp  relay 端口范围（与 relay-min-port/relay-max-port 一致）
+#   49160-49200/udp  relay 端口范围（与 TURN_MIN_PORT/TURN_MAX_PORT 一致）
+#
+# Linux 生产主机 / 需要 relay 端口直接绑定主机时，改用 host 网络：
+#   docker compose -f docker-compose.host.yml up -d
 services:
   coturn:
     # 生产前核对 coturn release notes 并固定 digest
     image: coturn/coturn:4.6.3
     container_name: remotebridge-coturn
     restart: unless-stopped
-    network_mode: host
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "5349:5349/tcp"
+      - "${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49200}:${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49200}/udp"
     environment:
       TURN_REALM: ${TURN_REALM:?set TURN_REALM}
       TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?set TURN_SHARED_SECRET}

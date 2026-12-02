@@ -15,6 +15,24 @@ cp .env.example .env
 docker compose up -d
 ```
 
+- **Linux 生产主机**：使用 host 网络覆盖，让 relay 端口直接绑定主机：
+
+  ```sh
+  docker compose -f docker-compose.host.yml up -d
+  ```
+
+- **Windows / macOS Docker Desktop 本地 staging**（host 网络不可用，使用端口映射）：
+
+  ```dotenv
+  TURN_REALM=remotebridge.local
+  TURN_EXTERNAL_IP=127.0.0.1   # 同机测试；跨机 staging 填宿主机 LAN/公网 IP
+  TURN_DENY_PRIVATE_PEERS=0    # 同机 loopback 测试必须关闭；公网保持 1
+  ```
+
+  端口映射覆盖 `3478/udp+tcp` 与整个 relay 范围；客户端访问
+  `turn:127.0.0.1:3478?transport=udp`。跨机测试时把 `127.0.0.1` 换成
+  宿主机可达地址，并把 `TURN_EXTERNAL_IP` 设为同一地址。
+
 Server 端使用同一个 secret 与对外 URL：
 
 ```dotenv
