@@ -15,7 +15,8 @@ if [ "${#TURN_SHARED_SECRET}" -lt 32 ]; then
   exit 1
 fi
 
-CONF=/etc/coturn/turnserver.conf
+# 写 /tmp 以兼容以非 root 用户运行的 coturn 镜像
+CONF=/tmp/turnserver.conf
 {
   echo "realm=${TURN_REALM}"
   echo "use-auth-secret"
@@ -23,7 +24,7 @@ CONF=/etc/coturn/turnserver.conf
   echo "fingerprint"
   echo "lt-cred-mech"
   echo "stale-nonce=600"
-  echo "no-cli-password"
+  echo "no-cli"
   echo "listening-port=3478"
   echo "min-port=${TURN_MIN_PORT:-49160}"
   echo "max-port=${TURN_MAX_PORT:-49200}"
