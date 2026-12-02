@@ -23,6 +23,8 @@ export interface LegacyRelayConfig {
 export interface CloudEndpoints {
   apiUrl?: string;
   wsUrl?: string;
+  /** 可选的 Web 客户端 Origin；缺省从 apiUrl 推导 */
+  webOrigin?: string;
 }
 
 export interface ProfileResolution {
@@ -37,7 +39,7 @@ export interface ProfileResolution {
 
 const WS_PROTOCOLS = new Set(['ws:', 'wss:']);
 const API_PROTOCOLS = new Set(['http:', 'https:']);
-const MODES: readonly ConnectionMode[] = ['local', 'custom', 'cloud'];
+const MODES: readonly ConnectionMode[] = ['local', 'custom', 'connect', 'cloud'];
 const POLICIES: readonly TransferPolicy[] = ['auto', 'relay-only', 'legacy-ws'];
 
 function parseUrl(value: unknown, protocols: Set<string>): URL | null {
@@ -83,9 +85,11 @@ export function normalizeConnectionProfile(input: unknown): ConnectionProfile | 
   if (!input || typeof input !== 'object') return null;
   const raw = input as Record<string, unknown>;
 
-  const mode = MODES.includes(raw.mode as ConnectionMode)
+  const rawMode = MODES.includes(raw.mode as ConnectionMode)
     ? (raw.mode as ConnectionMode)
     : null;
+  // 旧版本写入的 cloud 归一化为 connect
+  const mode = rawMode === 'cloud' ? 'connect' : rawMode;
   const ws = parseUrl(raw.wsUrl, WS_PROTOCOLS);
   const api = parseUrl(raw.apiUrl, API_PROTOCOLS);
   if (!mode || !ws || !api) return null;
@@ -107,11 +111,12 @@ export function normalizeConnectionProfile(input: unknown): ConnectionProfile | 
 
 function normalizeCloudEndpoints(
   endpoints?: CloudEndpoints,
-): { apiUrl: string; wsUrl: string } | null {
+): { apiUrl: string; wsUrl: string; webOrigin: string } | null {
   const api = parseUrl(endpoints?.apiUrl, API_PROTOCOLS);
   const ws = parseUrl(endpoints?.wsUrl, WS_PROTOCOLS);
   if (!api || !ws) return null;
-  return { apiUrl: endpoints!.apiUrl!, wsUrl: endpoints!.wsUrl! };
+  const webOrigin = sanitizeWebOrigin(endpoints?.webOrigin) ?? api.origin;
+  return { apiUrl: endpoints!.apiUrl!, wsUrl: endpoints!.wsUrl!, webOrigin };
 }
 
 /**
@@ -156,6 +161,8 @@ export function resolveConnectionProfile(params: {
   fallbackLegacy?: LegacyRelayConfig;
   cloudEndpoints?: CloudEndpoints;
   rtcEnabled?: boolean;
+  /** 新安装默认使用 RemoteBridge Connect（仅 staging/正式服务启用时打开） */
+  defaultConnect?: boolean;
 }): ProfileResolution {
   const rtcEnabled = params.rtcEnabled === true;
   const cloud = normalizeCloudEndpoints(params.cloudEndpoints);
@@ -167,7 +174,7 @@ export function resolveConnectionProfile(params: {
       : null;
 
   if (storedIsCurrent) {
-    if (storedIsCurrent.mode === 'cloud' && !cloudAvailable) {
+    if (storedIsCurrent.mode === 'connect' && !cloudAvailable) {
       return {
         profile: {
           ...storedIsCurrent,
@@ -183,12 +190,43 @@ export function resolveConnectionProfile(params: {
     return {
       profile: {
         ...storedIsCurrent,
+        // Connect profile 的 Web Origin 以当前部署配置为准；缺失时补齐
+        ...(storedIsCurrent.mode === 'connect' && !storedIsCurrent.webOrigin && cloud
+          ? { webOrigin: cloud.webOrigin }
+          : {}),
         // RTC 当前只有环境变量总开关；profile 中保存的值不阻止运维打开能力
         rtcEnabled,
       },
       migrated: false,
       persist: false,
       cloudAvailable,
+    };
+  }
+
+  // 全新安装：没有已保存 profile，且旧字段仍是无自定义的默认回环地址。
+  // 已有用户（哪怕是旧版本升级）只要改过 Relay 地址，就继续保留自托管配置。
+  const defaultLegacy = params.fallbackLegacy ?? {
+    relayUrl: 'ws://127.0.0.1:3002/ws',
+    relayApiUrl: 'http://127.0.0.1:3002/api/v1',
+  };
+  const freshInstall =
+    params.stored == null &&
+    !(typeof params.storedVersion === 'number' && params.storedVersion > 0) &&
+    params.legacy.relayUrl === defaultLegacy.relayUrl &&
+    params.legacy.relayApiUrl === defaultLegacy.relayApiUrl;
+  if (freshInstall && params.defaultConnect === true && cloud) {
+    return {
+      profile: {
+        mode: 'connect',
+        apiUrl: cloud.apiUrl,
+        wsUrl: cloud.wsUrl,
+        webOrigin: cloud.webOrigin,
+        transferPolicy: 'auto',
+        rtcEnabled,
+      },
+      migrated: true,
+      persist: true,
+      cloudAvailable: true,
     };
   }
 

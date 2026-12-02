@@ -185,7 +185,78 @@ describe('resolveConnectionProfile', () => {
       },
     });
     expect(resolution.cloudAvailable).toBe(true);
-    expect(resolution.profile.mode).toBe('cloud');
+    expect(resolution.profile.mode).toBe('connect');
+    expect(resolution.profile.webOrigin).toBe('https://connect.example.com');
+  });
+
+  it('normalizes the legacy cloud mode to connect', () => {
+    const resolution = resolveConnectionProfile({
+      stored: {
+        mode: 'cloud',
+        wsUrl: 'wss://connect.example.com/ws',
+        apiUrl: 'https://connect.example.com/api/v1',
+        transferPolicy: 'auto',
+        rtcEnabled: false,
+      },
+      storedVersion: CONNECTION_PROFILE_VERSION,
+      legacy: LEGACY_LOCAL,
+      cloudEndpoints: {
+        wsUrl: 'wss://connect.example.com/ws',
+        apiUrl: 'https://connect.example.com/api/v1',
+      },
+    });
+    expect(resolution.profile.mode).toBe('connect');
+  });
+
+  it('defaults a fresh install to Connect when enabled', () => {
+    const resolution = resolveConnectionProfile({
+      stored: null,
+      storedVersion: 0,
+      legacy: LEGACY_LOCAL,
+      cloudEndpoints: {
+        wsUrl: 'wss://connect.example.com/ws',
+        apiUrl: 'https://connect.example.com/api/v1',
+        webOrigin: 'https://connect.example.com',
+      },
+      defaultConnect: true,
+      rtcEnabled: true,
+    });
+    expect(resolution.migrated).toBe(true);
+    expect(resolution.persist).toBe(true);
+    expect(resolution.profile).toMatchObject({
+      mode: 'connect',
+      wsUrl: 'wss://connect.example.com/ws',
+      apiUrl: 'https://connect.example.com/api/v1',
+      webOrigin: 'https://connect.example.com',
+      transferPolicy: 'auto',
+      rtcEnabled: true,
+    });
+  });
+
+  it('does not reset an existing self-hosted URL when Connect default is enabled', () => {
+    const resolution = resolveConnectionProfile({
+      stored: null,
+      storedVersion: 0,
+      legacy: LEGACY_REMOTE,
+      cloudEndpoints: {
+        wsUrl: 'wss://connect.example.com/ws',
+        apiUrl: 'https://connect.example.com/api/v1',
+      },
+      defaultConnect: true,
+    });
+    expect(resolution.profile.mode).toBe('custom');
+    expect(resolution.profile.wsUrl).toBe(LEGACY_REMOTE.relayUrl);
+  });
+
+  it('falls back to the local profile when Connect endpoints are unavailable', () => {
+    const resolution = resolveConnectionProfile({
+      stored: null,
+      storedVersion: 0,
+      legacy: LEGACY_LOCAL,
+      defaultConnect: true,
+    });
+    expect(resolution.profile.mode).toBe('local');
+    expect(resolution.cloudAvailable).toBe(false);
   });
 
   it('warns and migrates when a stored profile has an old version', () => {

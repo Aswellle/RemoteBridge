@@ -129,8 +129,10 @@ function readConnectionProfile(): ProfileResolution {
     cloudEndpoints: {
       apiUrl: process.env.REMOTEBRIDGE_CONNECT_API_URL,
       wsUrl: process.env.REMOTEBRIDGE_CONNECT_WS_URL,
+      webOrigin: process.env.REMOTEBRIDGE_CONNECT_WEB_ORIGIN,
     },
     rtcEnabled: process.env.RB_RTC_ENABLED === '1',
+    defaultConnect: process.env.RB_DEFAULT_CONNECT_PROFILE === '1',
   });
 
   if (resolution.persist) {

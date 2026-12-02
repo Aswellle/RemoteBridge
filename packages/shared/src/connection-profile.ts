@@ -8,7 +8,11 @@
  * 本文件只定义跨端类型；URL 迁移与校验由 Desktop 配置层实现。
  */
 
-export type ConnectionMode = 'local' | 'custom' | 'cloud';
+/**
+ * local：内置 Relay；custom：用户自托管；connect：RemoteBridge Connect。
+ * `cloud` 是 M1–M6 的旧名称，读取时归一化为 `connect`，新代码不要再写入。
+ */
+export type ConnectionMode = 'local' | 'custom' | 'connect' | 'cloud';
 
 export type TransferPolicy = 'auto' | 'relay-only' | 'legacy-ws';
 
