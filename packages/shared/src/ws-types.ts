@@ -67,6 +67,8 @@ export enum WSMessageType {
    HOST_DIRS_UPDATED = 'HOST_DIRS_UPDATED',
   // 下一代 RTC 信令（只承载 offer/answer/candidate，不承载文件数据）
   RTC_SIGNAL = 'RTC_SIGNAL',
+  /** 端侧连接路径/候选统计上报（Relay 消费，不转发、不持久化） */
+  RTC_STATS = 'RTC_STATS',
   // P2P 文件传输控制面（文件块走 DataChannel，不经 Relay）
   CMD_P2P_TRANSFER_START = 'CMD_P2P_TRANSFER_START',
   CMD_P2P_TRANSFER_CANCEL = 'CMD_P2P_TRANSFER_CANCEL',
@@ -494,6 +496,28 @@ export interface RtcSignalPayload extends RelayRoutingFields {
   description?: RtcSessionDescriptionPayload;
   candidate?: RtcIceCandidatePayload;
   sentAt: number;
+}
+
+// ===== RTC 连接路径与候选统计 =====
+// 只用于运营聚合（路径分布、TURN 使用率、失败率），不包含文件名、路径或 IP。
+export type RtcReportPath = 'direct' | 'turn' | 'relay' | 'failed';
+export type RtcCandidateType = 'host' | 'srflx' | 'prflx' | 'relay' | 'unknown';
+export type RtcTransportType = 'udp' | 'tcp' | 'tls' | 'unknown';
+
+export interface RtcStatsPayload extends RelayRoutingFields {
+  version: 1;
+  path: RtcReportPath;
+  /** 汇总方角色；Relay 会用连接元数据覆盖，不信任 payload 自报 */
+  role?: 'host' | 'client';
+  selectedLocalType?: RtcCandidateType;
+  selectedRemoteType?: RtcCandidateType;
+  transportType?: RtcTransportType;
+  rttMs?: number;
+  bytesSent?: number;
+  bytesReceived?: number;
+  durationMs?: number;
+  /** P2P 不可用/中断原因（已脱敏的短文本，不含路径/IP） */
+  fallbackReason?: string;
 }
 
 // ===== P2P 文件传输控制面 =====

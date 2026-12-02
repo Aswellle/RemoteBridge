@@ -165,3 +165,22 @@ export interface AccessLog {
   status: 'OK' | 'BLOCKED' | 'ERROR';
   createdAt: number;
 }
+
+// ===== RTC ICE 配置（短时 TURN 凭证） =====
+export interface IceServerConfig {
+  urls: string[];
+  /** TURN 短时凭证；STUN 条目不带 */
+  username?: string;
+  credential?: string;
+}
+
+export interface IceConfigData {
+  iceServers: IceServerConfig[];
+  /** 凭证过期时间（epoch ms）；无 TURN 时为 0 */
+  expiresAt: number;
+  policy: 'all' | 'relay';
+  /** 本次响应是否包含 TURN 服务器 */
+  turnEnabled: boolean;
+  /** 凭证 TTL（秒），无 TURN 时为 0 */
+  ttlSeconds: number;
+}

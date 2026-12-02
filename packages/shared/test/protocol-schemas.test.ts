@@ -432,6 +432,17 @@ describe('validator registry — every message type validates a sample', () => {
       description: { type: 'offer', sdp: 'v=0' },
       sentAt: 1,
     }],
+    [WSMessageType.RTC_STATS, {
+      version: 1,
+      path: 'turn',
+      role: 'client',
+      selectedLocalType: 'relay',
+      selectedRemoteType: 'host',
+      transportType: 'udp',
+      rttMs: 20,
+      bytesSent: 1,
+      bytesReceived: 2,
+    }],
     [WSMessageType.CMD_P2P_TRANSFER_START, {
       transferId: 't-1',
       mode: 'download',
@@ -465,6 +476,22 @@ describe('validator registry — every message type validates a sample', () => {
     [WSMessageType.ERROR, { code: 'E', message: 'failed' }],
     [WSMessageType.ACK, { message: 'ok', type: 'client' }],
   ];
+
+  it('rejects invalid RTC stats reports', () => {
+    expect(() => validatePayload(WSMessageType.RTC_STATS, {
+      version: 1,
+      path: 'p2p',
+    })).toThrow();
+    expect(() => validatePayload(WSMessageType.RTC_STATS, {
+      version: 2,
+      path: 'turn',
+    })).toThrow();
+    expect(() => validatePayload(WSMessageType.RTC_STATS, {
+      version: 1,
+      path: 'turn',
+      selectedLocalType: 'ethernet',
+    })).toThrow();
+  });
 
   it('covers every WSMessageType', () => {
     const covered = new Set(samples.map(([type]) => type));

@@ -54,6 +54,7 @@ import type {
   RespUploadTargetsPayload,
   RtcSignalPayload,
   RtcSignalKind,
+  RtcStatsPayload,
   RtcSessionDescriptionPayload,
   RtcIceCandidatePayload,
   SessionRevokedPayload,
@@ -1024,6 +1025,41 @@ function validateRtcSignalPayload(payload: unknown): RtcSignalPayload {
   };
 }
 
+// ===== RTC 连接路径统计 =====
+const RTC_REPORT_PATHS = ['direct', 'turn', 'relay', 'failed'] as const;
+const RTC_CANDIDATE_TYPES = ['host', 'srflx', 'prflx', 'relay', 'unknown'] as const;
+const RTC_TRANSPORT_TYPES = ['udp', 'tcp', 'tls', 'unknown'] as const;
+const RTC_STATS_ROLES = ['host', 'client'] as const;
+const RTC_MAX_FALLBACK_REASON = 256;
+
+function validateRtcStatsPayload(payload: unknown): RtcStatsPayload {
+  const p = asPayloadObject(payload, WSMessageType.RTC_STATS);
+  if (p.version !== 1) {
+    throw new InvalidPayloadError(WSMessageType.RTC_STATS, 'version must be 1');
+  }
+  return {
+    version: 1,
+    path: asEnum(p.path, 'path', RTC_REPORT_PATHS),
+    role: p.role === undefined ? undefined : asEnum(p.role, 'role', RTC_STATS_ROLES),
+    selectedLocalType: p.selectedLocalType === undefined
+      ? undefined
+      : asEnum(p.selectedLocalType, 'selectedLocalType', RTC_CANDIDATE_TYPES),
+    selectedRemoteType: p.selectedRemoteType === undefined
+      ? undefined
+      : asEnum(p.selectedRemoteType, 'selectedRemoteType', RTC_CANDIDATE_TYPES),
+    transportType: p.transportType === undefined
+      ? undefined
+      : asEnum(p.transportType, 'transportType', RTC_TRANSPORT_TYPES),
+    rttMs: asOptionalNonNegativeInt(p.rttMs, 'rttMs', 600_000),
+    bytesSent: asOptionalNonNegativeInt(p.bytesSent, 'bytesSent', Number.MAX_SAFE_INTEGER),
+    bytesReceived: asOptionalNonNegativeInt(p.bytesReceived, 'bytesReceived', Number.MAX_SAFE_INTEGER),
+    durationMs: asOptionalNonNegativeInt(p.durationMs, 'durationMs', 7 * 24 * 60 * 60 * 1000),
+    fallbackReason: asOptionalString(p.fallbackReason, 'fallbackReason', RTC_MAX_FALLBACK_REASON),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
 // ===== registry =====
 
 type ValidatorFn = (payload: unknown) => unknown;
@@ -1069,6 +1105,7 @@ const validators = new Map<WSMessageType, ValidatorFn>([
   [WSMessageType.RESP_UPLOAD_RESUME, validateRespUploadResumePayload],
   [WSMessageType.HOST_DIRS_UPDATED, validateHostDirsUpdatedPayload],
   [WSMessageType.RTC_SIGNAL, validateRtcSignalPayload],
+  [WSMessageType.RTC_STATS, validateRtcStatsPayload],
   [WSMessageType.CMD_P2P_TRANSFER_START, validateCmdP2pTransferStartPayload],
   [WSMessageType.CMD_P2P_TRANSFER_CANCEL, validateCmdP2pTransferCancelPayload],
   [WSMessageType.CMD_P2P_UPLOAD_STOP, validateCmdP2pUploadStopPayload],
@@ -1128,6 +1165,7 @@ export const MESSAGE_DIRECTION: Record<WSMessageType, DirectionPolicy> = {
   [WSMessageType.RESP_UPLOAD_RESUME]: 'host',
   [WSMessageType.HOST_DIRS_UPDATED]: 'host',
   [WSMessageType.RTC_SIGNAL]: 'both',
+  [WSMessageType.RTC_STATS]: 'both',
   [WSMessageType.CMD_P2P_TRANSFER_START]: 'client',
   [WSMessageType.CMD_P2P_TRANSFER_CANCEL]: 'client',
   [WSMessageType.CMD_P2P_UPLOAD_STOP]: 'client',
