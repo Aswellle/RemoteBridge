@@ -211,6 +211,7 @@ async function main() {
         }
       },
       cancelUpload: async () => {},
+      pauseUpload: async () => null,
       logger: { info: () => {}, warn: () => {}, error: console.error },
     });
 
