@@ -44,6 +44,10 @@ import type {
   RespUploadProgressPayload,
   RespUploadResumePayload,
   RespUploadTargetsPayload,
+  RtcSignalPayload,
+  RtcSignalKind,
+  RtcSessionDescriptionPayload,
+  RtcIceCandidatePayload,
   SessionRevokedPayload,
   UploadCancelPayload,
   UploadEndPayload,
@@ -761,6 +765,99 @@ function validateAckPayload(payload: unknown): { message?: string; type?: 'host'
   };
 }
 
+// ===== RTC signaling =====
+// SDP（64 KiB）与单条 candidate（4 KiB）必须有硬上限，避免恶意端用超大信令
+// 占用 Relay 内存。语义上也拒绝把 candidate 塞进 offer/answer 等错配字段。
+const RTC_SIGNAL_KINDS = [
+  'offer',
+  'answer',
+  'ice-candidate',
+  'ice-complete',
+  'restart',
+  'close',
+] as const satisfies readonly RtcSignalKind[];
+const RTC_MAX_SDP_BYTES = 64 * 1024;
+const RTC_MAX_CANDIDATE_CHARS = 4096;
+const RTC_MAX_SDP_MID_CHARS = 256;
+const RTC_MAX_USERNAME_FRAGMENT_CHARS = 256;
+const RTC_SDP_TYPES = ['offer', 'answer'] as const;
+
+function validateRtcDescription(value: unknown): RtcSessionDescriptionPayload {
+  if (!isObject(value)) {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'description must be an object');
+  }
+  return {
+    type: asEnum(value.type, 'description.type', RTC_SDP_TYPES),
+    sdp: asNonEmptyString(value.sdp, 'description.sdp', RTC_MAX_SDP_BYTES),
+  };
+}
+
+function validateRtcCandidate(value: unknown): RtcIceCandidatePayload {
+  if (!isObject(value)) {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'candidate must be an object');
+  }
+  const sdpMid = value.sdpMid === undefined
+    ? undefined
+    : asNullableString(value.sdpMid, 'candidate.sdpMid', RTC_MAX_SDP_MID_CHARS);
+  const sdpMLineIndex = value.sdpMLineIndex === undefined
+    ? undefined
+    : value.sdpMLineIndex === null
+      ? null
+      : asNonNegativeInt(value.sdpMLineIndex, 'candidate.sdpMLineIndex', 65535);
+  return {
+    candidate: asNonEmptyString(value.candidate, 'candidate.candidate', RTC_MAX_CANDIDATE_CHARS),
+    sdpMid,
+    sdpMLineIndex,
+    usernameFragment: asOptionalString(
+      value.usernameFragment,
+      'candidate.usernameFragment',
+      RTC_MAX_USERNAME_FRAGMENT_CHARS,
+    ),
+  };
+}
+
+function validateRtcSignalPayload(payload: unknown): RtcSignalPayload {
+  const p = asPayloadObject(payload, WSMessageType.RTC_SIGNAL);
+  if (p.version !== 1) {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'version must be 1');
+  }
+  const kind = asEnum(p.kind, 'kind', RTC_SIGNAL_KINDS);
+  const description = p.description === undefined ? undefined : validateRtcDescription(p.description);
+  const candidate = p.candidate === undefined ? undefined : validateRtcCandidate(p.candidate);
+
+  if (kind === 'offer' || kind === 'answer') {
+    if (!description || description.type !== kind) {
+      throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'description.type must match kind');
+    }
+    if (candidate) {
+      throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'candidate is not allowed in an offer/answer');
+    }
+  } else if (kind === 'ice-candidate') {
+    if (!candidate) {
+      throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'candidate is required for ice-candidate');
+    }
+    if (description) {
+      throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'description is not allowed in ice-candidate');
+    }
+  } else if (description || candidate) {
+    throw new InvalidPayloadError(
+      WSMessageType.RTC_SIGNAL,
+      'description/candidate are only allowed in offer, answer or ice-candidate',
+    );
+  }
+
+  return {
+    version: 1,
+    kind,
+    sessionId: asNonEmptyString(p.sessionId, 'sessionId'),
+    signalId: asNonEmptyString(p.signalId, 'signalId'),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    description,
+    candidate,
+    sentAt: asNonNegativeInt(p.sentAt, 'sentAt', Number.MAX_SAFE_INTEGER),
+  };
+}
+
 // ===== registry =====
 
 type ValidatorFn = (payload: unknown) => unknown;
@@ -805,6 +902,7 @@ const validators = new Map<WSMessageType, ValidatorFn>([
   [WSMessageType.RESP_UPLOAD_PROGRESS, validateRespUploadProgressPayload],
   [WSMessageType.RESP_UPLOAD_RESUME, validateRespUploadResumePayload],
   [WSMessageType.HOST_DIRS_UPDATED, validateHostDirsUpdatedPayload],
+  [WSMessageType.RTC_SIGNAL, validateRtcSignalPayload],
   [WSMessageType.ERROR, validateErrorPayload],
   [WSMessageType.ACK, validateAckPayload],
 ]);
@@ -855,6 +953,7 @@ export const MESSAGE_DIRECTION: Record<WSMessageType, DirectionPolicy> = {
   [WSMessageType.RESP_UPLOAD_PROGRESS]: 'host',
   [WSMessageType.RESP_UPLOAD_RESUME]: 'host',
   [WSMessageType.HOST_DIRS_UPDATED]: 'host',
+  [WSMessageType.RTC_SIGNAL]: 'both',
   [WSMessageType.ERROR]: 'relay',
   [WSMessageType.ACK]: 'relay',
 };

@@ -65,6 +65,8 @@ export enum WSMessageType {
   RESP_UPLOAD_RESUME = 'RESP_UPLOAD_RESUME',
    // 目录变更推送（Host → Relay → All Clients）
    HOST_DIRS_UPDATED = 'HOST_DIRS_UPDATED',
+  // 下一代 RTC 信令（只承载 offer/answer/candidate，不承载文件数据）
+  RTC_SIGNAL = 'RTC_SIGNAL',
   // 错误处理
   ERROR = 'ERROR',
   ACK = 'ACK',
@@ -443,4 +445,41 @@ export interface UploadEndPayload extends RelayRoutingFields {
 export interface UploadCancelPayload extends RelayRoutingFields {
   uploadId: string;
   reason?: 'user_cancel' | 'client_disconnect' | 'timeout';
+}
+
+// ===== 下一代 RTC 信令 =====
+// 仅用于 Host 与 Browser 之间的 session-scoped 信令交换；文件数据仍走现有
+// WSS Relay（后续由 DataChannel 承载）。Relay 不会把信令写入数据库或普通访问日志。
+export type RtcSignalKind =
+  | 'offer'
+  | 'answer'
+  | 'ice-candidate'
+  | 'ice-complete'
+  | 'restart'
+  | 'close';
+
+export interface RtcSessionDescriptionPayload {
+  type: 'offer' | 'answer';
+  sdp: string;
+}
+
+export interface RtcIceCandidatePayload {
+  candidate: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+  usernameFragment?: string;
+}
+
+export interface RtcSignalPayload extends RelayRoutingFields {
+  version: 1;
+  kind: RtcSignalKind;
+  /** 必须与发送连接或目标客户端的 session 绑定一致 */
+  sessionId: string;
+  /** Host → Client 时必填；Client → Host 由 Relay 根据连接元数据注入 */
+  clientId?: string;
+  /** 发送端生成的幂等 ID，Relay 在短窗口内去重 */
+  signalId: string;
+  description?: RtcSessionDescriptionPayload;
+  candidate?: RtcIceCandidatePayload;
+  sentAt: number;
 }
