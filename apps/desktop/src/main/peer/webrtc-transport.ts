@@ -54,7 +54,8 @@ export class WebRtcDataChannelTransport extends BaseTransferTransport {
   };
 
   private readonly handleClosed = (): void => {
-    this.emitClose(new TransferTransportError('closed', 'DataChannel 已关闭'));
+    // 走 close() 以便解除订阅；共享通道由 PeerManager 持有
+    void this.close('DataChannel 已关闭');
   };
 
   constructor(channel: NativeDataChannel, options: WebRtcTransportOptions) {
@@ -79,7 +80,7 @@ export class WebRtcDataChannelTransport extends BaseTransferTransport {
     channel.onMessage(this.handleMessage);
     channel.onClosed(this.handleClosed);
     channel.onError(() => {
-      this.emitClose(new TransferTransportError('closed', 'DataChannel 错误'));
+      void this.close('DataChannel 错误');
     });
   }
 
