@@ -17,7 +17,7 @@
   "dependencies": {
     "@fastify/cors": "^11.4.3",
     "@fastify/rate-limit": "^10.0.1",
-    "@fastify/websocket": "^11.3.7",
+    "@fastify/websocket": "^11.3.8",
     "@node-rs/bcrypt": "^1.10.7",
     "@remotebridge/shared": "workspace:*",
     "better-sqlite3": "^13.2.0",
