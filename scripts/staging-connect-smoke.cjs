@@ -34,6 +34,10 @@ const ALLOW_SELF_SIGNED = !REMOTE;
 if (ALLOW_SELF_SIGNED) {
   process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 }
+// 远程模式仍校验证书链；内部 CA（IP 部署）用 SMOKE_CA_CERT 指定根证书。
+// Chromium 不走 NODE_EXTRA_CA_CERTS：把 root.crt 装进系统信任库即可正常校验，
+// 确实无法安装时才显式设置 SMOKE_BROWSER_IGNORE_HTTPS=1 放弃校验。
+const IGNORE_BROWSER_HTTPS = ALLOW_SELF_SIGNED || process.env.SMOKE_BROWSER_IGNORE_HTTPS === '1';
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -48,6 +52,8 @@ const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..');
 const requireFromDesktop = createRequire(path.join(ROOT, 'apps', 'desktop', 'package.json'));
+const CA_CERT_PATH = (process.env.SMOKE_CA_CERT || '').trim();
+const CA_CERT = CA_CERT_PATH ? fs.readFileSync(CA_CERT_PATH) : undefined;
 const LOCAL_DOMAIN = 'connect.staging.localhost';
 const LOCAL_HTTPS_PORT = 8443;
 const REMOTE_URL = REMOTE ? new URL(REMOTE_BASE_URL) : null;
@@ -99,6 +105,7 @@ function request(url, options = {}, body = null) {
       method: options.method || 'GET',
       headers: options.headers || {},
       ...(ALLOW_SELF_SIGNED ? { rejectUnauthorized: false } : {}),
+      ...(CA_CERT ? { ca: CA_CERT } : {}),
     }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
@@ -128,7 +135,10 @@ async function post(url, data, headers = {}) {
 
 function openWs(url) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url, ALLOW_SELF_SIGNED ? { rejectUnauthorized: false } : undefined);
+    const wsOptions = ALLOW_SELF_SIGNED
+      ? { rejectUnauthorized: false }
+      : (CA_CERT ? { ca: CA_CERT } : undefined);
+    const ws = new WebSocket(url, wsOptions);
     ws.once('open', () => resolve(ws));
     ws.once('error', reject);
   });
@@ -432,10 +442,10 @@ async function main() {
 
     const browser = await chromium.launch({
       headless: true,
-      args: ALLOW_SELF_SIGNED ? ['--ignore-certificate-errors'] : [],
+      args: IGNORE_BROWSER_HTTPS ? ['--ignore-certificate-errors'] : [],
     });
     try {
-      const context = await browser.newContext({ ignoreHTTPSErrors: ALLOW_SELF_SIGNED });
+      const context = await browser.newContext({ ignoreHTTPSErrors: IGNORE_BROWSER_HTTPS });
       const page = await context.newPage();
       page.on('console', (message) => {
         if (message.type() === 'error') console.log('[browser]', message.text());
