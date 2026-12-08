@@ -18,10 +18,18 @@ COPY packages/shared/package.json packages/shared/package.json
 COPY apps/server/package.json apps/server/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/desktop/package.json apps/desktop/package.json
-RUN pnpm install --frozen-lockfile --filter @remotebridge/server...
+# `--filter ...` only installs production deps of workspace packages it pulls in,
+# so @remotebridge/shared would lack typescript/@types/node and fail `tsc` in the
+# builder stage. `--prod=false` keeps shared's devDependencies so it can compile.
+RUN pnpm install --frozen-lockfile --filter @remotebridge/server... \
+    --filter @remotebridge/shared --prod=false
 
 # ---- builder: compile shared, then server ----
 FROM deps AS builder
+# tsconfig.base.json is extended by every workspace tsconfig; without it `tsc`
+# fails with TS5083 and none of the base compilerOptions (notably
+# types: ["node"]) apply, so process/Buffer look undeclared.
+COPY tsconfig.base.json tsconfig.base.json
 COPY packages/shared packages/shared
 COPY apps/server apps/server
 RUN pnpm --filter @remotebridge/shared build \
