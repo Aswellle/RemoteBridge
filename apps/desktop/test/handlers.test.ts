@@ -198,6 +198,43 @@ describe('V2 Upload Binary Streaming — security & correctness (TST-H2)', () =>
     expect(ack.payload.fileSize).toBe(11); // 'hello world'.length
   });
 
+  it('finalizes only after the queued chunks are written (UPLOAD_END ordering)', async () => {
+    // 回归：ws 上 UPLOAD_END 是 JSON 帧、分块是二进制帧，两者回调互不排队。
+    // 若 finalize 不等 chunkQueues，会在分块落盘前比对大小（actual=0 →
+    // SIZE_MISMATCH），迟到的分块再写进已销毁的流（ERR_STREAM_DESTROYED）。
+    const uid = 'uid-end-ordering';
+    const startHandler = jsonHandlers.get(WSMessageType.UPLOAD_START);
+    const endHandler = jsonHandlers.get(WSMessageType.UPLOAD_END);
+
+    await startHandler!({
+      uploadId: uid,
+      fileName: 'ordering.bin',
+      mimeType: 'application/octet-stream',
+      category: 'documents',
+      totalSize: 10,
+      clientId: 'c1',
+      sessionId: 's1',
+    });
+
+    // 不 await：模拟 ws 回调把二进制帧丢进队列后立刻收到 UPLOAD_END
+    for (const handler of binaryHandlers) {
+      void handler(encodeUploadChunkFrame({ transferId: uid, seq: 0, eof: false }, Buffer.from('01234')));
+      void handler(encodeUploadChunkFrame({ transferId: uid, seq: 1, eof: false }, Buffer.from('56789')));
+    }
+    await endHandler!({ uploadId: uid, clientId: 'c1', sessionId: 's1' });
+
+    const sizeErrors = sentMessages.filter(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.uploadId === uid,
+    );
+    expect(sizeErrors).toHaveLength(0);
+
+    const ack = sentMessages.find(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ACK && m.payload.uploadId === uid,
+    );
+    expect(ack).toBeDefined();
+    expect(ack.payload.fileSize).toBe(10);
+  });
+
   it('rejects out-of-order chunks (sequence validation)', async () => {
     const uploadId = 'uid-oob';
     const startHandler = jsonHandlers.get(WSMessageType.UPLOAD_START);

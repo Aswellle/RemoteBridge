@@ -1555,6 +1555,14 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
   client.on(WSMessageType.UPLOAD_END, async (rawPayload: UploadEndPayload) => {
     const { uploadId } = rawPayload || {};
     if (!uploadId) return;
+    // UPLOAD_END 是 JSON 帧，分块是二进制帧，两者在 ws 上分属不同的回调路径：
+    // 分块被串到 chunkQueues 里异步落盘，而这里不排队。直接 finalize 会在
+    // 分块写完之前就比对大小（actual=0 → SIZE_MISMATCH），随后迟到的分块
+    // 又写进已销毁的流（ERR_STREAM_DESTROYED）。先等本上传的队列排空。
+    const queued = chunkQueues.get(uploadId);
+    if (queued) {
+      await queued.catch(() => {});
+    }
     await uploadFinalize(uploadId);
   });
 
