@@ -59,6 +59,53 @@ docker compose up -d --build
 `CONNECT_DOMAIN` 后必须重建 `web`，只重启不会生效。relay 端口范围应不小于
 预期的并发 allocation 数。
 
+### 2.2 无域名的 IP 部署（境内未备案主机）
+
+域名解析到中国大陆主机必须完成 ICP 备案，换端口不能规避。没有域名时用
+**公网 IP + 非标准端口 + Caddy 内部 CA**：
+
+1. 只放行 8443/tcp、3478/udp、3478/tcp、`TURN_MIN_PORT`–`TURN_MAX_PORT`/udp，
+   **不要放行 80/443**。
+2. `.env`：
+
+```dotenv
+CONNECT_DOMAIN=203.0.113.10:8443
+CONNECT_WEB_ORIGIN=https://203.0.113.10:8443
+CONNECT_HTTP_PORT=127.0.0.1:8080   # 容器内 80 只绑回环，不对外开放
+CONNECT_HTTPS_PORT=8443
+TURN_REALM=remotebridge.staging
+TURN_EXTERNAL_IP=203.0.113.10
+ICE_STUN_URLS=stun:203.0.113.10:3478
+ICE_TURN_URLS=turn:203.0.113.10:3478?transport=udp,turn:203.0.113.10:3478?transport=tcp
+```
+
+3. `docker compose up -d --build`。Caddy 发现站点地址是 IP，自动用内部 CA
+   签发带 IP SAN 的证书，不会尝试 ACME。
+4. 导出根证书并让客户端信任：
+
+```sh
+docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./root.crt
+```
+
+- Windows：管理员执行 `certutil -addstore -f Root root.crt`
+- macOS：`sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain root.crt`
+- Linux：复制到 `/usr/local/share/ca-certificates/` 后 `sudo update-ca-certificates`
+- Node/Desktop：`NODE_EXTRA_CA_CERTS=/path/root.crt`
+
+5. 远程冒烟：
+
+```sh
+SMOKE_BASE_URL=https://203.0.113.10:8443 \
+SMOKE_CA_CERT=./root.crt \
+node scripts/staging-connect-smoke.cjs
+```
+
+`SMOKE_CA_CERT` 让 Node 侧（HTTP 与 WSS）校验证书链；Chromium 读系统信任库，
+装好根证书后无需额外参数。确实无法安装证书时才用
+`SMOKE_BROWSER_IGNORE_HTTPS=1`，那会放弃浏览器侧校验。
+
+内部 CA 证书有效期较短，Caddy 会自动续期；客户端信任的是根证书，无需重装。
+
 ## 3. Desktop Connect 配置
 
 打包或启动 Desktop 时设置：
