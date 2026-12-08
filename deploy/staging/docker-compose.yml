@@ -132,6 +132,9 @@ services:
       # CONNECT_DOMAIN 可带端口（IP 模式写 203.0.113.10:8443），
       # 此时 Caddy 为 IP 自动使用内部 CA。
       CONNECT_DOMAIN: ${CONNECT_DOMAIN:-connect.staging.localhost}
+      # 客户端对 IP 字面量不发 SNI，Caddyfile 的 default_sni 用它兜底选证书。
+      # IP 模式填公网 IP；域名模式留空即可（默认值无害）。
+      CONNECT_SNI: ${CONNECT_SNI:-connect.staging.localhost}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

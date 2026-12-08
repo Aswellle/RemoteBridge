@@ -1,6 +1,14 @@
 # 站点域名通过 CONNECT_DOMAIN 注入，默认临时 staging 域名（非官方）。
 # Caddy 对 localhost / *.localhost 自动使用内部 CA，对真实域名自动 ACME；
 # 不要写 `tls internal`，否则真实域名会拿到浏览器不信任的证书。
+#
+# default_sni：浏览器与 curl 对 IP 字面量不发 SNI（RFC 6066 只允许 DNS 名），
+# 没有 SNI 时 Caddy 选不到证书会直接 internal_error。用无域名的 IP 部署时，
+# 把 CONNECT_SNI 设成那个 IP，Caddy 就用它兜底选证书；有域名的部署不受影响。
+{
+	default_sni {$CONNECT_SNI:connect.staging.localhost}
+}
+
 {$CONNECT_DOMAIN:connect.staging.localhost} {
 	handle /api/* {
 		reverse_proxy server:3001
