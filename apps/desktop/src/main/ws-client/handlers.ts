@@ -65,6 +65,19 @@ const pendingUploadStarts = new Set<string>();
 // 每个 transfer 的二进制分块处理链（见 onBinary 注册处）：writeTransferChunk 在
 // 背压 drain 时最长等待 5s，并发处理会让后续帧被当作乱序全部丢弃
 const chunkQueues = new Map<string, Promise<void>>();
+// UPLOAD_START 的初始化是异步的（mkdir / 写 sidecar / 建写入流），而分块是
+// 另一条回调路径，可能在登记完成前就到达。以前这些帧按“未知 transfer”丢弃，
+// 临时文件始终是 0 字节、上传停在 0%，直到 UPLOAD_END 报 SIZE_MISMATCH。
+// 这里按 uploadId 暂存，登记完成后按序补写；UPLOAD_END 同理需要推迟到补写之后。
+interface PendingChunk {
+  seq: number;
+  eof: boolean;
+  data: Buffer;
+}
+const pendingChunks = new Map<string, PendingChunk[]>();
+const pendingEnds = new Set<string>();
+const PENDING_CHUNK_MAX_FRAMES = 256;
+const PENDING_CHUNK_MAX_BYTES = 16 * 1024 * 1024;
 
 // uploadId 由客户端提供：只允许 URL/UUID 风格字符，避免路径拼接与日志注入
 function isValidUploadId(uploadId: unknown): uploadId is string {
@@ -410,6 +423,8 @@ async function abortUploadTransfer(
 
   uploadTransfers.delete(uploadId);
     transferTransportRegistry.release(uploadId);
+  pendingChunks.delete(uploadId);
+  pendingEnds.delete(uploadId);
 
   try {
     await unlink(transfer.tempPath);
@@ -1281,6 +1296,9 @@ export async function beginUploadTransfer(
       log.error(`上传写入流错误 uploadId=${uploadId}:`, err);
       void abortUploadTransfer(uploadId, uploadErrorCode(err), uploadErrorMessage(err, '写入临时文件失败'));
     });
+
+    // 初始化期间抢先到达的分块/UPLOAD_END 在这里按序补上
+    await flushPendingChunks(uploadId);
   } catch (err: any) {
     log.error('初始化上传失败:', err);
     client?.send({
@@ -1294,6 +1312,37 @@ export async function beginUploadTransfer(
   return true;
 }
 
+// 暂存初始化期间到达的分块。上限按帧数与字节双重限制：初始化只涉及
+// mkdir/sidecar/建流，正常情况下只会积压个位数帧；超过上限说明客户端在
+// 违背协议抢跑，丢弃并让 UPLOAD_END 走正常的大小校验失败路径。
+function bufferPendingChunk(transferId: string, chunk: PendingChunk): void {
+  const list = pendingChunks.get(transferId) ?? [];
+  const bytes = list.reduce((sum, c) => sum + c.data.length, 0);
+  if (
+    list.length >= PENDING_CHUNK_MAX_FRAMES ||
+    bytes + chunk.data.length > PENDING_CHUNK_MAX_BYTES
+  ) {
+    log.warn(`初始化前积压分块超限，丢弃 uploadId: ${transferId}`);
+    return;
+  }
+  list.push(chunk);
+  pendingChunks.set(transferId, list);
+}
+
+// 登记完成后按序补写暂存分块；补写失败与正常分块处理同一条错误路径
+async function flushPendingChunks(transferId: string): Promise<void> {
+  const list = pendingChunks.get(transferId);
+  if (list) pendingChunks.delete(transferId);
+  if (list) {
+    for (const chunk of list) {
+      await processUploadChunkData(transferId, chunk.seq, chunk.eof, chunk.data);
+    }
+  }
+  if (pendingEnds.delete(transferId)) {
+    await uploadFinalize(transferId);
+  }
+}
+
 // 传输无关的上传 chunk 处理：Legacy WS 与 P2P DataChannel 共用。
 export async function processUploadChunkData(
   transferId: string,
@@ -1304,7 +1353,11 @@ export async function processUploadChunkData(
   try {
     const transfer = uploadTransfers.get(transferId);
     if (!transfer || transfer.completed) {
-      // Unknown or completed transfer — discard
+      // UPLOAD_START 仍在异步初始化：先按序暂存，登记完成后补写。
+      // 其余情况（未知/已完成 transfer）仍然直接丢弃。
+      if (pendingUploadStarts.has(transferId)) {
+        bufferPendingChunk(transferId, { seq, eof, data: chunkData });
+      }
       return;
     }
 
@@ -1563,6 +1616,11 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
     if (queued) {
       await queued.catch(() => {});
     }
+    // UPLOAD_START 仍在初始化：登记完成后的 flushPendingChunks 负责收尾
+    if (pendingUploadStarts.has(uploadId)) {
+      pendingEnds.add(uploadId);
+      return;
+    }
     await uploadFinalize(uploadId);
   });
 
@@ -1779,6 +1837,8 @@ export function resetUploadTransfersForTests(): void {
   uploadTransfers.clear();
   pendingUploadStarts.clear();
   chunkQueues.clear();
+  pendingChunks.clear();
+  pendingEnds.clear();
   for (const paused of pausedUploads.values()) {
     clearTimeout(paused.timer);
   }

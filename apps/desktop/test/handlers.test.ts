@@ -198,6 +198,43 @@ describe('V2 Upload Binary Streaming — security & correctness (TST-H2)', () =>
     expect(ack.payload.fileSize).toBe(11); // 'hello world'.length
   });
 
+  it('buffers chunks that arrive while UPLOAD_START is still initializing', async () => {
+    // 回归：UPLOAD_START 的初始化要 await mkdir/sidecar/建流，而分块走另一条
+    // 回调路径。初始化没完成时分块曾被当作“未知 transfer”丢弃，临时文件永远是
+    // 0 字节，上传停在 0%。现在先按序暂存，登记完成后补写。
+    const uid = 'uid-early-chunks';
+    const startHandler = jsonHandlers.get(WSMessageType.UPLOAD_START);
+    const endHandler = jsonHandlers.get(WSMessageType.UPLOAD_END);
+
+    // 不 await 初始化，立刻灌分块和 UPLOAD_END
+    const starting = startHandler!({
+      uploadId: uid,
+      fileName: 'early.bin',
+      mimeType: 'application/octet-stream',
+      category: 'documents',
+      totalSize: 10,
+      clientId: 'c1',
+      sessionId: 's1',
+    });
+    for (const handler of binaryHandlers) {
+      void handler(encodeUploadChunkFrame({ transferId: uid, seq: 0, eof: false }, Buffer.from('01234')));
+      void handler(encodeUploadChunkFrame({ transferId: uid, seq: 1, eof: false }, Buffer.from('56789')));
+    }
+    await endHandler!({ uploadId: uid, clientId: 'c1', sessionId: 's1' });
+    await starting;
+
+    const sizeErrors = sentMessages.filter(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.uploadId === uid,
+    );
+    expect(sizeErrors).toHaveLength(0);
+
+    const ack = sentMessages.find(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ACK && m.payload.uploadId === uid,
+    );
+    expect(ack).toBeDefined();
+    expect(ack.payload.fileSize).toBe(10);
+  });
+
   it('finalizes only after the queued chunks are written (UPLOAD_END ordering)', async () => {
     // 回归：ws 上 UPLOAD_END 是 JSON 帧、分块是二进制帧，两者回调互不排队。
     // 若 finalize 不等 chunkQueues，会在分块落盘前比对大小（actual=0 →
