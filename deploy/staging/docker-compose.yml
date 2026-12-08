@@ -123,10 +123,14 @@ services:
     image: caddy:2-alpine
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
+      # 域名模式用 80/443；无域名的 IP 模式把 CONNECT_HTTPS_PORT 设为 8443，
+      # 并把 CONNECT_HTTP_PORT 改成防火墙未放行的端口（Caddy 的 80 只做跳转）。
+      - "${CONNECT_HTTP_PORT:-80}:80"
+      - "${CONNECT_HTTPS_PORT:-443}:${CONNECT_HTTPS_PORT:-443}"
     environment:
-      # Caddyfile 使用 {$CONNECT_DOMAIN:connect.staging.localhost}
+      # Caddyfile 使用 {$CONNECT_DOMAIN:connect.staging.localhost}；
+      # CONNECT_DOMAIN 可带端口（IP 模式写 203.0.113.10:8443），
+      # 此时 Caddy 为 IP 自动使用内部 CA。
       CONNECT_DOMAIN: ${CONNECT_DOMAIN:-connect.staging.localhost}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
