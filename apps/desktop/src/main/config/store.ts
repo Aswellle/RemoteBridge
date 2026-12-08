@@ -44,6 +44,8 @@ interface ConfigSchema {
   localRelayAllowedOrigins: string;
   firstLaunchDone: boolean;
   lastLaunchVersion: string;
+  /** 自托管 Relay 的 CA 证书文件路径（PEM）。空字符串表示只用内置根证书 */
+  extraCaCertPath: string;
 }
 
 // ===== 默认值 =====
@@ -69,6 +71,7 @@ const defaults: ConfigSchema = {
   localRelayAllowedOrigins: '',
   firstLaunchDone: false,
   lastLaunchVersion: '',
+  extraCaCertPath: '',
 };
 
 // ===== safeStorage 加密工具 =====
@@ -243,6 +246,16 @@ export const config = {
   setFirstLaunchDone: (value: boolean): void => { configStore.set('firstLaunchDone', value); },
   getLastLaunchVersion: (): string => configStore.get('lastLaunchVersion', ''),
   setLastLaunchVersion: (value: string): void => { configStore.set('lastLaunchVersion', value); },
+
+  // 自托管 Relay 的额外 CA 证书（PEM 文件路径）。
+  // 环境变量优先：运维可以通过 REMOTEBRIDGE_EXTRA_CA_CERT 统一下发，
+  // 无需每台机器手工导入；界面上导入则写进配置存储，两者并存时取环境变量。
+  getExtraCaCertPath: (): string => {
+    const fromEnv = process.env.REMOTEBRIDGE_EXTRA_CA_CERT?.trim();
+    if (fromEnv) return fromEnv;
+    return configStore.get('extraCaCertPath', '');
+  },
+  setExtraCaCertPath: (value: string): void => { configStore.set('extraCaCertPath', value); },
 
   // 批量获取所有配置
   getAll: (): ConfigSchema => configStore.store,
