@@ -73,11 +73,16 @@ CONNECT_DOMAIN=203.0.113.10:8443
 CONNECT_WEB_ORIGIN=https://203.0.113.10:8443
 CONNECT_HTTP_PORT=127.0.0.1:8080   # 容器内 80 只绑回环，不对外开放
 CONNECT_HTTPS_PORT=8443
+CONNECT_SNI=203.0.113.10           # 见下方说明，IP 部署必填
 TURN_REALM=remotebridge.staging
 TURN_EXTERNAL_IP=203.0.113.10
 ICE_STUN_URLS=stun:203.0.113.10:3478
 ICE_TURN_URLS=turn:203.0.113.10:3478?transport=udp,turn:203.0.113.10:3478?transport=tcp
 ```
+
+   `CONNECT_SNI` 是必需的：浏览器和 curl 访问 IP 字面量时按 RFC 6066 不发 SNI，
+   Caddy 拿不到 SNI 就选不出证书，TLS 握手会直接以 `internal_error` 失败。
+   Caddyfile 里的 `default_sni` 用它兜底。
 
 3. `docker compose up -d --build`。Caddy 发现站点地址是 IP，自动用内部 CA
    签发带 IP SAN 的证书，不会尝试 ACME。
@@ -105,6 +110,25 @@ node scripts/staging-connect-smoke.cjs
 `SMOKE_BROWSER_IGNORE_HTTPS=1`，那会放弃浏览器侧校验。
 
 内部 CA 证书有效期较短，Caddy 会自动续期；客户端信任的是根证书，无需重装。
+
+6. TURN 连通性自检（在服务器上，用 coturn 自带的客户端）：
+
+```sh
+cd deploy/staging
+SECRET=$(grep '^TURN_SHARED_SECRET=' .env | cut -d= -f2)
+EXP=$(( $(date +%s) + 900 ))
+U="$EXP:rb:host:selftest"
+P=$(printf '%s' "$U" | openssl dgst -sha1 -hmac "$SECRET" -binary | base64)
+docker compose exec coturn turnutils_uclient -u "$U" -w "$P" -p 3478 -y <公网IP>
+```
+
+预期看到 `Total lost packets 0` 和毫秒级 RTT。把 `EXP` 改成过去的时间（如
+`$(( $(date +%s) - 60 ))`）必须失败（`Cannot complete Allocation`），否则
+`TURN_SHARED_SECRET` 没有真正生效。
+
+注意 `TURN_DENY_PRIVATE_PEERS=1`（默认）会拒绝对端为私网/回环地址的测试；用
+`turnutils_uclient` 自检时对端是服务器自己，需要临时设为 `0`，验证完再改回 `1`。
+生产部署保持 `1`。
 
 ## 3. Desktop Connect 配置
 
