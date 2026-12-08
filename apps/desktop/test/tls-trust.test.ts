@@ -157,8 +157,32 @@ describe('应用信任配置', () => {
       return;
     }
     expect(snapshot.defaultCount).toBeGreaterThan(0);
-    // 合并后默认列表不应少于系统库本身（去重只会减少重复项）
-    expect(snapshot.defaultCount).toBeGreaterThanOrEqual(snapshot.systemStoreCount);
+
+    // 不能直接比较 defaultCount 与 systemStoreCount：Windows 上系统库会把
+    // CurrentUser 与 LocalMachine 两个存储各返回一份，同一张证书出现两次，
+    // 合并去重后数量反而更少。真正要验证的是"系统库里的每一张唯一证书都进了
+    // 默认列表"。
+    const systemFingerprints = new Set<string>();
+    for (const pem of tls.getCACertificates('system')) {
+      try {
+        systemFingerprints.add(new X509Certificate(pem).fingerprint256);
+      } catch {
+        // 无法解析的条目不计入，与实现里的容错口径一致
+      }
+    }
+    if (systemFingerprints.size === 0) return; // 平台返回空系统库时无可断言
+
+    const merged = new Set<string>();
+    for (const pem of tls.getCACertificates('default')) {
+      try {
+        merged.add(new X509Certificate(pem).fingerprint256);
+      } catch {
+        // 同上
+      }
+    }
+
+    const missing = [...systemFingerprints].filter((fp) => !merged.has(fp));
+    expect(missing).toEqual([]);
   });
 
   it('同一张证书不会因为重复导入而叠加', async () => {
