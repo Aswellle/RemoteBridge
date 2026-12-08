@@ -9,6 +9,7 @@
 import { Section, Input, StatusDot } from '../components/ui';
 import { Plug, ArrowRight, ShieldAlert, ExternalLink } from 'lucide-react';
 import type { LocalRelayState } from './types';
+import { CertificateTrustSection } from './CertificateTrustSection';
 
 type ConnectionMode = 'local' | 'custom' | 'connect';
 type TransferPolicy = 'auto' | 'relay-only' | 'legacy-ws';
@@ -185,6 +186,9 @@ export function ConnectionSettings({
           )}
         </div>
       </Section>
+
+      {/* 自托管 Relay 的私有 CA：导入根证书后校验照常执行，无需关闭 TLS 校验 */}
+      <CertificateTrustSection relayApiUrl={relayApiUrl} />
 
       {configUrlPointsToLocal && (
         <div className="mt-3 flex items-start gap-2 rounded-sm bg-surface-warning/10 px-3 py-2 text-xs text-warning">
