@@ -301,6 +301,16 @@ export class WebSocketManager {
         toast.success('远程主机已重新上线', { id: 'host-online' });
         // Host 启动时已从 sidecar 恢复暂停上传；重新查询续传位置
         this.store.getState().resumePendingUploads();
+        // 主机离线期间发出的目录请求只会收到 PEER_OFFLINE，列表仍是空的；
+        // 主机回来后自动补一次，用户不用手动刷新页面
+        {
+          const { isLoadingDir, currentPath, dirEntries, listAllowed, listDir } = this.store.getState();
+          if (currentPath) {
+            if (isLoadingDir || dirEntries.length === 0) listDir(currentPath);
+          } else if (isLoadingDir || dirEntries.length === 0) {
+            listAllowed();
+          }
+        }
         break;
 
       case WSMessageType.MSG_SYSTEM:
@@ -394,6 +404,25 @@ export class WebSocketManager {
         const { currentPath, listAllowed } = this.store.getState();
         if (currentPath === null) {
           listAllowed();
+        }
+        break;
+      }
+
+      case WSMessageType.ERROR: {
+        // Relay 无法投递（PEER_OFFLINE）或限流时只会回 ERROR，不会回 RESP_DIR_ERROR。
+        // 之前这里没有分支，目录请求的 loading 态就永远清不掉，文件页停在“加载中…”。
+        const p = message.payload as { code?: string; message?: string };
+        this.store.getState().setIsLoadingDir(false);
+        if (p?.code === 'PEER_OFFLINE') {
+          toast.error('远程主机未连接', {
+            description: '主机端需要保持在线，恢复后会自动刷新文件列表',
+            id: 'peer-offline',
+          });
+        } else if (p?.code === 'RATE_LIMITED') {
+          toast.warning('操作过于频繁', { description: p.message, id: 'rate-limited' });
+        } else {
+          logger.error('Relay 返回错误:', p?.code, p?.message);
+          toast.error('操作失败', { description: p?.message || '请稍后重试', id: 'ws-error' });
         }
         break;
       }
