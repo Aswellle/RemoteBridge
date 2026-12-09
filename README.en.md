@@ -4,144 +4,117 @@
 
 # RemoteBridge
 
-Zero open ports. Your files, anywhere.
+**Zero open ports. Your files, anywhere.**
+
+[中文文档](./README.md)
 
 </div>
 
- **[中文文档](./README.md)**
 <div align="center">
 
-[![License](https://img.shields.io/badge/License-MIT-brightgreen?style=flat-square)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Aswellle/RemoteBridge?style=flat-square&color=brightgreen)](https://github.com/Aswellle/RemoteBridge/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/Aswellle/RemoteBridge/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Aswellle/RemoteBridge/actions/workflows/ci.yml)
 [![CodeQL](https://img.shields.io/github/actions/workflow/status/Aswellle/RemoteBridge/codeql.yml?branch=main&style=flat-square&label=CodeQL)](https://github.com/Aswellle/RemoteBridge/actions/workflows/codeql.yml)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-607D8B?style=flat-square)](https://github.com/Aswellle/RemoteBridge/releases)
+[![License](https://img.shields.io/badge/License-MIT-brightgreen?style=flat-square)](LICENSE)
 <br/>
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-607D8B?style=flat-square)](https://github.com/Aswellle/RemoteBridge/releases)
 [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)](docker-compose.yml)
 [![Downloads](https://img.shields.io/github/downloads/Aswellle/RemoteBridge/total?style=flat-square&color=blue&label=Downloads)](https://github.com/Aswellle/RemoteBridge/releases)
 [![Last Commit](https://img.shields.io/github/last-commit/Aswellle/RemoteBridge?style=flat-square&color=green)](https://github.com/Aswellle/RemoteBridge/commits/main)
 
- [简体中文](README.md) | [English](README.en.md)
-
 </div>
 
+---
 
-**Access your PC files from any browser — without opening a single port.**
+**RemoteBridge is a self-hosted remote file access and transfer tool** — it turns your PC into a private file gateway that you own.
 
-> The desktop app connects outbound to a relay — no port forwarding, no VPN, no public IP.
-> Share an 8-digit PIN with guests, revoke anytime.
+Run a lightweight Host on your computer; it opens only **outbound** connections. Then enter a PIN in any browser on any device to browse, preview, upload, and download files from that computer. **No port forwarding, no VPN, no public IP, and no uploading your files to a third-party cloud.**
+
+> Free "access your own PC files remotely" from port mapping, VPNs, SSH, and complex network setup — make it something you do in a browser.
 
 ---
 
 ## Table of Contents
 
-- [Overview](#overview)
-- [Key Features](#key-features)
+- [Why RemoteBridge](#why-remotebridge)
 - [Quick Start](#quick-start)
-- [Deployment](#deployment)
+- [How It Works](#how-it-works)
+- [Key Features](#key-features)
+- [Security Model](#security-model)
 - [Tech Stack](#tech-stack)
+- [Deployment](#deployment)
+- [Testing](#testing)
 - [Documentation](#documentation)
+- [Contributing](#contributing)
 - [License](#license)
 
 ---
 
-## Overview
+## Why RemoteBridge
 
-RemoteBridge uses a **relay server architecture**: an Electron desktop app (the *Host*) on your PC connects outbound to a public relay over WebSocket; a Next.js web client connects to the same relay and the relay forwards messages between them via session-keyed rooms.
+| | RemoteBridge | Traditional VPN / Tailscale | Cloud drive | Port mapping / RDP |
+|---|---|---|---|---|
+| **How you open it** | Enter a PIN in the browser | Install & configure a client | Upload, then download | Public IP + port mapping |
+| **Port exposure** | Zero ports (outbound only) | Network-level, larger surface | None | Exposes services directly |
+| **Where files live** | Always on your PC | Not involved | Copy stored by a third party | On your PC |
+| **Privacy** | Data never passes through third-party storage | Depends on nodes you trust | Controlled by the drive | Self-held |
+| **Setup cost** | Install one app, minutes | Medium | Low | High |
 
-```
-Web Browser  ──────►  Relay Server  ◄──────  Desktop Host (your PC)
-  (any device)           (cloud VPS)           (Electron app)
-```
+**RemoteBridge is for you if you want to:**
 
-Your PC never listens on a public port — NAT and firewall traversal is inherent.
-
-### Use Cases
-
-- **Remote work** — Access office PC files from home, no VPN client needed
-- **Large file transfer** — Share a PIN, let others grab files directly, no third-party cloud
-- **Home server remote access** — Access your NAS/server from any browser, no router port mapping
-- **Developer collaboration** — QA/designers preview build outputs without SSH access
-- **Small-team collaboration** — No Active Directory or shared drives, generate PINs on demand, revoke when done
-- **Education / lab access** — Remotely retrieve workstation files without exposing RDP/SSH to the internet
+- Access your office or home PC files remotely **without installing a VPN client**
+- Hand large files to someone directly **without first uploading them to a cloud drive**
+- Reach your home NAS/server from a phone/tablet browser **without wrestling router port mapping**
+- Give QA/designers a **read-only preview** without granting SSH or full system access
+- Own the relay server yourself, keeping data **off third-party drives**
 
 ---
 
-## Key Features
-
-### Connection & Pairing
-| Feature | Description |
-|---------|-------------|
-| 🔌 **Zero-config connection** | Desktop app initiates outbound connections only — no port forwarding, VPN, or dynamic DNS |
-| 🔑 **PIN-based pairing** | Short-lived 8-character PIN (default 5 min, configurable up to 24 hours), enter in browser to connect; HMAC indexed lookup O(1) auth |
-| 🖥️ **Built-in local Relay** | One-click start/stop Relay server inside the desktop app — no separate deployment needed |
-
-### File Transfer
-| Feature | Description |
-|---------|-------------|
-| 📁 **File browsing & download** | Whitelisted directory browsing, HTTP Range resume, 256 KB binary frame streaming |
-| 📤 **Streaming file upload** | Browser → Host binary chunked streaming (File.stream + self-describing frames), atomic write, concurrent quota 5 / 100 MB per file |
-| 👁️ **In-browser preview** | Image, PDF, text preview; PDF opens in sandboxed iframe; large files (>50 MB) auto partial-load first 1 MB |
-| ⚡ **V2 Transfer Engine** | Stateful transfer lifecycle (cancel/backpressure/integrity), end-to-end backpressure to disk read; runtime WS message schema validation |
-
-### Security & Isolation
-| Feature | Description |
-|---------|-------------|
-| 🔒 **Session management** | Revoke any client session instantly from desktop; old tokens invalidated immediately |
-| 🛡️ **Active content isolation** | HTML/SVG forced to attachment download, never inline; PathGuard V2 (longest-match/audit-log/Windows-normalize/TOCTOU-mitigation) |
-| 🔗 **Opaque resource handle** | File paths no longer appear in URLs; Relay issues TTL-bound opaque resourceId |
-
-### Deployment & Experience
-| Feature | Description |
-|---------|-------------|
-| 💬 **Real-time messaging** | Persistent message history, automatic REST fallback when WebSocket unavailable |
-| 📊 **Security audit** | All file access attempts (allowed/denied) logged; viewable in web client |
-| 🔄 **Auto-update** | Desktop app checks GitHub Releases for new versions on startup |
-| 🐳 **Fully self-hosted** | One-command Docker Compose deploy, Caddy automatic TLS |
-| 🛡️ **Production-grade security** | httpOnly Cookie tokens, CSP, non-root containers, resource limits, security headers |
-
-
 ## Quick Start
-### Option 1: Docker Compose (Recommended for public deployment)
+
+### 🚀 I'm a user (download & install)
+
+Download the installer for your platform from [Releases](https://github.com/Aswellle/RemoteBridge/releases), install it, and sign in as Host. Pick any of three connection modes:
+
+1. **Built-in local Relay**: open Settings → Local Relay Server and click Start — no cloud deployment needed.
+2. **Self-hosted Relay**: point the app at your own relay address (see Deployment below).
+3. **Someone else's Relay**: enter the address they gave you.
+
+### ☁️ I want to self-host (Docker Compose)
 
 ```sh
-# Clone the repo
 git clone https://github.com/Aswellle/RemoteBridge.git
 cd RemoteBridge
 
-# Generate JWT keys
+# Generate two independent JWT secrets
 openssl rand -base64 48   # first → JWT_SECRET
 openssl rand -base64 48   # second → JWT_REFRESH_SECRET
 
-# Edit .env with your keys and domain
+# Edit .env with your secrets and domain
 cp .env.example .env
 
-# Start all services
+# Start everything
 docker compose up -d
 ```
 
-Visit `https://<your-domain>` — Caddy automatically obtains a Let's Encrypt certificate.
+Visit `https://<your-domain>` — Caddy automatically obtains a Let's Encrypt certificate. Three services, each with a single job:
 
-Three services:
-- **`server`** — Relay server (SQLite persistence, non-root, resource-limited)
-- **`web`** — Next.js client (standalone build, health-checked)
+- **`server`** — relay server (SQLite persistence, non-root, resource-limited)
+- **`web`** — Next.js web client (standalone build, health-checked)
 - **`caddy`** — TLS reverse proxy (automatic HTTPS, full security headers)
 
-### Option 2: Local Development
+### 🛠 I'm a developer (local development)
 
 ```sh
-# One-time setup
 git clone https://github.com/Aswellle/RemoteBridge.git
 cd RemoteBridge
-bash scripts/setup.sh
+bash scripts/setup.sh          # one-time setup
 
-# Configure server env vars
 cp apps/server/.env.example apps/server/.env
 # Edit .env with JWT_SECRET, JWT_REFRESH_SECRET, ALLOWED_ORIGINS
 
-# Start all services with hot reload
-pnpm dev
+pnpm dev                       # all services with hot reload
 # Relay server  → http://localhost:3002
 # Web client    → http://localhost:3000
 # Desktop app   → Electron window
@@ -152,42 +125,148 @@ Start individual services:
 ```sh
 pnpm --filter @remotebridge/server dev     # relay only
 pnpm --filter @remotebridge/web dev        # web only
-pnpm --filter @remotebridge/desktop dev    # desktop only
+pnpm --filter @remotebridge/desktop dev    # desktop Host only
 ```
 
-> **Desktop native module note**
-> `better-sqlite3` must be compiled against the Electron ABI. If the desktop app crashes with `NODE_MODULE_VERSION` mismatch:
-> ```powershell
-> # Windows
-> .\scripts\dev-desktop.ps1
-> ```
-> ```sh
-> # macOS / Linux
-> cd apps/desktop && npx @electron/rebuild -f -w better-sqlite3 && cd ../..
-> ```
+> **Desktop native module note**: `better-sqlite3` must match the Electron ABI. If the desktop app crashes with a `NODE_MODULE_VERSION` mismatch, run `.\scripts\dev-desktop.ps1` on Windows, or `cd apps/desktop && npx @electron/rebuild -f -w better-sqlite3` on macOS / Linux.
 
-### Option 3: Desktop + Built-in Local Relay
+---
 
-Download the latest installer from [Releases](https://github.com/Aswellle/RemoteBridge/releases). After installation, open Settings → Local Relay Server and click Start — no separate cloud deployment needed.
+## How It Works
+
+RemoteBridge uses a **relay server architecture**: the Host only opens outbound WebSocket connections, and the browser reaches the Host through the relay, keyed by session ID.
+
+```
+  Your PC (Host) ────outbound────►  Relay Server  ◄─────  Any device's browser
+  Electron app                       cloud VPS / self-hosted        web client
+```
+
+```
+1. Start Host   →  it connects out to the relay and registers as online
+2. Generate PIN →  Host mints an 8-char short-lived PIN (default 5 min), share it
+3. Browser connects → enter PIN, the relay opens a session; browse/preview/download/upload
+```
+
+### Two transfer paths
+
+File data travels over the **WSS relay** by default; when RTC is enabled (see below), it automatically attempts **WebRTC DataChannel peer-to-peer transfer**, falls back through **TURN** on restricted networks, and **falls back to WSS** if that fails entirely.
+
+```mermaid
+flowchart LR
+    H[Desktop Host] <-->|WSS control plane + signaling| R[Relay Server]
+    B[Browser Client] <-->|WSS control plane + signaling| R
+    H -. WebRTC DataChannel direct .-> B
+    H -. restricted networks via TURN .-> T[(TURN / coturn)]
+    T -.-> B
+    H ==>|default path: WSS file tunnel| R
+    R ==> B
+```
+
+> **About RTC / P2P**: the next-gen transport (signaling, WebRTC DataChannel, STUN/TURN) is implemented in the current release but **disabled by default** for stability — enable it with `RB_RTC_ENABLED=1` on the desktop and `NEXT_PUBLIC_RTC_ENABLED=true` on the web. Without TURN configured it is STUN-only or falls back to WSS; it never hard-claims a direct connection on complex networks.
+
+---
+
+## Key Features
+
+### Connection & Pairing
+
+| Feature | Description |
+|---------|-------------|
+| 🔌 **Zero-config connection** | Host opens outbound connections only — no port forwarding, VPN, or dynamic DNS; NAT/firewall traversal inherent |
+| 🔑 **PIN-based pairing** | Short-lived 8-char PIN (default 5 min, up to 24 h), enter in browser to connect; HMAC-indexed O(1) auth |
+| 🖥️ **Built-in local Relay** | One-click start/stop local Relay in the desktop app — no separate deployment |
+| 🔁 **Self-healing reconnect** | Unlimited reconnect with exponential backoff on both ends; Host reconnection rebuilds the session room |
+
+### File Transfer
+
+| Feature | Description |
+|---------|-------------|
+| 📁 **Browse & download** | Whitelisted directory browsing, HTTP Range resume, 256 KB binary-frame streaming |
+| 📤 **Streaming upload** | Browser → Host binary chunked streaming (File.stream + self-describing frames), atomic write, 100 MB per file / 5 concurrent per Host |
+| 👁️ **In-browser preview** | Image, PDF, text preview; PDF in sandboxed iframe; large files (>50 MB) auto partial-load the first 1 MB |
+| ⚡ **Stateful transfer engine** | Explicit lifecycle (cancel/backpressure/integrity), end-to-end backpressure to disk read, runtime WS message schema validation |
+| 🔄 **Resumable transfers** | Download via HTTP Range; uploads keep the temp file 10 min after disconnect and resume from Host-written bytes (including after Host restart) |
+| 🧩 **Next-gen transport (optional)** | WebRTC DataChannel peer-to-peer + STUN/TURN NAT traversal + automatic WSS fallback (disabled by default) |
+| 📦 **Batch download** | Multi-select in the list (up to 20) into the transfer center |
+
+### Security & Isolation
+
+| Feature | Description |
+|---------|-------------|
+| 🔒 **Session management** | Revoke any client session instantly from the desktop; transfers are cancelled on revocation |
+| 🛡️ **Active content isolation** | HTML/SVG forced to attachment download, never inline; PathGuard V2 allowlist + system blocklist + symlink resolution + TOCTOU mitigation |
+| 🔗 **Opaque resource handle** | File paths never enter URLs; the relay issues TTL-bound opaque `resourceId`s |
+| 🏷️ **Token rotation & replay detection** | Versioned Host/refresh token rotation; old versions valid only within a grace window; replay revokes the session |
+
+### Deployment & Experience
+
+| Feature | Description |
+|---------|-------------|
+| 💬 **Real-time messaging** | Persistent message history, automatic REST fallback when WebSocket is unavailable |
+| 📊 **Security audit** | All file access (allowed/denied) written to audit logs, viewable in the web client |
+| 🔄 **Auto-update** | Desktop app checks GitHub Releases on startup |
+| 🐳 **Fully self-hosted** | One-command Docker Compose deploy, Caddy automatic TLS |
+| 📱 **PWA support** | Installable to desktop/home screen, offline static caching, cache cleared on sign-out |
+| 🛡️ **Production-grade security** | httpOnly cookie tokens, CSP, non-root containers, resource limits, security headers |
+
+---
+
+## Security Model
+
+RemoteBridge treats security as the default, not an option:
+
+- **Path validation**: every file operation is checked against a user allowlist and a system-sensitive blocklist; PathGuard V2 longest-match, symlink resolution, Windows case normalization, TOCTOU mitigation
+- **PIN authentication**: bcrypt hashing + HMAC partial index for O(1) lookup
+- **Download tokens**: one-time UUIDs bound to the requester `clientId`, 30-minute expiry
+- **Opaque resource handle**: `filePath` never enters a URL; the relay issues TTL-bound `resourceId`s
+- **JWT separation**: access (2 h) and refresh (30 d) tokens signed with independent keys; refresh tokens carry a `use: 'refresh'` claim and are rejected on WebSocket handshake
+- **httpOnly cookies**: web tokens live in `HttpOnly; SameSite=Strict` cookies — invisible to JavaScript, defending against XSS theft
+- **CSRF origin validation**: state-changing requests with cookies validate Origin/Referer, rejecting mismatches with `CSRF_ORIGIN_REJECTED`
+- **Connection & message rate limits**: per-IP/global/per-Host connection caps, per-connection token buckets, malformed messages rate-limited before parsing
+- **Self-hosted certificate trust**: the desktop merges the system trust store and can import your self-hosted relay's root certificate (`REMOTEBRIDGE_EXTRA_CA_CERT` or via Settings) — no need to disable TLS verification
+- **Electron sandbox**: renderer `sandbox: true` + strict CSP; PDF preview in an iframe without `allow-same-origin`
+- **Production hardening**: `trustProxy: true` (rate limiting by real client IP), 1 MB body limit, non-root containers, resource limits, security headers
+
+---
+
+## Tech Stack
+
+**🖥️ Desktop Host (Electron 45 · Node 24)**
+- Main process: Electron 45 · Node 24; local file server Fastify + per-transfer AbortController
+- Storage: better-sqlite3; `electron-store` for identity/config, `safeStorage` for sensitive fields
+
+**🔗 Relay Server (Fastify 5)**
+- HTTP/WS: Fastify + `@fastify/websocket`; SQLite (better-sqlite3 + Drizzle typed queries)
+- Transfer: stateful Transfer Engine (cancel/backpressure/integrity) + RTC signaling broker + short-lived STUN/TURN credentials
+
+**🌐 Web Client (Next.js 16 · React 19)**
+- Next.js 16 App Router · React 19 · Tailwind CSS
+- State: a single Zustand store (connection/files/messages/transfers unified)
+
+**📦 Shared Protocol**
+- Protocol types: TypeScript interfaces + runtime message validators + path security
+- Transfer module: Transfer Engine (TransferRecord / BaseTransferManager) + binary frame codec + opaque resource handles
+
+**🛠️ Tooling**
+- pnpm workspaces · Turborepo · electron-vite; testing Vitest · happy-dom
+- CI: build → typecheck → lint → test (including a Windows desktop job + CodeQL analysis)
+
+> **Single-instance constraint**: one relay process handles all WS connections and file proxying (stateful rooms live in memory). `/health` exposes an `instance_id` (generated at startup or set via `RB_INSTANCE_ID`) for load balancers; horizontal scaling would require Redis-backed room state — not currently planned.
 
 ---
 
 ## Deployment
 
-### Docker Compose (Production)
+### Docker Compose (production, recommended)
 
 ```sh
 # Set domain and secrets in .env, then:
 docker compose up -d
 ```
 
-**Production hardening**:
-- All containers run as non-root (uid 1001)
-- Resource limits: server ≤1 CPU / 512 MB, web ≤0.5 CPU / 256 MB
-- Log rotation: `max-size: 10m`, `max-file: 3~5`
-- `no-new-privileges:true` prevents container privilege escalation
-- `depends_on` uses `condition: service_healthy` — traffic only after services are ready
-- Caddy completes HSTS, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy headers
+**Production hardening**: non-root (uid 1001) · server ≤1 CPU / 512 MB, web ≤0.5 CPU / 256 MB · log rotation `max-size: 10m` · `no-new-privileges` blocks privilege escalation · `depends_on: service_healthy` accepts traffic only when ready · Caddy completes HSTS / X-Content-Type-Options / X-Frame-Options / Referrer-Policy / Permissions-Policy
+
+**Optional TURN fallback** (when RTC direct transfer is enabled): set `ICE_STUN_URLS` / `ICE_TURN_URLS` / `TURN_SHARED_SECRET` in `.env` alongside a coturn instance for a relay path on restricted networks.
 
 ### Bare Metal
 
@@ -195,13 +274,26 @@ docker compose up -d
 bash scripts/deploy-server.sh   # tsc build → run via systemd
 ```
 
-systemd unit: `deploy/systemd/remotebridge-server.service`
+systemd unit: `deploy/systemd/remotebridge-server.service`. Health check: `GET /health` returns relay status, DB write probe, and per-table row counts.
 
-Health check: `GET /health` returns relay status, DB write probe, and per-table row counts.
+### Reverse proxy (single instance + Nginx)
 
-### Desktop Client
+```nginx
+location /ws {
+    proxy_pass http://127.0.0.1:3002;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 3600s;
+}
+location /api/v1/proxy {
+    proxy_pass http://127.0.0.1:3002;
+    proxy_buffering off;
+    proxy_read_timeout 300s;
+}
+```
 
-Download from [Releases](https://github.com/Aswellle/RemoteBridge/releases), or build locally:
+### Build the desktop client
 
 ```sh
 pnpm --filter @remotebridge/desktop package:win    # Windows NSIS installer
@@ -210,55 +302,10 @@ pnpm --filter @remotebridge/desktop package:linux  # Linux AppImage
 ```
 
 ---
-## Tech Stack
 
-**🖥️ Desktop Host (Electron 45)**
-- **Main process**: Electron 45 · Node 24
-- **Local file server**: Fastify · per-transfer AbortController cancellation
-- **Data storage**: better-sqlite3
+## Testing
 
-**🔗 Relay Server**
-- **HTTP/WS service**: Fastify · `@fastify/websocket`
-- **Data persistence**: better-sqlite3 · Drizzle ORM
-- **Transfer engine**: V2 Transfer Engine state machine (cancel/backpressure/integrity)
-
-**🌐 Web Client**
-- **Framework**: Next.js 16 App Router · React 19 · Tailwind CSS
-- **State management**: 6 focused Zustand stores (transfer/session/file/preview/message)
-
-**📦 Shared Protocol**
-- **Protocol types**: TypeScript interfaces · runtime message validators · path security
-- **Transfer module**: V2 Transfer Engine (TransferRecord / BaseTransferManager) · opaque resource handles
-
-**🛠️ Tooling**
-- **Build**: pnpm workspaces · Turborepo · electron-vite
-- **Testing**: Vitest · happy-dom
-- **Instance identity**: UUID generated at startup, exposed via `/health` as `instance_id`
-
-## Documentation
-
-| Document | Description |
-|----------|-------------|
-| [Production Deployment Guide](docs/生产环境部署与使用指南.md) | Docker deploy, Caddy config, ops runbook, troubleshooting |
-| [User Manual](docs/使用说明书.md) | End-user operation manual |
-| [CHANGELOG](CHANGELOG.md) | Version history |
-| [AGENTS.md](AGENTS.md) | Project development guide (AI-assisted development) |
-
----
-
-## Security Model
-
-- **Path validation**: Every file operation is checked against user-configured allowlist and system-sensitive blocklist; PathGuard V2 longest-path match supports nested allowed dirs; symlinks resolved before checking to prevent directory traversal; Windows case-insensitive normalization; TOCTOU race mitigation
-- **PIN authentication**: bcrypt hashing + HMAC partial index enables O(1) connection lookup, replacing O(n) full-table scan
-- **Opaque resource handle**: File paths no longer appear in URLs; Relay issues TTL-bound one-time `resourceId`, eliminating URL path leakage entirely
-- **Download tokens**: One-time UUIDs bound to requester `clientId`, expire in 30 minutes
-- **JWT separation**: Access tokens (2 h) and refresh tokens (30 d) signed with independent keys; refresh tokens carry `use: 'refresh'` claim and are rejected on WebSocket handshake
-- **httpOnly Cookies**: Web client tokens stored in `HttpOnly; SameSite=Strict` cookies — invisible to JavaScript, defending against XSS credential theft
-- **Electron sandbox**: Renderer runs with `sandbox: true` + strict CSP; PDF preview uses iframe without `allow-same-origin`
-- **Production hardening**: `trustProxy: true` (rate limiting counts by real client IP behind reverse proxy), 1 MB body limit, non-root containers, resource limits, security headers
-- **V2 transfer security**: Stateful transfer lifecycle (cancel/backpressure/integrity), end-to-end backpressure to disk read; strict Range semantics (416 for unsatisfiable ranges); runtime WS message schema validation; protocol validators preserve all extra fields to prevent routing data loss
-- **Active content isolation**: HTML/SVG forced to attachment download, never inline; host file server adds CSP sandbox + X-Content-Type-Options + Referrer-Policy
-All four packages have Vitest suites. The server suite auto-spawns a relay on `:3099` — no manual setup:
+All four packages have Vitest suites; the server suite auto-spawns a relay on `:3099` — no manual setup:
 
 ```sh
 pnpm --filter @remotebridge/shared test
@@ -269,16 +316,14 @@ pnpm --filter @remotebridge/web test
 
 ---
 
-## CI / CD
+## Documentation
 
-Every push and PR triggers the full CI pipeline (build → typecheck → lint → test) via `.github/workflows/ci.yml`.
+| Document | Description |
+|----------|-------------|
+| [Production Deployment Guide](docs/生产环境部署与使用指南.md) | Docker deploy, Caddy config, ops runbook, troubleshooting |
+| [User Manual](docs/使用说明书.md) | End-user operation manual |
+| [CHANGELOG](CHANGELOG.md) | Version history |
 
-Pushing a version tag triggers the release pipeline:
-
-```sh
-git tag v2.0.0
-git push origin v2.0.0
-```
 ---
 
 ## Contributing
@@ -300,7 +345,5 @@ git push origin v2.0.0
 ## ⭐ Support This Project
 
 If RemoteBridge is helpful to you, we'd love a ⭐️ Star!
-
-Every star motivates us to keep improving.
 
 [![Star History Chart](https://api.star-history.com/svg?repos=Aswellle/RemoteBridge&type=Date)](https://star-history.com/#Aswellle/RemoteBridge&Date)
