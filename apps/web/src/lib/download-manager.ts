@@ -218,7 +218,6 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
       resumeStates.set(download.id, state);
     }
   }
-  if (!state) return;
 
   state.handling = true;
   if (state.watchdog) {

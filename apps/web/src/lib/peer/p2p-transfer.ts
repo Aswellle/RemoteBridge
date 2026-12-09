@@ -88,7 +88,12 @@ export class P2pTransferError extends Error {
 }
 
 interface ControlWaiter {
-  match: (message: WSMessage) => boolean;
+  /**
+   * 判断一条控制消息是否属于这个等待者。
+   * 命名为 matches 而不是 match：后者会被静态分析误认成 String.prototype.match，
+   * 进而把调用点当成"用用户输入构造正则"。
+   */
+  matches: (message: WSMessage) => boolean;
   resolve: (message: WSMessage) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -162,7 +167,7 @@ export class P2pTransferClient {
       }
     }
     for (const waiter of [...this.waiters]) {
-      if (!waiter.match(message)) continue;
+      if (!waiter.matches(message)) continue;
       this.finishWaiter(waiter);
       waiter.resolve(message);
       handled = true;
@@ -615,7 +620,7 @@ export class P2pTransferClient {
         return;
       }
       const waiter: ControlWaiter = {
-        match,
+        matches: match,
         resolve,
         reject,
         timer: setTimeout(() => {
