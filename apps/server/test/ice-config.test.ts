@@ -49,7 +49,7 @@ describe('server ICE config', () => {
     expect(username.split(':')[3]).toMatch(/^[0-9a-f]{16}$/);
     // 被测实现必须用 HMAC-SHA1 才能与 coturn 的 use-auth-secret 对齐，
     // 这里按同一算法独立重算作为期望值。
-    const expected = createHmac('sha1', SECRET).update(username).digest('base64'); // codeql[js/weak-cryptographic-algorithm]
+    const expected = createHmac('sha1', SECRET).update(username).digest('base64');
     expect(credential).toBe(expected);
     // 不暴露原始 clientId
     expect(username).not.toContain('client-1');
