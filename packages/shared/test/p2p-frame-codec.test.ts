@@ -121,7 +121,6 @@ describe('P2P frame codec', () => {
   });
 
   it('requires meta on the first download frame', () => {
-    const encoded = encodeP2pFrame(downloadFrame());
     // 手工清掉 hasMeta 位并删除 meta 字节不可行；改为构造 upload 帧后把 kind 改为 download
     const upload = encodeP2pFrame({
       kind: 'upload',

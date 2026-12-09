@@ -160,7 +160,6 @@ async function main() {
     const downloadFile = path.join(tempDataDir, 'download.bin');
     fs.writeFileSync(downloadFile, downloadBytes);
     const downloadDigest = crypto.createHash('sha256').update(downloadBytes).digest('hex');
-    const uploadDigest = crypto.createHash('sha256').update(downloadBytes.subarray(0, 200 * 1024)).digest('hex');
 
     const peerOut = path.join(os.tmpdir(), `rb-peer-${Date.now()}.cjs`);
     const p2pOut = path.join(os.tmpdir(), `rb-p2p-${Date.now()}.cjs`);
