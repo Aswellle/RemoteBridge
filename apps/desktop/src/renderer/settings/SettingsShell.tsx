@@ -33,6 +33,9 @@ const INITIAL_SETTINGS: SettingsData = {
   autoStart: false,
   minimizeToTray: true,
   theme: 'dark',
+  connectionMode: 'local',
+  transferPolicy: 'legacy-ws',
+  cloudAvailable: false,
 };
 
 export default function SettingsShell() {
@@ -45,6 +48,8 @@ export default function SettingsShell() {
   // === 显式保存的设置 (dirty tracking) ===
   const [draftRelayUrl, setDraftRelayUrl] = useState(settings.relayUrl);
   const [draftRelayApiUrl, setDraftRelayApiUrl] = useState(settings.relayApiUrl);
+  const [draftMode, setDraftMode] = useState<SettingsData['connectionMode']>(settings.connectionMode);
+  const [draftPolicy, setDraftPolicy] = useState<SettingsData['transferPolicy']>(settings.transferPolicy);
   const [isSaving, setIsSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [statusMessage, setStatusMessage] = useState('');
@@ -78,6 +83,8 @@ export default function SettingsShell() {
         setSettings(data);
         setDraftRelayUrl(data.relayUrl);
         setDraftRelayApiUrl(data.relayApiUrl);
+        setDraftMode(data.connectionMode);
+        setDraftPolicy(data.transferPolicy);
       } catch (err) {
         console.error('加载设置失败:', err);
       } finally {
@@ -148,7 +155,10 @@ export default function SettingsShell() {
 
   // ── 脏判断: relay 地址是否被修改 ──
   const hasConnectionDraft =
-    draftRelayUrl !== settings.relayUrl || draftRelayApiUrl !== settings.relayApiUrl;
+    draftRelayUrl !== settings.relayUrl ||
+    draftRelayApiUrl !== settings.relayApiUrl ||
+    draftMode !== settings.connectionMode ||
+    draftPolicy !== settings.transferPolicy;
 
   // ── 立即生效: 主题 ──
   const handleThemeChange = useCallback((theme: 'light' | 'dark') => {
@@ -181,12 +191,16 @@ export default function SettingsShell() {
         ...settings,
         relayUrl: draftRelayUrl,
         relayApiUrl: draftRelayApiUrl,
+        connectionMode: draftMode,
+        transferPolicy: draftPolicy,
       });
       if (result.success) {
         setSettings((prev) => ({
           ...prev,
           relayUrl: draftRelayUrl,
           relayApiUrl: draftRelayApiUrl,
+          connectionMode: draftMode,
+          transferPolicy: draftPolicy,
         }));
         setSaveStatus('success');
         setStatusMessage(result.reconnected ? '已保存并重新连接 Relay' : '已保存');
@@ -201,12 +215,25 @@ export default function SettingsShell() {
     } finally {
       setIsSaving(false);
     }
-  }, [settings, draftRelayUrl, draftRelayApiUrl, hasConnectionDraft]);
+  }, [settings, draftRelayUrl, draftRelayApiUrl, draftMode, draftPolicy, hasConnectionDraft]);
 
   const handleDiscardConnection = useCallback(() => {
     setDraftRelayUrl(settings.relayUrl);
     setDraftRelayApiUrl(settings.relayApiUrl);
+    setDraftMode(settings.connectionMode);
+    setDraftPolicy(settings.transferPolicy);
   }, [settings]);
+
+  const handleModeChange = useCallback((mode: SettingsData['connectionMode']) => {
+    setDraftMode(mode);
+    if (mode === 'connect' && settings.cloudApiUrl && settings.cloudWsUrl) {
+      setDraftRelayUrl(settings.cloudWsUrl);
+      setDraftRelayApiUrl(settings.cloudApiUrl);
+    } else if (mode === 'local') {
+      setDraftRelayUrl(`ws://127.0.0.1:${lrPort}/ws`);
+      setDraftRelayApiUrl(`http://127.0.0.1:${lrPort}/api/v1`);
+    }
+  }, [settings.cloudApiUrl, settings.cloudWsUrl, lrPort]);
 
   // ── 上传路径 ──
   const handleSelectPath = useCallback(async (category: keyof UploadPaths) => {
@@ -343,8 +370,20 @@ export default function SettingsShell() {
             <ConnectionSettings
               relayUrl={draftRelayUrl}
               relayApiUrl={draftRelayApiUrl}
+              connectionMode={draftMode}
+              transferPolicy={draftPolicy}
+              cloudAvailable={settings.cloudAvailable}
+              cloudApiUrl={settings.cloudApiUrl}
               onRelayUrlChange={setDraftRelayUrl}
               onRelayApiUrlChange={setDraftRelayApiUrl}
+              onModeChange={handleModeChange}
+              onPolicyChange={setDraftPolicy}
+              onOpenPrivacy={() => {
+                const origin = settings.webOrigin;
+                if (origin) {
+                  void window.electronAPI.openExternal(`${origin.replace(/\/$/, '')}/privacy`);
+                }
+              }}
               lrStatus={lrStatus}
               lrPort={lrPort}
               configUrlPointsToLocal={configUrlPointsToLocal}

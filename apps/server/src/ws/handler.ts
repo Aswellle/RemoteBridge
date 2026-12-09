@@ -6,7 +6,13 @@ import { verifyHostTokenActive } from '../utils/host-token-check';
 import { db, isSessionRevoked } from '../db/client';
 import { sessions, messages } from '../db/schema';
 import { eq } from 'drizzle-orm';
-import { WSMessage, WSMessageType, validateMessage } from '@remotebridge/shared';
+import {
+  WSMessage,
+  WSMessageType,
+  validateMessage,
+  type RtcSignalPayload,
+  type RtcStatsPayload,
+} from '@remotebridge/shared';
 import {
   sendWSMessage,
   relayMessage,
@@ -36,6 +42,8 @@ import {
 import { resolvePendingRequest, rejectPendingRequestsForHost, rejectAllPendingRequests } from './pending-requests';
 import { connectionLimiter, type ConnectionLease } from './connection-limits';
 import { MessageTokenBucket } from './message-rate-limit';
+import { handleRtcSignal } from './rtc-signaling';
+import { recordRtcStats } from '../rtc/metrics';
 
 // ===== 每连接消息写入限速（固定窗口） =====
 // 认证后的连接可高频灌 32KB 消息：90 天保留期内 messages 表无界增长，
@@ -452,6 +460,21 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
       } as Partial<WSMessage>);
       break;
 
+    case WSMessageType.RTC_SIGNAL: {
+      // 信令只做 session-scoped 转发；目标由连接元数据推导，不进入持久化/中继路径
+      handleRtcSignal(socket, meta, message.payload as RtcSignalPayload);
+      break;
+    }
+
+    case WSMessageType.RTC_STATS: {
+      // 端侧连接路径统计：Relay 消费后丢弃，绝不转发给对端
+      recordRtcStats(
+        meta.type === 'host' ? 'host' : 'client',
+        message.payload as RtcStatsPayload,
+      );
+      break;
+    }
+
     case WSMessageType.MSG_TEXT: {
       // Host 连接的 meta 没有 sessionId（一个 Host 可对应多个会话），
       // 它发消息只带目标 clientId —— sessionId 必须从目标 Client 的连接元数据反查。
@@ -524,6 +547,9 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     case WSMessageType.CMD_LIST_UPLOAD_TARGETS:
     case WSMessageType.CMD_UPLOAD_PRECHECK:
     case WSMessageType.CMD_UPLOAD_RESUME:
+    case WSMessageType.CMD_P2P_TRANSFER_START:
+    case WSMessageType.CMD_P2P_TRANSFER_CANCEL:
+    case WSMessageType.CMD_P2P_UPLOAD_STOP:
       // P1-04: Create an opaque resource grant for download/preview requests
       // from clients, so the Host's RESP_*_READY can carry a resourceId.
       if (
@@ -587,6 +613,11 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     case WSMessageType.RESP_UPLOAD_PRECHECK:
     case WSMessageType.RESP_UPLOAD_PROGRESS:
     case WSMessageType.RESP_UPLOAD_RESUME:
+    case WSMessageType.RESP_P2P_TRANSFER_ACCEPTED:
+    case WSMessageType.RESP_P2P_TRANSFER_PROGRESS:
+    case WSMessageType.RESP_P2P_TRANSFER_COMPLETE:
+    case WSMessageType.RESP_P2P_TRANSFER_ERROR:
+    case WSMessageType.RESP_P2P_UPLOAD_STOPPED:
     case WSMessageType.MSG_NOTIFICATION:
       // 文件上传成功：persist 一条 type:'file' 的消息，否则这次文件发送在
       // P1-04: Inject resourceId into download/preview responses (host → client).

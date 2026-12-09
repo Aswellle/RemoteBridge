@@ -30,6 +30,7 @@ export class RelayClient {
   private isConnecting = false;
   private messageHandlers = new Map<string, (payload: unknown) => void>();
   private binaryHandlers = new Array<(data: Buffer) => void>();
+  private closeListeners = new Set<(error?: Error) => void>();
   private rttSamples: number[] = [];
   private pendingPings = new Map<string, number>();
   private pingInterval: NodeJS.Timeout | null = null;
@@ -96,6 +97,15 @@ export class RelayClient {
         this.isConnecting = false;
         this.stopPingLoop();
         this.config.onDisconnect?.();
+
+        // 通知 transport 等订阅者：底层连接已断开（重连会换新 socket）
+        for (const listener of [...this.closeListeners]) {
+          try {
+            listener(new Error(`连接关闭: ${code}`));
+          } catch (err) {
+            log.error('连接关闭监听器异常:', err);
+          }
+        }
 
         // 4001 = token 被拒（过期/主机记录丢失）。
         // 拿同一个旧 token 重连只会无限 4001 —— 交给恢复回调重新校验/注册身份
@@ -215,6 +225,14 @@ export class RelayClient {
   offBinary(handler: (data: Buffer) => void): void {
     const idx = this.binaryHandlers.indexOf(handler);
     if (idx >= 0) this.binaryHandlers.splice(idx, 1);
+  }
+
+  // ===== 注册底层连接关闭监听（返回取消订阅函数） =====
+  onConnectionClose(handler: (error?: Error) => void): () => void {
+    this.closeListeners.add(handler);
+    return () => {
+      this.closeListeners.delete(handler);
+    };
   }
 
   // ===== 移除消息处理器 =====

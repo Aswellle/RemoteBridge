@@ -424,9 +424,74 @@ describe('validator registry — every message type validates a sample', () => {
       totalSize: 2,
     }],
     [WSMessageType.HOST_DIRS_UPDATED, { timestamp: 1 }],
+    [WSMessageType.RTC_SIGNAL, {
+      version: 1,
+      kind: 'offer',
+      sessionId: 's1',
+      signalId: 'sig-1',
+      description: { type: 'offer', sdp: 'v=0' },
+      sentAt: 1,
+    }],
+    [WSMessageType.RTC_STATS, {
+      version: 1,
+      path: 'turn',
+      role: 'client',
+      selectedLocalType: 'relay',
+      selectedRemoteType: 'host',
+      transportType: 'udp',
+      rttMs: 20,
+      bytesSent: 1,
+      bytesReceived: 2,
+    }],
+    [WSMessageType.CMD_P2P_TRANSFER_START, {
+      transferId: 't-1',
+      mode: 'download',
+      token: 'tok',
+    }],
+    [WSMessageType.CMD_P2P_TRANSFER_CANCEL, { transferId: 't-1' }],
+    [WSMessageType.CMD_P2P_UPLOAD_STOP, { transferId: 't-1' }],
+    [WSMessageType.RESP_P2P_TRANSFER_ACCEPTED, { transferId: 't-1', mode: 'download' }],
+    [WSMessageType.RESP_P2P_TRANSFER_PROGRESS, {
+      transferId: 't-1',
+      mode: 'download',
+      transferredBytes: 1,
+    }],
+    [WSMessageType.RESP_P2P_TRANSFER_COMPLETE, {
+      transferId: 't-1',
+      mode: 'download',
+      totalBytes: 1,
+    }],
+    [WSMessageType.RESP_P2P_TRANSFER_ERROR, {
+      transferId: 't-1',
+      code: 'E',
+      message: 'failed',
+    }],
+    [WSMessageType.RESP_P2P_UPLOAD_STOPPED, {
+      transferId: 't-1',
+      status: 'paused',
+      receivedBytes: 1,
+      nextSeq: 1,
+      totalSize: 2,
+    }],
     [WSMessageType.ERROR, { code: 'E', message: 'failed' }],
     [WSMessageType.ACK, { message: 'ok', type: 'client' }],
   ];
+
+  it('rejects invalid RTC stats reports', () => {
+    expect(() => validatePayload(WSMessageType.RTC_STATS, {
+      version: 1,
+      path: 'p2p',
+    })).toThrow();
+    expect(() => validatePayload(WSMessageType.RTC_STATS, {
+      version: 2,
+      path: 'turn',
+    })).toThrow();
+    expect(() => validatePayload(WSMessageType.RTC_STATS, {
+      version: 1,
+      path: 'turn',
+      selectedLocalType: 'ethernet',
+    })).toThrow();
+  });
 
   it('covers every WSMessageType', () => {
     const covered = new Set(samples.map(([type]) => type));

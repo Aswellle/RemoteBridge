@@ -71,6 +71,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getUploadPaths: () => ipcRenderer.invoke('upload:get-paths'),
   setUploadPaths: (paths: unknown) => ipcRenderer.invoke('upload:set-paths', paths),
 
+  // === 自托管证书（TLS 信任） ===
+  getTrustInfo: () => ipcRenderer.invoke('tls:get-trust'),
+  importTrustCert: () => ipcRenderer.invoke('tls:import-cert'),
+  clearTrustCert: () => ipcRenderer.invoke('tls:clear-cert'),
+  refreshTrust: () => ipcRenderer.invoke('tls:refresh'),
+  verifyRelayTls: (apiUrl?: string) => ipcRenderer.invoke('tls:verify-relay', apiUrl),
+
   // === 本地中继 ===
   localRelayStart: (port?: number) => ipcRenderer.invoke('relay-local:start', port),
   localRelayStop: () => ipcRenderer.invoke('relay-local:stop'),
@@ -140,6 +147,52 @@ export interface SettingsData {
   autoStart: boolean;
   minimizeToTray: boolean;
   theme: 'light' | 'dark';
+  connectionMode: 'local' | 'custom' | 'connect';
+  transferPolicy: 'auto' | 'relay-only' | 'legacy-ws';
+  cloudAvailable: boolean;
+  cloudApiUrl?: string;
+  cloudWsUrl?: string;
+  webOrigin?: string;
+}
+
+export interface TrustCertificateInfo {
+  subject: string;
+  issuer: string;
+  validFrom: string;
+  validTo: string;
+  fingerprint256: string;
+  isCA: boolean;
+}
+
+export interface TrustInfo {
+  systemStoreMerged: boolean;
+  systemStoreError: string | null;
+  systemStoreCount: number;
+  defaultCount: number;
+  extraCertPath: string | null;
+  extraCert: TrustCertificateInfo | null;
+  extraCertCount: number;
+  extraCertError: string | null;
+  fromEnvironment: boolean;
+  caApiAvailable: boolean;
+  extraCertExpired: boolean;
+}
+
+export interface TrustResult {
+  success: boolean;
+  canceled?: boolean;
+  error?: string;
+  trust?: TrustInfo;
+  /** 导入/移除后按新证书链重连的结果 */
+  reconnect?: { reconnected: boolean; error?: string };
+}
+
+export interface RelayTlsVerifyResult {
+  ok: boolean;
+  error?: string;
+  subject?: string;
+  issuer?: string;
+  target: string;
 }
 
 export interface ElectronAPI {
@@ -233,6 +286,11 @@ export interface ElectronAPI {
     data?: { paths: UploadPaths; defaults: UploadPaths };
   }>;
   setUploadPaths: (paths: UploadPaths) => Promise<{ success: boolean; error?: string }>;
+  getTrustInfo: () => Promise<TrustInfo>;
+  importTrustCert: () => Promise<TrustResult>;
+  clearTrustCert: () => Promise<TrustResult>;
+  refreshTrust: () => Promise<TrustResult>;
+  verifyRelayTls: (apiUrl?: string) => Promise<RelayTlsVerifyResult>;
   localRelayStart: (port?: number) => Promise<{ success: boolean; error?: string }>;
   localRelayStop: () => Promise<void>;
   localRelayGetState: () => Promise<{ status: string; port: number; pid: number | null; error: string; logs: string[] }>;

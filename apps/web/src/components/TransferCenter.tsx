@@ -206,6 +206,11 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm text-foreground truncate">{transfer.fileName}</span>
             <div className="flex items-center gap-1 shrink-0">
+              <TransportBadge
+                transport={transfer.transport}
+                peerPath={transfer.peerPath}
+                fallbackReason={transfer.fallbackReason}
+              />
               {isActive && (
                 <button
                   onClick={onCancel}
@@ -281,6 +286,41 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
 }
 
 // ===== Helpers =====
+
+/** 实际数据通道标记：P2P 直连 / 中继（含自动回退原因） */
+function TransportBadge({
+  transport,
+  peerPath,
+  fallbackReason,
+}: {
+  transport?: TransferRow['transport'];
+  peerPath?: TransferRow['peerPath'];
+  fallbackReason?: string;
+}) {
+  if (!transport) return null;
+  const isP2p = transport === 'p2p';
+  const isTurn = isP2p && peerPath === 'turn';
+  const label = isTurn ? 'P2P·TURN' : isP2p ? 'P2P' : '中继';
+  const title = fallbackReason
+    ? `P2P 失败，已回退中继：${fallbackReason}`
+    : isTurn
+      ? 'P2P 经 TURN 中继（UDP/TCP/TLS 受限网络）'
+      : isP2p
+        ? 'P2P 直连传输'
+        : '经 Relay 中继传输';
+  return (
+    <span
+      className={`px-1.5 py-0.5 text-[10px] leading-none rounded border ${
+        isP2p
+          ? 'border-green-500/40 text-green-600 bg-green-500/10'
+          : 'border-border text-muted-foreground bg-secondary/60'
+      }`}
+      title={title}
+    >
+      {label}
+    </span>
+  );
+}
 
 function formatSpeed(bytesPerSecond: number): string {
   if (bytesPerSecond >= 1024 * 1024) {

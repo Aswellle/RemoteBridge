@@ -1,0 +1,182 @@
+/**
+ * Browser ICE 配置
+ *
+ * - 首选 `GET /network/ice-config` 下发的短时 TURN 凭证（M6）；
+ * - Server 不可达时退回构建期 `NEXT_PUBLIC_RTC_STUN_URLS`（STUN-only）；
+ * - `NEXT_PUBLIC_RTC_ICE_POLICY=relay` 与 Server policy 都只能收紧到 relay；
+ * - relay-only 但没有任何可用 TURN 时 fail-closed，P2P 不启动，继续 Legacy WSS。
+ *
+ * 长期 TURN shared secret 永不下发到浏览器。
+ */
+import type { IceConfigData, IceServerConfig } from '@remotebridge/shared';
+import { RELAY_API_URL } from '@/lib/env';
+import { logger } from '@/lib/logger';
+
+export interface BrowserIceConfigResult {
+  iceServers: RTCIceServer[];
+  iceTransportPolicy?: RTCIceTransportPolicy;
+}
+
+const STUN_URL = /^stuns?:[^\s,]+$/i;
+const TURN_URL = /^turns?:[^\s,]+$/i;
+const FETCH_TIMEOUT_MS = 5000;
+const REFRESH_MARGIN_MS = 60_000;
+const NO_TURN_CACHE_MS = 5 * 60_000;
+
+export function parseStunUrls(raw: string | undefined | null): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const urls: string[] = [];
+  for (const part of raw.split(',')) {
+    const url = part.trim();
+    if (!url || !STUN_URL.test(url) || seen.has(url)) continue;
+    seen.add(url);
+    urls.push(url);
+  }
+  return urls;
+}
+
+export function buildBrowserIceConfig(
+  rawUrls?: string | null,
+  rawPolicy?: string | null,
+): BrowserIceConfigResult {
+  const urls = parseStunUrls(rawUrls);
+  return {
+    iceServers: urls.length > 0 ? [{ urls }] : [],
+    ...(rawPolicy === 'relay' ? { iceTransportPolicy: 'relay' as const } : {}),
+  };
+}
+
+export function getBrowserIceConfig(): BrowserIceConfigResult {
+  return buildBrowserIceConfig(
+    process.env.NEXT_PUBLIC_RTC_STUN_URLS,
+    process.env.NEXT_PUBLIC_RTC_ICE_POLICY,
+  );
+}
+
+function sanitizeServer(server: IceServerConfig): RTCIceServer | null {
+  if (!Array.isArray(server.urls)) return null;
+  const urls: string[] = [];
+  for (const url of server.urls) {
+    if (typeof url !== 'string') continue;
+    if (STUN_URL.test(url) || TURN_URL.test(url)) urls.push(url);
+  }
+  if (urls.length === 0) return null;
+  const isTurn = urls.some((url) => TURN_URL.test(url));
+  if (!isTurn) return { urls };
+  if (
+    typeof server.username !== 'string' ||
+    typeof server.credential !== 'string' ||
+    server.username.length === 0 ||
+    server.credential.length === 0
+  ) {
+    return null;
+  }
+  return { urls, username: server.username, credential: server.credential };
+}
+
+export function buildBrowserIceConfigFromApi(
+  data: IceConfigData,
+  envPolicy?: string | null,
+): BrowserIceConfigResult {
+  const iceServers: RTCIceServer[] = [];
+  const seen = new Set<string>();
+  for (const server of data.iceServers) {
+    const sanitized = sanitizeServer(server);
+    if (!sanitized) continue;
+    iceServers.push(sanitized);
+    for (const url of sanitized.urls as string[]) seen.add(url);
+  }
+  // 构建期 STUN 只作补充，不会覆盖 Server 的 TURN 凭证或放松 relay policy
+  const envStun = parseStunUrls(process.env.NEXT_PUBLIC_RTC_STUN_URLS).filter((url) => !seen.has(url));
+  if (envStun.length > 0) iceServers.push({ urls: envStun });
+
+  const relay = data.policy === 'relay' || envPolicy === 'relay';
+  return {
+    iceServers,
+    ...(relay ? { iceTransportPolicy: 'relay' as const } : {}),
+  };
+}
+
+export function hasTurnServer(config: BrowserIceConfigResult): boolean {
+  return config.iceServers.some((server) => {
+    const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+    return urls.some((url) => TURN_URL.test(url));
+  });
+}
+
+export function isBrowserIceConfigUsable(config: BrowserIceConfigResult): boolean {
+  return config.iceTransportPolicy !== 'relay' || hasTurnServer(config);
+}
+
+interface CacheEntry {
+  config: BrowserIceConfigResult;
+  refreshAt: number;
+}
+
+let cached: CacheEntry | null = null;
+let inflight: Promise<BrowserIceConfigResult> | null = null;
+
+export interface IceConfigFetchResponse {
+  success?: boolean;
+  data?: IceConfigData;
+}
+
+export async function fetchBrowserIceConfig(
+  apiBase: string = RELAY_API_URL,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ config: BrowserIceConfigResult; refreshAt: number }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetchImpl(`${apiBase.replace(/\/$/, '')}/network/ice-config`, {
+      credentials: 'include',
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const body = await response.json() as IceConfigFetchResponse;
+    if (!body?.data || !Array.isArray(body.data.iceServers)) {
+      throw new Error('invalid ice-config response');
+    }
+    const config = buildBrowserIceConfigFromApi(
+      body.data,
+      process.env.NEXT_PUBLIC_RTC_ICE_POLICY,
+    );
+    const expiresAt = Number(body.data.expiresAt) || 0;
+    const refreshAt = expiresAt > 0
+      ? Math.max(Date.now() + 30_000, expiresAt - REFRESH_MARGIN_MS)
+      : Date.now() + NO_TURN_CACHE_MS;
+    return { config, refreshAt };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 返回浏览器当前可用 ICE 配置；Server 失败时退回构建期 STUN 配置。
+ */
+export async function getBrowserIceConfigAsync(force = false): Promise<BrowserIceConfigResult> {
+  const now = Date.now();
+  if (!force && cached && cached.refreshAt > now) return cached.config;
+  if (inflight) return inflight;
+
+  inflight = (async () => {
+    try {
+      const result = await fetchBrowserIceConfig();
+      cached = { config: result.config, refreshAt: result.refreshAt };
+      return result.config;
+    } catch (err) {
+      logger.warn('获取 Server ICE 配置失败，使用构建期 STUN 配置:', err);
+      return getBrowserIceConfig();
+    }
+  })().finally(() => {
+    inflight = null;
+  });
+  return inflight;
+}
+
+/** Test-only: clear cache. */
+export function resetBrowserIceConfigForTests(): void {
+  cached = null;
+  inflight = null;
+}

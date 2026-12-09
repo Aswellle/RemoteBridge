@@ -1,0 +1,30 @@
+# Host 网络部署（Linux 生产主机；Docker Desktop 4.34+ 也支持 host 网络）。
+#
+#   docker compose -f docker-compose.host.yml up -d
+#
+# 适用于需要 relay 端口直接绑定主机、且客户端通过宿主机地址访问 TURN 的场景。
+# 与 docker-compose.yml 二选一，不要同时启动两个同名容器。
+services:
+  coturn:
+    # 生产前核对 coturn release notes 并固定 digest
+    image: coturn/coturn:4.6.3
+    container_name: remotebridge-coturn
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TURN_REALM: ${TURN_REALM:?set TURN_REALM}
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?set TURN_SHARED_SECRET}
+      TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
+      TURN_MIN_PORT: ${TURN_MIN_PORT:-49160}
+      TURN_MAX_PORT: ${TURN_MAX_PORT:-49200}
+      TURN_TOTAL_QUOTA: ${TURN_TOTAL_QUOTA:-1000}
+      TURN_USER_QUOTA: ${TURN_USER_QUOTA:-10}
+      TURN_MAX_BPS: ${TURN_MAX_BPS:-0}
+      TURN_BPS_CAPACITY: ${TURN_BPS_CAPACITY:-0}
+      TURN_DENY_PRIVATE_PEERS: ${TURN_DENY_PRIVATE_PEERS:-1}
+      TURN_VERBOSE: ${TURN_VERBOSE:-0}
+      TURN_CERT_DIR: ${TURN_CERT_DIR:-/etc/coturn/certs}
+    volumes:
+      - ./entrypoint.sh:/entrypoint.sh:ro
+      - ./certs:/etc/coturn/certs:ro
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]

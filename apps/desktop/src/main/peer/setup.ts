@@ -1,0 +1,182 @@
+/**
+ * 将 PeerManager 接入现有 RelayClient 控制通道。
+ *
+ * 仅在 RTC feature flag 打开时初始化；原生模块加载失败不会影响 Host 启动，
+ * 文件传输继续走 Legacy WSS。所有信令都通过现有 RTC_SIGNAL 消息收发。
+ */
+import {
+  WSMessageType,
+  type CmdP2pTransferCancelPayload,
+  type CmdP2pTransferStartPayload,
+  type CmdP2pUploadStopPayload,
+  type RtcSignalPayload,
+  type SessionRevokedPayload,
+} from '@remotebridge/shared';
+import { config } from '../config/store';
+import { getRelayClient } from '../ws-client/client';
+import log from '../logger';
+import { openAuthorizedDownload } from '../transfer/open-download';
+import {
+  consumeP2pDownloadAuthorization,
+  setP2pDownloadAuthorizationEnabled,
+} from '../transfer/p2p-download-auth';
+import {
+  beginUploadTransfer,
+  cancelUploadTransfer,
+  pauseUploadTransfer,
+  processUploadChunkData,
+} from '../ws-client/handlers';
+import { isIceConfigUsable, type RtcIceConfig } from './ice-config';
+import {
+  resolveHostIceConfig,
+  startHostIceRefresh,
+  stopHostIceRefresh,
+} from './ice-config-client';
+import { PeerManager, createNativePeerConnection } from './peer-manager';
+import { P2pTransferManager } from './p2p-transfer';
+
+let manager: PeerManager | null = null;
+let p2pManager: P2pTransferManager | null = null;
+let setupGeneration = 0;
+
+function positiveInt(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+/** 每次创建/替换 RelayClient 后调用；重复调用会先清理旧 manager。 */
+export function setupPeerManager(): void {
+  manager?.dispose('relay client replaced');
+  manager = null;
+  p2pManager?.dispose('relay client replaced');
+  p2pManager = null;
+  stopHostIceRefresh();
+  // 先撤销旧句柄签发；只有本次初始化成功才重新开启
+  setP2pDownloadAuthorizationEnabled(false);
+
+  if (!config.getRtcEnabled()) {
+    return;
+  }
+
+  void initializePeerManager(++setupGeneration);
+}
+
+async function initializePeerManager(generation: number): Promise<void> {
+  const client = getRelayClient();
+  if (!client) return;
+
+  try {
+    // 优先使用 Server 下发的短时 TURN 凭证；失败时退回本地 STUN-only。
+    const iceConfig = await resolveHostIceConfig();
+    if (generation !== setupGeneration) return;
+    if (!isIceConfigUsable(iceConfig)) {
+      log.error('ICE 配置不可用（relay-only 但无 TURN），RTC 关闭，继续使用 Legacy WSS');
+      return;
+    }
+    const p2p = new P2pTransferManager({
+      sendControl: (message) => client.send(message),
+      openDownload: openAuthorizedDownload,
+      consumeDownloadHandle: consumeP2pDownloadAuthorization,
+      beginUpload: beginUploadTransfer,
+      processUploadChunk: processUploadChunkData,
+      cancelUpload: cancelUploadTransfer,
+      pauseUpload: pauseUploadTransfer,
+      logger: log,
+    });
+    p2pManager = p2p;
+
+    const current = new PeerManager({
+      createPeerConnection: createNativePeerConnection,
+      sendSignal: (payload: RtcSignalPayload) =>
+        client.send({
+          type: WSMessageType.RTC_SIGNAL,
+          payload,
+          sessionId: payload.sessionId,
+        }),
+      iceConfig,
+      maxPeers: positiveInt(process.env.RB_MAX_RTC_PEERS, 16),
+      logger: log,
+      onDataChannel: (sessionId, dc) => {
+        p2p.attachChannel(sessionId, dc);
+        // 连接建立后上报一次 Host 侧路径/候选统计（Relay 聚合，不转发）
+        const timer = setTimeout(() => {
+          const diag = current.getDiagnostics(sessionId);
+          if (!diag) return;
+          client.send({
+            type: WSMessageType.RTC_STATS,
+            payload: {
+              version: 1,
+              path: diag.path === 'turn' ? 'turn' : diag.path === 'direct' ? 'direct' : 'failed',
+              role: 'host',
+              selectedLocalType: diag.selectedLocalType,
+              selectedRemoteType: diag.selectedRemoteType,
+              transportType: diag.transportType,
+              ...(diag.rttMs !== undefined ? { rttMs: diag.rttMs } : {}),
+              ...(diag.bytesSent !== undefined ? { bytesSent: diag.bytesSent } : {}),
+              ...(diag.bytesReceived !== undefined ? { bytesReceived: diag.bytesReceived } : {}),
+            },
+            sessionId,
+          });
+        }, 1000);
+        timer.unref?.();
+      },
+    });
+
+    client.on(WSMessageType.RTC_SIGNAL, (payload: RtcSignalPayload) => {
+      current.handleSignal(payload);
+    });
+    client.on(WSMessageType.CMD_P2P_TRANSFER_START, (payload: CmdP2pTransferStartPayload) => {
+      p2p.handleStart(payload);
+    });
+    client.on(WSMessageType.CMD_P2P_TRANSFER_CANCEL, (payload: CmdP2pTransferCancelPayload) => {
+      p2p.handleCancel(payload);
+    });
+    client.on(WSMessageType.CMD_P2P_UPLOAD_STOP, (payload: CmdP2pUploadStopPayload) => {
+      p2p.handleStop(payload);
+    });
+    client.on(WSMessageType.SESSION_REVOKED, (payload: SessionRevokedPayload) => {
+      current.closePeer(payload.sessionId, 'session revoked');
+      p2p.detachChannel(payload.sessionId, 'session revoked');
+    });
+    client.onConnectionClose(() => {
+      current.closeAll('control connection closed');
+      p2p.dispose('control connection closed');
+    });
+
+    manager = current;
+    setP2pDownloadAuthorizationEnabled(true);
+    // TURN 短时凭证到期前刷新；刷新失败时回到环境变量回退配置。
+    startHostIceRefresh((next: RtcIceConfig) => {
+      if (generation !== setupGeneration) return;
+      current.setIceConfig(next);
+      if (!isIceConfigUsable(next)) {
+        log.warn('刷新后的 ICE 配置不可用，关闭现有 PeerConnection');
+        current.closeAll('ice config unusable');
+      }
+    });
+    log.info('RTC PeerManager 已启用', {
+      iceServers: iceConfig.iceServers.length,
+      turnServers: iceConfig.iceServers.filter((server) => typeof server !== 'string').length,
+      iceTransportPolicy: iceConfig.iceTransportPolicy,
+      maxPeers: positiveInt(process.env.RB_MAX_RTC_PEERS, 16),
+    });
+  } catch (err) {
+    // 原生模块缺失/加载失败时安静回退：Legacy WSS 不受影响
+    log.error('RTC PeerManager 初始化失败，继续使用 Legacy WSS:', err);
+    manager = null;
+  }
+}
+
+export function getPeerManager(): PeerManager | null {
+  return manager;
+}
+
+export function shutdownPeerManager(reason = 'shutdown'): void {
+  setupGeneration += 1;
+  stopHostIceRefresh();
+  manager?.dispose(reason);
+  manager = null;
+  p2pManager?.dispose(reason);
+  p2pManager = null;
+  setP2pDownloadAuthorizationEnabled(false);
+}

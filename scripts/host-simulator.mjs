@@ -7,7 +7,9 @@
 //   4. generate-pin via REST so a web client can pair
 import WebSocket from 'ws';
 import fs from 'fs/promises';
+import fsSync from 'node:fs';
 import path from 'path';
+import os from 'node:os';
 import crypto from 'node:crypto';
 import http from 'node:http';
 
@@ -16,6 +18,24 @@ const RELAY_WS = process.env.RELAY_WS_URL || 'ws://localhost:3002';
 const ROOT = process.env.HOST_ROOT
   ? path.resolve(process.env.HOST_ROOT)
   : path.resolve('scripts/.e2e-fixtures');
+
+// Browser 必须能直接访问预览/下载 URL；127/localhost 会被 Web 当成 Host 本机地址
+// 而改走 Relay 代理，因此这里优先用非回环 IPv4。
+function localHttpBase() {
+  const candidates = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const net of list || []) {
+      if (net.family === 'IPv4' && !net.internal) candidates.push(net.address);
+    }
+  }
+  // 优先真正的局域网地址；198.18.0.0/15（基准测试/代理）和 169.254 链路上浏览器通常不可达
+  const preferred = candidates.find((ip) => ip.startsWith('192.168.'))
+    || candidates.find((ip) => ip.startsWith('10.'))
+    || candidates.find((ip) => /^172\.(1[6-9]|2\d|3[01])\./.test(ip))
+    || candidates[0];
+  return preferred ? `http://${preferred}:4321` : 'http://127.0.0.1:4321';
+}
+const HTTP_BASE = localHttpBase();
 
 const log = (...a) => console.log('[host]', ...a);
 const warn = (...a) => console.warn('[host]', ...a);
@@ -139,8 +159,8 @@ async function handleListAllowed(payload) {
 }
 
 async function handleRequestDownload(payload) {
-  const { path: requestedPath, requestId, clientId, sessionId } = payload;
-  const file = safePath(requestedPath);
+  const { filePath, path: requestedPath, requestId, clientId, sessionId } = payload;
+  const file = safePath(filePath || requestedPath);
   if (!file) {
     send({ type: 'RESP_DOWNLOAD_ERROR', sessionId, payload: { requestId, code: 'PATH_BLOCKED', message: '路径超出允许范围', clientId, sessionId } });
     return;
@@ -155,7 +175,17 @@ async function handleRequestDownload(payload) {
     send({
       type: 'RESP_DOWNLOAD_READY',
       sessionId,
-      payload: { requestId, transferId, fileName: path.basename(file), fileSize: st.size, contentType: 'application/octet-stream', clientId, sessionId },
+      payload: {
+        requestId,
+        transferId,
+        fileName: path.basename(file),
+        fileSize: st.size,
+        contentType: 'application/octet-stream',
+        downloadUrl: `${HTTP_BASE}/file?download=1&path=${encodeURIComponent(file)}`,
+        expiresAt: Date.now() + 5 * 60 * 1000,
+        clientId,
+        sessionId,
+      },
     });
   } catch {
     send({ type: 'RESP_DOWNLOAD_ERROR', sessionId, payload: { requestId, code: 'NOT_FOUND', message: '文件不存在', clientId, sessionId } });
@@ -240,11 +270,35 @@ function connectWs() {
         case 'CMD_REQUEST_PREVIEW': {
           // reuse download path: signal ready, then relay will issue CMD_FETCH_FILE
           const p = msg.payload;
-          const file = safePath(p.path);
+          const file = safePath(p.filePath || p.path);
           if (!file) { send({ type: 'RESP_PREVIEW_ERROR', sessionId: p.sessionId, payload: { requestId: p.requestId, code: 'PATH_BLOCKED', message: '路径超出允许范围', clientId: p.clientId, sessionId: p.sessionId } }); break; }
           try {
             const st = await fs.stat(file);
-            send({ type: 'RESP_PREVIEW_READY', sessionId: p.sessionId, payload: { requestId: p.requestId, transferId: crypto.randomUUID(), fileName: path.basename(file), fileSize: st.size, contentType: 'application/octet-stream', clientId: p.clientId, sessionId: p.sessionId } });
+            const ext = path.extname(file).slice(1).toLowerCase();
+            const category = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext)
+              ? 'image'
+              : ext === 'pdf'
+                ? 'pdf'
+                : ['txt', 'md', 'json', 'js', 'ts', 'css', 'html', 'xml', 'log', 'csv', 'yml', 'yaml'].includes(ext)
+                  ? 'text'
+                  : 'unknown';
+            send({
+              type: 'RESP_PREVIEW_READY',
+              sessionId: p.sessionId,
+              payload: {
+                requestId: p.requestId,
+                transferId: crypto.randomUUID(),
+                fileName: path.basename(file),
+                fileSize: st.size,
+                contentType: 'application/octet-stream',
+                previewUrl: `${HTTP_BASE}/file?path=${encodeURIComponent(file)}`,
+                extension: ext,
+                category,
+                expiresAt: Date.now() + 5 * 60 * 1000,
+                clientId: p.clientId,
+                sessionId: p.sessionId,
+              },
+            });
           } catch {
             send({ type: 'RESP_PREVIEW_ERROR', sessionId: p.sessionId, payload: { requestId: p.requestId, code: 'NOT_FOUND', message: '文件不存在', clientId: p.clientId, sessionId: p.sessionId } });
           }
@@ -282,12 +336,41 @@ async function main() {
     } else if (req.url === '/health') {
       res.writeHead(200);
       res.end('ok');
+    } else if (req.url === '/info') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ httpBase: HTTP_BASE, root: ROOT }));
+    } else if (req.url?.startsWith('/file')) {
+      // 测试用文件端点：预览/下载 URL 需要浏览器可直连且带 CORS
+      const url = new URL(req.url, `http://${req.headers.host}`);
+      const file = safePath(url.searchParams.get('path'));
+      if (!file) {
+        res.writeHead(404);
+        res.end('not found');
+        return;
+      }
+      try {
+        const st = await fs.stat(file);
+        if (!st.isFile()) throw new Error('not a file');
+        const ext = path.extname(file).slice(1).toLowerCase();
+        const types = { txt: 'text/plain; charset=utf-8', json: 'application/json', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf' };
+        res.writeHead(200, {
+          'Content-Type': types[ext] || 'application/octet-stream',
+          'Content-Length': st.size,
+          'Access-Control-Allow-Origin': '*',
+          'Content-Disposition': `${url.searchParams.get('download') ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`,
+        });
+        fsSync.createReadStream(file).pipe(res);
+      } catch {
+        res.writeHead(404);
+        res.end('not found');
+      }
     } else {
       res.writeHead(404);
       res.end('not found');
     }
   });
-  ctl.listen(4321, '127.0.0.1', () => log('control server on http://127.0.0.1:4321'));
+  // 绑定所有接口：浏览器用非回环 IPv4 直连预览/下载 URL（测试环境专用）
+  ctl.listen(4321, '0.0.0.0', () => log('control server on http://%s:4321', HTTP_BASE));
 
   // keep alive
   setInterval(() => { if (!ws) process.exit(0); }, 1000);

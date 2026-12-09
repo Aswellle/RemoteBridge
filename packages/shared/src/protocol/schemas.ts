@@ -18,6 +18,9 @@ import type {
   CmdCancelTransferPayload,
   CmdListDirPayload,
   CmdListUploadTargetsPayload,
+  CmdP2pTransferCancelPayload,
+  CmdP2pTransferStartPayload,
+  CmdP2pUploadStopPayload,
   CmdRequestDownloadPayload,
   CmdRequestPreviewPayload,
   CmdUploadFileChunkPayload,
@@ -35,6 +38,11 @@ import type {
   RespDownloadReadyPayload,
   RespFileChunkPayload,
   RespFileErrorPayload,
+  RespP2pTransferAcceptedPayload,
+  RespP2pTransferCompletePayload,
+  RespP2pTransferErrorPayload,
+  RespP2pTransferProgressPayload,
+  RespP2pUploadStoppedPayload,
   RespPreviewErrorPayload,
   RespPreviewReadyPayload,
   RespTransferStatePayload,
@@ -44,6 +52,11 @@ import type {
   RespUploadProgressPayload,
   RespUploadResumePayload,
   RespUploadTargetsPayload,
+  RtcSignalPayload,
+  RtcSignalKind,
+  RtcStatsPayload,
+  RtcSessionDescriptionPayload,
+  RtcIceCandidatePayload,
   SessionRevokedPayload,
   UploadCancelPayload,
   UploadEndPayload,
@@ -600,6 +613,7 @@ function validateRespDownloadReadyPayload(payload: unknown): RespDownloadReadyPa
     fileSize: asNonNegativeInt(p.fileSize, 'fileSize', Number.MAX_SAFE_INTEGER),
     expiresAt: asNonNegativeInt(p.expiresAt, 'expiresAt', Number.MAX_SAFE_INTEGER),
     resourceId: asOptionalNonEmptyString(p.resourceId, 'resourceId'),
+    p2pHandle: asOptionalNonEmptyString(p.p2pHandle, 'p2pHandle', LIMITS.id),
     etag: asOptionalNonEmptyString(p.etag, 'etag', LIMITS.etag),
     lastModified: asOptionalNonEmptyString(p.lastModified, 'lastModified', LIMITS.httpDate),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
@@ -738,6 +752,163 @@ function validateSessionRevokedPayload(payload: unknown): SessionRevokedPayload 
   };
 }
 
+// ===== P2P transfer control =====
+const P2P_TRANSFER_MODES = ['download', 'upload'] as const;
+const P2P_CANCEL_REASONS = ['user_cancel', 'client_disconnect', 'timeout'] as const;
+const P2P_TRANSFER_ID = /^[A-Za-z0-9_-]+$/;
+
+function asP2pTransferId(v: unknown): string {
+  const s = asNonEmptyString(v, 'transferId', LIMITS.id);
+  if (!P2P_TRANSFER_ID.test(s)) {
+    throw new InvalidPayloadError('', 'field transferId contains invalid characters');
+  }
+  return s;
+}
+
+function validateCmdP2pTransferStartPayload(payload: unknown): CmdP2pTransferStartPayload {
+  const p = asPayloadObject(payload, WSMessageType.CMD_P2P_TRANSFER_START);
+  const mode = asEnum(p.mode, 'mode', P2P_TRANSFER_MODES);
+  const transferId = asP2pTransferId(p.transferId);
+  const token = p.token === undefined ? undefined : asNonEmptyString(p.token, 'token', LIMITS.token);
+  const p2pHandle = p.p2pHandle === undefined
+    ? undefined
+    : asNonEmptyString(p.p2pHandle, 'p2pHandle', LIMITS.id);
+  const rangeStart = asOptionalNonNegativeInt(p.rangeStart, 'rangeStart', Number.MAX_SAFE_INTEGER);
+  const rangeEnd = asOptionalNonNegativeInt(p.rangeEnd, 'rangeEnd', Number.MAX_SAFE_INTEGER);
+  const upload = p.upload === undefined ? undefined : validateUploadStartPayload(p.upload);
+
+  if (mode === 'download') {
+    if ((token === undefined) === (p2pHandle === undefined)) {
+      throw new InvalidPayloadError(
+        WSMessageType.CMD_P2P_TRANSFER_START,
+        'exactly one of token or p2pHandle is required for download',
+      );
+    }
+    if (upload) {
+      throw new InvalidPayloadError(WSMessageType.CMD_P2P_TRANSFER_START, 'upload metadata is not allowed for download');
+    }
+  } else {
+    if (!upload) {
+      throw new InvalidPayloadError(WSMessageType.CMD_P2P_TRANSFER_START, 'upload metadata is required for upload');
+    }
+    if (token || p2pHandle) {
+      throw new InvalidPayloadError(WSMessageType.CMD_P2P_TRANSFER_START, 'download authorization is not allowed for upload');
+    }
+    if (rangeStart !== undefined || rangeEnd !== undefined) {
+      throw new InvalidPayloadError(WSMessageType.CMD_P2P_TRANSFER_START, 'range is not allowed for upload');
+    }
+    if (upload.uploadId !== transferId) {
+      throw new InvalidPayloadError(WSMessageType.CMD_P2P_TRANSFER_START, 'transferId must equal uploadId');
+    }
+  }
+
+  return {
+    transferId,
+    mode,
+    token,
+    p2pHandle,
+    rangeStart,
+    rangeEnd,
+    upload,
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateCmdP2pTransferCancelPayload(payload: unknown): CmdP2pTransferCancelPayload {
+  const p = asPayloadObject(payload, WSMessageType.CMD_P2P_TRANSFER_CANCEL);
+  return {
+    transferId: asP2pTransferId(p.transferId),
+    reason: p.reason === undefined ? undefined : asEnum(p.reason, 'reason', P2P_CANCEL_REASONS),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateCmdP2pUploadStopPayload(payload: unknown): CmdP2pUploadStopPayload {
+  const p = asPayloadObject(payload, WSMessageType.CMD_P2P_UPLOAD_STOP);
+  return {
+    transferId: asP2pTransferId(p.transferId),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateRespP2pTransferAcceptedPayload(payload: unknown): RespP2pTransferAcceptedPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_P2P_TRANSFER_ACCEPTED);
+  return {
+    transferId: asP2pTransferId(p.transferId),
+    mode: asEnum(p.mode, 'mode', P2P_TRANSFER_MODES),
+    totalSize: asOptionalNonNegativeInt(p.totalSize, 'totalSize', Number.MAX_SAFE_INTEGER),
+    rangeStart: asOptionalNonNegativeInt(p.rangeStart, 'rangeStart', Number.MAX_SAFE_INTEGER),
+    rangeEnd: asOptionalNonNegativeInt(p.rangeEnd, 'rangeEnd', Number.MAX_SAFE_INTEGER),
+    etag: asOptionalNonEmptyString(p.etag, 'etag', LIMITS.etag),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateRespP2pTransferProgressPayload(payload: unknown): RespP2pTransferProgressPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_P2P_TRANSFER_PROGRESS);
+  return {
+    transferId: asP2pTransferId(p.transferId),
+    mode: asEnum(p.mode, 'mode', P2P_TRANSFER_MODES),
+    transferredBytes: asNonNegativeInt(p.transferredBytes, 'transferredBytes', Number.MAX_SAFE_INTEGER),
+    totalBytes: asOptionalNonNegativeInt(p.totalBytes, 'totalBytes', Number.MAX_SAFE_INTEGER),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateRespP2pTransferCompletePayload(payload: unknown): RespP2pTransferCompletePayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_P2P_TRANSFER_COMPLETE);
+  const sha256 = p.sha256 === undefined
+    ? undefined
+    : asString(p.sha256, 'sha256', 64).toLowerCase();
+  if (sha256 !== undefined && !SHA256_HEX.test(sha256)) {
+    throw new InvalidPayloadError(WSMessageType.RESP_P2P_TRANSFER_COMPLETE, 'sha256 must be 64 hex characters');
+  }
+  return {
+    transferId: asP2pTransferId(p.transferId),
+    mode: asEnum(p.mode, 'mode', P2P_TRANSFER_MODES),
+    totalBytes: asOptionalNonNegativeInt(p.totalBytes, 'totalBytes', Number.MAX_SAFE_INTEGER),
+    sha256,
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateRespP2pTransferErrorPayload(payload: unknown): RespP2pTransferErrorPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_P2P_TRANSFER_ERROR);
+  return {
+    transferId: asP2pTransferId(p.transferId),
+    code: asNonEmptyString(p.code, 'code', LIMITS.errorCode),
+    message: asString(p.message, 'message', LIMITS.errorMessage),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+const P2P_UPLOAD_STOP_STATUSES = ['paused', 'completed', 'unknown'] as const;
+
+function validateRespP2pUploadStoppedPayload(payload: unknown): RespP2pUploadStoppedPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_P2P_UPLOAD_STOPPED);
+  return {
+    transferId: asP2pTransferId(p.transferId),
+    status: asEnum(p.status, 'status', P2P_UPLOAD_STOP_STATUSES),
+    receivedBytes: asNonNegativeInt(p.receivedBytes, 'receivedBytes', Number.MAX_SAFE_INTEGER),
+    nextSeq: asNonNegativeInt(p.nextSeq, 'nextSeq', Number.MAX_SAFE_INTEGER),
+    totalSize: asNonNegativeInt(p.totalSize, 'totalSize', Number.MAX_SAFE_INTEGER),
+    savedPath: asOptionalNonEmptyString(p.savedPath, 'savedPath', LIMITS.path),
+    sha256: p.sha256 === undefined
+      ? undefined
+      : asOptionalNonEmptyString(p.sha256, 'sha256', 64)?.toLowerCase(),
+    message: asOptionalString(p.message, 'message', LIMITS.errorMessage),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
 function validateHostDirsUpdatedPayload(payload: unknown): { timestamp?: number } {
   const p = payload === undefined ? {} : asPayloadObject(payload, WSMessageType.HOST_DIRS_UPDATED);
   return {
@@ -758,6 +929,134 @@ function validateAckPayload(payload: unknown): { message?: string; type?: 'host'
   return {
     message: asOptionalString(p.message, 'message', LIMITS.errorMessage),
     type: p.type === undefined ? undefined : asEnum(p.type, 'type', ['host', 'client'] as const),
+  };
+}
+
+// ===== RTC signaling =====
+// SDP（64 KiB）与单条 candidate（4 KiB）必须有硬上限，避免恶意端用超大信令
+// 占用 Relay 内存。语义上也拒绝把 candidate 塞进 offer/answer 等错配字段。
+const RTC_SIGNAL_KINDS = [
+  'offer',
+  'answer',
+  'ice-candidate',
+  'ice-complete',
+  'restart',
+  'close',
+] as const satisfies readonly RtcSignalKind[];
+const RTC_MAX_SDP_BYTES = 64 * 1024;
+const RTC_MAX_CANDIDATE_CHARS = 4096;
+const RTC_MAX_SDP_MID_CHARS = 256;
+const RTC_MAX_USERNAME_FRAGMENT_CHARS = 256;
+const RTC_SDP_TYPES = ['offer', 'answer'] as const;
+
+function validateRtcDescription(value: unknown): RtcSessionDescriptionPayload {
+  if (!isObject(value)) {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'description must be an object');
+  }
+  return {
+    type: asEnum(value.type, 'description.type', RTC_SDP_TYPES),
+    sdp: asNonEmptyString(value.sdp, 'description.sdp', RTC_MAX_SDP_BYTES),
+  };
+}
+
+function validateRtcCandidate(value: unknown): RtcIceCandidatePayload {
+  if (!isObject(value)) {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'candidate must be an object');
+  }
+  const sdpMid = value.sdpMid === undefined
+    ? undefined
+    : asNullableString(value.sdpMid, 'candidate.sdpMid', RTC_MAX_SDP_MID_CHARS);
+  const sdpMLineIndex = value.sdpMLineIndex === undefined
+    ? undefined
+    : value.sdpMLineIndex === null
+      ? null
+      : asNonNegativeInt(value.sdpMLineIndex, 'candidate.sdpMLineIndex', 65535);
+  return {
+    candidate: asNonEmptyString(value.candidate, 'candidate.candidate', RTC_MAX_CANDIDATE_CHARS),
+    sdpMid,
+    sdpMLineIndex,
+    usernameFragment: asOptionalString(
+      value.usernameFragment,
+      'candidate.usernameFragment',
+      RTC_MAX_USERNAME_FRAGMENT_CHARS,
+    ),
+  };
+}
+
+function validateRtcSignalPayload(payload: unknown): RtcSignalPayload {
+  const p = asPayloadObject(payload, WSMessageType.RTC_SIGNAL);
+  if (p.version !== 1) {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'version must be 1');
+  }
+  const kind = asEnum(p.kind, 'kind', RTC_SIGNAL_KINDS);
+  const description = p.description === undefined ? undefined : validateRtcDescription(p.description);
+  const candidate = p.candidate === undefined ? undefined : validateRtcCandidate(p.candidate);
+
+  if (kind === 'offer' || kind === 'answer') {
+    if (!description || description.type !== kind) {
+      throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'description.type must match kind');
+    }
+    if (candidate) {
+      throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'candidate is not allowed in an offer/answer');
+    }
+  } else if (kind === 'ice-candidate') {
+    if (!candidate) {
+      throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'candidate is required for ice-candidate');
+    }
+    if (description) {
+      throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'description is not allowed in ice-candidate');
+    }
+  } else if (description || candidate) {
+    throw new InvalidPayloadError(
+      WSMessageType.RTC_SIGNAL,
+      'description/candidate are only allowed in offer, answer or ice-candidate',
+    );
+  }
+
+  return {
+    version: 1,
+    kind,
+    sessionId: asNonEmptyString(p.sessionId, 'sessionId'),
+    signalId: asNonEmptyString(p.signalId, 'signalId'),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    description,
+    candidate,
+    sentAt: asNonNegativeInt(p.sentAt, 'sentAt', Number.MAX_SAFE_INTEGER),
+  };
+}
+
+// ===== RTC 连接路径统计 =====
+const RTC_REPORT_PATHS = ['direct', 'turn', 'relay', 'failed'] as const;
+const RTC_CANDIDATE_TYPES = ['host', 'srflx', 'prflx', 'relay', 'unknown'] as const;
+const RTC_TRANSPORT_TYPES = ['udp', 'tcp', 'tls', 'unknown'] as const;
+const RTC_STATS_ROLES = ['host', 'client'] as const;
+const RTC_MAX_FALLBACK_REASON = 256;
+
+function validateRtcStatsPayload(payload: unknown): RtcStatsPayload {
+  const p = asPayloadObject(payload, WSMessageType.RTC_STATS);
+  if (p.version !== 1) {
+    throw new InvalidPayloadError(WSMessageType.RTC_STATS, 'version must be 1');
+  }
+  return {
+    version: 1,
+    path: asEnum(p.path, 'path', RTC_REPORT_PATHS),
+    role: p.role === undefined ? undefined : asEnum(p.role, 'role', RTC_STATS_ROLES),
+    selectedLocalType: p.selectedLocalType === undefined
+      ? undefined
+      : asEnum(p.selectedLocalType, 'selectedLocalType', RTC_CANDIDATE_TYPES),
+    selectedRemoteType: p.selectedRemoteType === undefined
+      ? undefined
+      : asEnum(p.selectedRemoteType, 'selectedRemoteType', RTC_CANDIDATE_TYPES),
+    transportType: p.transportType === undefined
+      ? undefined
+      : asEnum(p.transportType, 'transportType', RTC_TRANSPORT_TYPES),
+    rttMs: asOptionalNonNegativeInt(p.rttMs, 'rttMs', 600_000),
+    bytesSent: asOptionalNonNegativeInt(p.bytesSent, 'bytesSent', Number.MAX_SAFE_INTEGER),
+    bytesReceived: asOptionalNonNegativeInt(p.bytesReceived, 'bytesReceived', Number.MAX_SAFE_INTEGER),
+    durationMs: asOptionalNonNegativeInt(p.durationMs, 'durationMs', 7 * 24 * 60 * 60 * 1000),
+    fallbackReason: asOptionalString(p.fallbackReason, 'fallbackReason', RTC_MAX_FALLBACK_REASON),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
 }
 
@@ -805,6 +1104,16 @@ const validators = new Map<WSMessageType, ValidatorFn>([
   [WSMessageType.RESP_UPLOAD_PROGRESS, validateRespUploadProgressPayload],
   [WSMessageType.RESP_UPLOAD_RESUME, validateRespUploadResumePayload],
   [WSMessageType.HOST_DIRS_UPDATED, validateHostDirsUpdatedPayload],
+  [WSMessageType.RTC_SIGNAL, validateRtcSignalPayload],
+  [WSMessageType.RTC_STATS, validateRtcStatsPayload],
+  [WSMessageType.CMD_P2P_TRANSFER_START, validateCmdP2pTransferStartPayload],
+  [WSMessageType.CMD_P2P_TRANSFER_CANCEL, validateCmdP2pTransferCancelPayload],
+  [WSMessageType.CMD_P2P_UPLOAD_STOP, validateCmdP2pUploadStopPayload],
+  [WSMessageType.RESP_P2P_TRANSFER_ACCEPTED, validateRespP2pTransferAcceptedPayload],
+  [WSMessageType.RESP_P2P_TRANSFER_PROGRESS, validateRespP2pTransferProgressPayload],
+  [WSMessageType.RESP_P2P_TRANSFER_COMPLETE, validateRespP2pTransferCompletePayload],
+  [WSMessageType.RESP_P2P_TRANSFER_ERROR, validateRespP2pTransferErrorPayload],
+  [WSMessageType.RESP_P2P_UPLOAD_STOPPED, validateRespP2pUploadStoppedPayload],
   [WSMessageType.ERROR, validateErrorPayload],
   [WSMessageType.ACK, validateAckPayload],
 ]);
@@ -855,6 +1164,16 @@ export const MESSAGE_DIRECTION: Record<WSMessageType, DirectionPolicy> = {
   [WSMessageType.RESP_UPLOAD_PROGRESS]: 'host',
   [WSMessageType.RESP_UPLOAD_RESUME]: 'host',
   [WSMessageType.HOST_DIRS_UPDATED]: 'host',
+  [WSMessageType.RTC_SIGNAL]: 'both',
+  [WSMessageType.RTC_STATS]: 'both',
+  [WSMessageType.CMD_P2P_TRANSFER_START]: 'client',
+  [WSMessageType.CMD_P2P_TRANSFER_CANCEL]: 'client',
+  [WSMessageType.CMD_P2P_UPLOAD_STOP]: 'client',
+  [WSMessageType.RESP_P2P_TRANSFER_ACCEPTED]: 'host',
+  [WSMessageType.RESP_P2P_TRANSFER_PROGRESS]: 'host',
+  [WSMessageType.RESP_P2P_TRANSFER_COMPLETE]: 'host',
+  [WSMessageType.RESP_P2P_TRANSFER_ERROR]: 'host',
+  [WSMessageType.RESP_P2P_UPLOAD_STOPPED]: 'host',
   [WSMessageType.ERROR]: 'relay',
   [WSMessageType.ACK]: 'relay',
 };

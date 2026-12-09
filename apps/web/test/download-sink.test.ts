@@ -1,0 +1,73 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  BLOB_SINK_MAX_BYTES,
+  DownloadSinkLimitError,
+  createDownloadSink,
+  setDownloadSinkFactoryForTests,
+} from '@/lib/download/download-sink';
+
+function arrayOf(sink: { write: (chunk: Uint8Array) => Promise<void> }, bytes: number[]) {
+  return Promise.all(bytes.map(() => sink.write(new Uint8Array([1]))));
+}
+
+describe('download sink', () => {
+  afterEach(() => {
+    setDownloadSinkFactoryForTests(null);
+    delete (window as any).showSaveFilePicker;
+    vi.restoreAllMocks();
+  });
+
+  it('accumulates and resets a blob sink within its cap', async () => {
+    const sink = await createDownloadSink({ fileName: 'a.bin', allowFileSystem: false, blobLimit: 4 });
+    expect(sink.kind).toBe('blob');
+    await sink.write(new Uint8Array([1, 2, 3]));
+    expect(sink.bytesWritten).toBe(3);
+    await sink.reset();
+    expect(sink.bytesWritten).toBe(0);
+
+    await arrayOf(sink, [1, 2, 3, 4]);
+    await expect(sink.write(new Uint8Array([5]))).rejects.toBeInstanceOf(DownloadSinkLimitError);
+    expect(BLOB_SINK_MAX_BYTES).toBeGreaterThan(0);
+  });
+
+  it('streams to the file-system sink and truncates on reset', async () => {
+    const writes: number[] = [];
+    const calls: string[] = [];
+    const writable = {
+      write: vi.fn(async (chunk: Uint8Array) => { writes.push(chunk.byteLength); }),
+      close: vi.fn(async () => { calls.push('close'); }),
+      abort: vi.fn(async () => { calls.push('abort'); }),
+      truncate: vi.fn(async () => { calls.push('truncate'); }),
+      seek: vi.fn(async () => { calls.push('seek'); }),
+    };
+    (window as any).showSaveFilePicker = vi.fn(async () => ({
+      createWritable: async () => writable,
+    }));
+
+    const sink = await createDownloadSink({ fileName: 'big.bin' });
+    expect(sink.kind).toBe('file-system');
+    await sink.write(new Uint8Array([1, 2, 3, 4]));
+    expect(sink.bytesWritten).toBe(4);
+    await sink.reset();
+    expect(sink.bytesWritten).toBe(0);
+    expect(calls).toEqual(['truncate', 'seek']);
+    await sink.finish();
+    expect(calls).toContain('close');
+    expect(writes).toEqual([4]);
+  });
+
+  it('falls back to blob when the picker is unavailable or blocked', async () => {
+    (window as any).showSaveFilePicker = vi.fn(async () => {
+      throw new DOMException('no activation', 'SecurityError');
+    });
+    const sink = await createDownloadSink({ fileName: 'b.bin' });
+    expect(sink.kind).toBe('blob');
+  });
+
+  it('propagates user cancellation from the save picker', async () => {
+    (window as any).showSaveFilePicker = vi.fn(async () => {
+      throw new DOMException('cancelled', 'AbortError');
+    });
+    await expect(createDownloadSink({ fileName: 'c.bin' })).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});

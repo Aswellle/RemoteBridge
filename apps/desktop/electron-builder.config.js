@@ -43,6 +43,7 @@ module.exports = {
       },
     ],
     icon: 'resources/icon.ico',
+    artifactName: '${productName}-Setup-${version}.${ext}',
   },
   mac: {
     target: [
@@ -52,6 +53,7 @@ module.exports = {
       },
     ],
     icon: 'resources/icon.png',  // electron-builder auto-converts PNG→ICNS on macOS runner
+    artifactName: '${productName}-${version}-${arch}.${ext}',
   },
   linux: {
     target: [
@@ -61,6 +63,7 @@ module.exports = {
       },
     ],
     icon: 'resources/icon.png',
+    artifactName: '${productName}-${version}.${ext}',
   },
   nsis: {
     oneClick: false,

@@ -2,10 +2,11 @@
 
 import { useCallback } from 'react';
 import { toast } from 'sonner';
-import { WSMessage, WSMessageType, RespUploadAckPayload, RespUploadErrorPayload, RespUploadPrecheckPayload, RespUploadProgressPayload, RespUploadResumePayload, RespUploadTargetsPayload } from '@remotebridge/shared';
+import { WSMessage, WSMessageType, RespUploadAckPayload, RespUploadErrorPayload, RespUploadPrecheckPayload, RespUploadProgressPayload, RespUploadResumePayload, RespUploadTargetsPayload, type RtcSignalPayload } from '@remotebridge/shared';
 import {
   useAppStore,
   finishPendingUpload,
+  getOrCreateClientId,
   movePendingUploadToRetry,
   pausePendingUploads,
 } from '@/store/app-store';
@@ -13,7 +14,12 @@ import api, { refreshAccessToken } from '@/lib/api';
 import { handleDownloadReady, handleDownloadError } from '@/lib/download-manager';
 import { resolveUploadPrecheck, resolveUploadResume, resolveUploadTargets } from '@/lib/upload-negotiation';
 import { logger } from '@/lib/logger';
-import { RELAY_WS_URL, APP_VERSION } from '@/lib/env';
+import { RELAY_WS_URL, APP_VERSION, RTC_ENABLED } from '@/lib/env';
+import {
+  getBrowserIceConfigAsync,
+  isBrowserIceConfigUsable,
+} from '@/lib/peer/ice-config';
+import { closeWebPeerSession, getWebPeerSession, startWebPeerSession } from '@/lib/peer/session';
 
 // ===== WebSocket 管理器 =====
 export class WebSocketManager {
@@ -117,6 +123,44 @@ export class WebSocketManager {
       this.store.getState().setWsInstance(this.ws);
       // 断线前未完成的可续传上传：连接就绪后立即向 Host 查询已写入位置
       this.store.getState().resumePendingUploads();
+      // RTC 默认关闭；开启后每个 WS 会话建立一条 rb-file-v1 DataChannel，
+      // 下载/上传按能力协商结果决定是否使用 P2P。
+      if (RTC_ENABLED) {
+        const sessionId = this.store.getState().sessionId;
+        const ws = this.ws;
+        if (sessionId && ws) {
+          void (async () => {
+            // Server 下发短时 TURN 凭证；失败时退回构建期 STUN 配置。
+            const iceConfig = await getBrowserIceConfigAsync();
+            if (ws.readyState !== WebSocket.OPEN) return;
+            if (!isBrowserIceConfigUsable(iceConfig)) {
+              logger.warn('ICE 配置不可用（relay-only 但无 TURN），P2P 关闭，继续使用 Legacy WSS');
+              return;
+            }
+            startWebPeerSession({
+              sessionId,
+              clientId: getOrCreateClientId(),
+              iceConfig,
+              sendSignal: (payload) => {
+                this.send({ type: WSMessageType.RTC_SIGNAL, payload, sessionId });
+              },
+              sendControl: (message) => {
+                if (ws.readyState !== WebSocket.OPEN) return false;
+                this.send(message);
+                return true;
+              },
+              onError: (err) => logger.warn('P2P 会话错误:', err),
+              reportStats: (payload) => {
+                this.send({
+                  type: WSMessageType.RTC_STATS,
+                  payload: { version: 1, role: 'client', ...payload },
+                  sessionId,
+                });
+              },
+            });
+          })();
+        }
+      }
     };
 
     this.ws.onmessage = (event) => {
@@ -135,6 +179,7 @@ export class WebSocketManager {
 
     this.ws.onclose = (event) => {
       logger.info('WebSocket 连接关闭:', event.code, event.reason);
+      closeWebPeerSession('ws closed');
       this.store.getState().setConnectionStatus('disconnected');
       this.store.getState().setWsInstance(null);
 
@@ -166,7 +211,14 @@ export class WebSocketManager {
   }
 
   private handleMessage(message: WSMessage): void {
+    // P2P 控制消息先交给当前会话的传输客户端（下载完成/上传 ACK 等）；
+    // 常规 RESP_UPLOAD_* 仍由下方 switch 更新 UI 状态，两者互不排斥。
+    getWebPeerSession()?.handleControlMessage(message);
+
     switch (message.type) {
+      case WSMessageType.RTC_SIGNAL:
+        getWebPeerSession()?.handleSignal(message.payload as RtcSignalPayload);
+        break;
       case WSMessageType.PING:
         this.send({ ...message, type: WSMessageType.PONG });
         break;
@@ -249,6 +301,16 @@ export class WebSocketManager {
         toast.success('远程主机已重新上线', { id: 'host-online' });
         // Host 启动时已从 sidecar 恢复暂停上传；重新查询续传位置
         this.store.getState().resumePendingUploads();
+        // 主机离线期间发出的目录请求只会收到 PEER_OFFLINE，列表仍是空的；
+        // 主机回来后自动补一次，用户不用手动刷新页面
+        {
+          const { isLoadingDir, currentPath, dirEntries, listAllowed, listDir } = this.store.getState();
+          if (currentPath) {
+            if (isLoadingDir || dirEntries.length === 0) listDir(currentPath);
+          } else if (isLoadingDir || dirEntries.length === 0) {
+            listAllowed();
+          }
+        }
         break;
 
       case WSMessageType.MSG_SYSTEM:
@@ -262,6 +324,7 @@ export class WebSocketManager {
         break;
 
       case WSMessageType.SESSION_REVOKED:
+        closeWebPeerSession('session revoked');
         this.terminateSession('revoked', '会话已被主机吊销');
         break;
 
@@ -344,6 +407,25 @@ export class WebSocketManager {
         }
         break;
       }
+
+      case WSMessageType.ERROR: {
+        // Relay 无法投递（PEER_OFFLINE）或限流时只会回 ERROR，不会回 RESP_DIR_ERROR。
+        // 之前这里没有分支，目录请求的 loading 态就永远清不掉，文件页停在“加载中…”。
+        const p = message.payload as { code?: string; message?: string };
+        this.store.getState().setIsLoadingDir(false);
+        if (p?.code === 'PEER_OFFLINE') {
+          toast.error('远程主机未连接', {
+            description: '主机端需要保持在线，恢复后会自动刷新文件列表',
+            id: 'peer-offline',
+          });
+        } else if (p?.code === 'RATE_LIMITED') {
+          toast.warning('操作过于频繁', { description: p.message, id: 'rate-limited' });
+        } else {
+          logger.error('Relay 返回错误:', p?.code, p?.message);
+          toast.error('操作失败', { description: p?.message || '请稍后重试', id: 'ws-error' });
+        }
+        break;
+      }
     }
   }
 
@@ -352,6 +434,7 @@ export class WebSocketManager {
   // reason 通过 query 传给首页，刷新后提示也不丢
   private terminateSession(reason: 'revoked' | 'expired', description: string): void {
     this.stopped = true;
+    closeWebPeerSession(`session ${reason}`);
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -393,6 +476,7 @@ export class WebSocketManager {
 
   disconnect(): void {
     this.stopped = true;
+    closeWebPeerSession('user disconnected');
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

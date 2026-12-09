@@ -6,7 +6,9 @@ All notable changes to RemoteBridge are documented here. The desktop package
 This file starts tracking changes from the 2026-06 comprehensive code review
 (`.full-review/05-final-report.md`) onward.
 
-## [Unreleased]
+## [3.0.0] - 2026-12-02
+
+桌面端 3.0.0 | 服务端 1.2.0 | Web 1.1.0 | Shared 1.1.0
 
 ### Added
 
@@ -1483,7 +1485,7 @@ Fixes from the 2026-06-14 and 2026-06-27 comprehensive code reviews.
 - **httpOnly cookie token migration** (02a-S11): web client `accessToken`/`refreshToken`
   moved from `localStorage` to `HttpOnly; SameSite=Strict` cookies, eliminating XSS token
   exfiltration. WS auth now uses 30s single-use tickets (`GET /auth/ws-ticket`). See the
-  [Unreleased] Security section for the full implementation details.
+  [3.0.0] Security section for the full implementation details.
 
 ## [1.1.7] — 2026-06-21
 

@@ -104,7 +104,7 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
     if (!res?.success) setCheckError(res?.error || '无法打开外部链接');
   };
 
-  const currentVersion = sysInfo?.appVersion || '1.0.0';
+  const currentVersion = sysInfo?.appVersion || 'unknown';
 
   return (
     <div>

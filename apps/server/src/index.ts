@@ -18,6 +18,9 @@ import { hostsRoutes } from './routes/hosts';
 import { messagesRoutes } from './routes/messages';
 import { securityLogsRoutes } from './routes/security-logs';
 import { proxyRoutes } from './routes/proxy';
+import { networkRoutes } from './routes/network';
+import { getRtcHealthSummary, getRtcMetrics } from './rtc/metrics';
+import { validateTurnConfiguration } from './rtc/ice-config';
 import { setupWebSocket } from './ws/handler';
 import { transferRegistry } from './ws/transfer-registry';
 import { startTicketCleaner } from './ws/tickets';
@@ -140,6 +143,8 @@ function buildHealthPayload(): { ok: boolean; body: Record<string, unknown> } {
       transfers: {
         active: transferRegistry.activeCount(),
       },
+      // RTC 路径分布/TURN 使用量聚合；不含 SDP/candidate/用户数据
+      rtc: getRtcHealthSummary(),
       // 用于运维监控与背压 soak 测试；不包含用户数据
       memory: process.memoryUsage(),
     },
@@ -208,6 +213,35 @@ async function registerRoutes() {
     };
   });
 
+  // RTC 路径/TURN 用量聚合指标（需 Host JWT，与 transfers 指标一致）
+  app.get('/api/v1/metrics/rtc', async (request, reply) => {
+    const token = extractTokenFromHeader(request.headers.authorization);
+    if (!token) {
+      return reply.code(401).send({
+        success: false,
+        data: null,
+        error: { code: 'UNAUTHORIZED', message: '缺少认证令牌' },
+        timestamp: Date.now(),
+      });
+    }
+    try {
+      verifyHostTokenActive(token);
+    } catch {
+      return reply.code(401).send({
+        success: false,
+        data: null,
+        error: { code: 'INVALID_TOKEN', message: '认证令牌无效或已过期' },
+        timestamp: Date.now(),
+      });
+    }
+    return {
+      success: true,
+      data: getRtcMetrics(),
+      error: null,
+      timestamp: Date.now(),
+    };
+  });
+
   // API 状态
   app.get('/api/v1/status', async () => {
     return {
@@ -233,6 +267,9 @@ async function registerRoutes() {
 
   // 文件代理路由
   await app.register(proxyRoutes, { prefix: '/api/v1' });
+
+  // 网络/ICE 配置（短时 TURN 凭证）
+  await app.register(networkRoutes, { prefix: '/api/v1' });
 }
 
 // ===== 启动服务器 =====
@@ -240,6 +277,8 @@ async function start() {
   try {
     // 生产环境下校验 JWT 密钥强度，配置不安全则拒绝启动
     validateJwtSecrets();
+    // TURN 配置半残（缺 URL/secret 或 secret 过短）时生产拒绝启动
+    validateTurnConfiguration();
 
     // 初始化数据库
     initDatabase();

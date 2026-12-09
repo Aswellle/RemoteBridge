@@ -1,10 +1,11 @@
-import { ipcMain, BrowserWindow } from 'electron';
+import { app, ipcMain, BrowserWindow } from 'electron';
 import axios from 'axios';
 import os from 'os';
 import { createRelayClient, getRelayClient } from '../ws-client/client';
 import { setupMessageHandlers } from '../ws-client/handlers';
 import { setupDirWsHandlers } from '../ws-client/dir-handlers';
 import { setupFileTunnelHandler } from '../ws-client/file-tunnel';
+import { setupPeerManager } from '../peer/setup';
 import { config } from '../config/store';
 import { updateTrayStatus } from '../tray';
 import log from '../logger';
@@ -84,6 +85,9 @@ function connectRelay(
   // 设置文件隧道处理器（Relay 代理经 WS 拉取文件）
   setupFileTunnelHandler();
 
+  // RTC feature flag 打开时接入 PeerManager；失败自动回退 Legacy WSS
+  setupPeerManager();
+
   return client.connect();
 }
 
@@ -139,7 +143,7 @@ export async function ensureHostRegisteredAndConnected(
       const response = await axios.post(`${relayApi}/auth/register-host`, {
         name: os.hostname(),
         os: os.platform(),
-        version: '1.0.0',
+        version: app.getVersion(),
       });
 
       const data = response.data.data;

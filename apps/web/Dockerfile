@@ -15,16 +15,31 @@ COPY packages/shared/package.json packages/shared/package.json
 COPY apps/server/package.json apps/server/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/desktop/package.json apps/desktop/package.json
-RUN pnpm install --frozen-lockfile --filter @remotebridge/web...
+# `--filter ...` only installs production deps of workspace packages it pulls in,
+# so @remotebridge/shared would lack typescript/@types/node and fail `tsc` in the
+# builder stage. `--prod=false` keeps shared's devDependencies so it can compile.
+RUN pnpm install --frozen-lockfile --filter @remotebridge/web... \
+    --filter @remotebridge/shared --prod=false
 
 # ---- builder: compile shared, then build the Next.js app ----
 FROM deps AS builder
 # Baked into the client bundle at build time - point these at the public
 # hostname that Caddy terminates TLS for (see Caddyfile / docker-compose.yml).
+# 任何 NEXT_PUBLIC_* 都必须在这里声明，否则不会进入构建产物。
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_WS_URL
+ARG NEXT_PUBLIC_RTC_ENABLED
+ARG NEXT_PUBLIC_RTC_STUN_URLS
+ARG NEXT_PUBLIC_RTC_ICE_POLICY
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 ENV NEXT_PUBLIC_WS_URL=${NEXT_PUBLIC_WS_URL}
+ENV NEXT_PUBLIC_RTC_ENABLED=${NEXT_PUBLIC_RTC_ENABLED}
+ENV NEXT_PUBLIC_RTC_STUN_URLS=${NEXT_PUBLIC_RTC_STUN_URLS}
+ENV NEXT_PUBLIC_RTC_ICE_POLICY=${NEXT_PUBLIC_RTC_ICE_POLICY}
+# tsconfig.base.json is extended by every workspace tsconfig; without it `tsc`
+# fails with TS5083 and none of the base compilerOptions (notably
+# types: ["node"]) apply, so process/Buffer look undeclared.
+COPY tsconfig.base.json tsconfig.base.json
 COPY packages/shared packages/shared
 COPY apps/web apps/web
 RUN pnpm --filter @remotebridge/shared build \
@@ -42,6 +57,9 @@ RUN addgroup --system --gid 1001 nodejs \
 
 COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/static ./apps/web/.next/static
+# public/ (service worker, icons, manifest assets) is not part of the standalone
+# output; without it /sw.js 404s and the PWA registration fails on every load.
+COPY --from=builder --chown=nextjs:nodejs /app/apps/web/public ./apps/web/public
 
 EXPOSE 3000
 

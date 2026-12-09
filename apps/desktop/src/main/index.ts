@@ -19,8 +19,11 @@ import { registerMessagesHandlers } from './ipc/messages';
 import { registerSettingsHandlers } from './ipc/settings';
 import { registerSystemHandlers } from './ipc/system';
 import { registerLogsHandlers } from './ipc/logs';
+import { registerTlsHandlers } from './ipc/tls';
 import { registerLocalRelayHandlers, stopLocalRelay, startLocalRelay, onRelayReady } from './local-relay';
 import { cleanupOrphanUploadParts, restorePausedUploadsFromDisk } from './ws-client/handlers';
+import { shutdownPeerManager } from './peer/setup';
+import { applyTrustConfiguration } from './security/tls-trust';
 // ===== Relay 配置（从 config store 加载） =====
 function getRelayUrl(): string {
   return config.getRelayUrl() || process.env.RELAY_URL || 'ws://127.0.0.1:3002/ws';
@@ -32,6 +35,11 @@ function getRelayApi(): string {
 
 // ===== 应用生命周期 =====
 app.whenReady().then(async () => {
+  // TLS 信任必须先于任何网络连接建立：Electron 内置的 Node 不读系统信任库，
+  // 自托管 Relay 的私有 CA 会直接报 UNABLE_TO_GET_ISSUER_CERT_LOCALLY。
+  // 这里把系统信任库与用户导入的证书合并进默认 CA 列表（不关闭校验）。
+  await applyTrustConfiguration(config.getExtraCaCertPath() || null);
+
   // 移除 Electron 默认菜单栏（File/Edit/View/Window/Help），由应用内设置页替代
   Menu.setApplicationMenu(null);
 
@@ -120,6 +128,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   setAppQuitting(true);
+  shutdownPeerManager('app quit');
 });
 
 app.on('window-all-closed', async () => {
@@ -140,5 +149,6 @@ function registerIpcHandlers(): void {
   registerSettingsHandlers(getMainWindow, getRelayApi, getRelayUrl);
   registerSystemHandlers();
   registerLogsHandlers();
+  registerTlsHandlers(getMainWindow, getRelayApi, getRelayUrl);
   registerLocalRelayHandlers(getMainWindow);
 }

@@ -65,6 +65,20 @@ export enum WSMessageType {
   RESP_UPLOAD_RESUME = 'RESP_UPLOAD_RESUME',
    // 目录变更推送（Host → Relay → All Clients）
    HOST_DIRS_UPDATED = 'HOST_DIRS_UPDATED',
+  // 下一代 RTC 信令（只承载 offer/answer/candidate，不承载文件数据）
+  RTC_SIGNAL = 'RTC_SIGNAL',
+  /** 端侧连接路径/候选统计上报（Relay 消费，不转发、不持久化） */
+  RTC_STATS = 'RTC_STATS',
+  // P2P 文件传输控制面（文件块走 DataChannel，不经 Relay）
+  CMD_P2P_TRANSFER_START = 'CMD_P2P_TRANSFER_START',
+  CMD_P2P_TRANSFER_CANCEL = 'CMD_P2P_TRANSFER_CANCEL',
+  /** 上传 DataChannel 失败时请求 Host 暂停并回传已确认写入的 offset */
+  CMD_P2P_UPLOAD_STOP = 'CMD_P2P_UPLOAD_STOP',
+  RESP_P2P_TRANSFER_ACCEPTED = 'RESP_P2P_TRANSFER_ACCEPTED',
+  RESP_P2P_TRANSFER_PROGRESS = 'RESP_P2P_TRANSFER_PROGRESS',
+  RESP_P2P_TRANSFER_COMPLETE = 'RESP_P2P_TRANSFER_COMPLETE',
+  RESP_P2P_TRANSFER_ERROR = 'RESP_P2P_TRANSFER_ERROR',
+  RESP_P2P_UPLOAD_STOPPED = 'RESP_P2P_UPLOAD_STOPPED',
   // 错误处理
   ERROR = 'ERROR',
   ACK = 'ACK',
@@ -160,6 +174,8 @@ export interface RespDownloadReadyPayload extends RelayRoutingFields {
   expiresAt: number;
   /** P1-04: Opaque resource ID for URL-safe file access (filePath not in URL) */
   resourceId?: string;
+  /** P2P 下载的一次性授权句柄（Host 启用 RTC 时下发） */
+  p2pHandle?: string;
   /** File identity validator for conditional Range resume (strong ETag). */
   etag?: string;
   /** HTTP-date identity validator, used when If-Range carries a date. */
@@ -443,4 +459,141 @@ export interface UploadEndPayload extends RelayRoutingFields {
 export interface UploadCancelPayload extends RelayRoutingFields {
   uploadId: string;
   reason?: 'user_cancel' | 'client_disconnect' | 'timeout';
+}
+
+// ===== 下一代 RTC 信令 =====
+// 仅用于 Host 与 Browser 之间的 session-scoped 信令交换；文件数据仍走现有
+// WSS Relay（后续由 DataChannel 承载）。Relay 不会把信令写入数据库或普通访问日志。
+export type RtcSignalKind =
+  | 'offer'
+  | 'answer'
+  | 'ice-candidate'
+  | 'ice-complete'
+  | 'restart'
+  | 'close';
+
+export interface RtcSessionDescriptionPayload {
+  type: 'offer' | 'answer';
+  sdp: string;
+}
+
+export interface RtcIceCandidatePayload {
+  candidate: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+  usernameFragment?: string;
+}
+
+export interface RtcSignalPayload extends RelayRoutingFields {
+  version: 1;
+  kind: RtcSignalKind;
+  /** 必须与发送连接或目标客户端的 session 绑定一致 */
+  sessionId: string;
+  /** Host → Client 时必填；Client → Host 由 Relay 根据连接元数据注入 */
+  clientId?: string;
+  /** 发送端生成的幂等 ID，Relay 在短窗口内去重 */
+  signalId: string;
+  description?: RtcSessionDescriptionPayload;
+  candidate?: RtcIceCandidatePayload;
+  sentAt: number;
+}
+
+// ===== RTC 连接路径与候选统计 =====
+// 只用于运营聚合（路径分布、TURN 使用率、失败率），不包含文件名、路径或 IP。
+export type RtcReportPath = 'direct' | 'turn' | 'relay' | 'failed';
+export type RtcCandidateType = 'host' | 'srflx' | 'prflx' | 'relay' | 'unknown';
+export type RtcTransportType = 'udp' | 'tcp' | 'tls' | 'unknown';
+
+export interface RtcStatsPayload extends RelayRoutingFields {
+  version: 1;
+  path: RtcReportPath;
+  /** 汇总方角色；Relay 会用连接元数据覆盖，不信任 payload 自报 */
+  role?: 'host' | 'client';
+  selectedLocalType?: RtcCandidateType;
+  selectedRemoteType?: RtcCandidateType;
+  transportType?: RtcTransportType;
+  rttMs?: number;
+  bytesSent?: number;
+  bytesReceived?: number;
+  durationMs?: number;
+  /** P2P 不可用/中断原因（已脱敏的短文本，不含路径/IP） */
+  fallbackReason?: string;
+}
+
+// ===== P2P 文件传输控制面 =====
+// 只承载授权/进度/取消；文件 chunk 走 DataChannel（P2P frame codec）。
+export type P2pTransferMode = 'download' | 'upload';
+export type P2pCancelReason = 'user_cancel' | 'client_disconnect' | 'timeout';
+
+export interface CmdP2pTransferStartPayload extends RelayRoutingFields {
+  transferId: string;
+  mode: P2pTransferMode;
+  /** 下载：复用 Host 签发的短时、clientId-bound 下载令牌 */
+  token?: string;
+  /**
+   * 下载：RESP_DOWNLOAD_READY 下发的一次性授权句柄。
+   * 句柄由 Host 映射到下载令牌，避免令牌出现在控制面 payload 中。
+   */
+  p2pHandle?: string;
+  /** 下载：可选 Range（含端点） */
+  rangeStart?: number;
+  rangeEnd?: number;
+  /** 上传：复用 UPLOAD_START 的权限/冲突/完整性元数据；transferId 必须等于 uploadId */
+  upload?: UploadStartPayload;
+}
+
+export interface CmdP2pTransferCancelPayload extends RelayRoutingFields {
+  transferId: string;
+  reason?: P2pCancelReason;
+}
+
+/** 上传 DataChannel 不可继续时，把字节流停在 Host 已确认写入的位置，保留续传点。 */
+export interface CmdP2pUploadStopPayload extends RelayRoutingFields {
+  transferId: string;
+}
+
+export interface RespP2pTransferAcceptedPayload extends RelayRoutingFields {
+  transferId: string;
+  mode: P2pTransferMode;
+  /** 下载：Host 实际打开的文件大小与区间（供客户端校验首帧） */
+  totalSize?: number;
+  rangeStart?: number;
+  rangeEnd?: number;
+  /** 下载：Host 打开文件时计算的强 ETag；与 RESP_DOWNLOAD_READY 不一致时不得拼接 */
+  etag?: string;
+}
+
+export interface RespP2pTransferProgressPayload extends RelayRoutingFields {
+  transferId: string;
+  mode: P2pTransferMode;
+  transferredBytes: number;
+  totalBytes?: number;
+}
+
+export interface RespP2pTransferCompletePayload extends RelayRoutingFields {
+  transferId: string;
+  mode: P2pTransferMode;
+  totalBytes?: number;
+  /** 上传可选：Host 计算的实际 SHA-256 */
+  sha256?: string;
+}
+
+export interface RespP2pTransferErrorPayload extends RelayRoutingFields {
+  transferId: string;
+  code: string;
+  message: string;
+}
+
+export type P2pUploadStopStatus = 'paused' | 'completed' | 'unknown';
+
+export interface RespP2pUploadStoppedPayload extends RelayRoutingFields {
+  transferId: string;
+  status: P2pUploadStopStatus;
+  /** Host 磁盘已确认写入（重开后仍需核对 stat）的字节数 */
+  receivedBytes: number;
+  nextSeq: number;
+  totalSize: number;
+  savedPath?: string;
+  sha256?: string;
+  message?: string;
 }

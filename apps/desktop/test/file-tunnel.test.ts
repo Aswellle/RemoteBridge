@@ -31,6 +31,9 @@ vi.mock('../src/main/ws-client/client', () => ({
     },
     isConnected: () => isConnectedValue,
     getBufferedAmount: () => (bufferedAmountQueue.length > 0 ? bufferedAmountQueue.shift()! : 0),
+    onBinary: () => {},
+    offBinary: () => {},
+    onConnectionClose: () => () => {},
   }),
 }));
 

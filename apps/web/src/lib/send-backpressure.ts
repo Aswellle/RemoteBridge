@@ -9,11 +9,12 @@ export const SEND_BUFFER_HIGH_WATER = 4 * 1024 * 1024;
 export const SEND_BUFFER_POLL_MS = 50;
 export const SEND_BUFFER_TIMEOUT_MS = 30_000;
 
-export type SendCapacityResult = 'ready' | 'closed' | 'timeout';
+export type SendCapacityResult = 'ready' | 'closed' | 'timeout' | 'aborted';
 
 export async function waitForSendCapacity(params: {
   getBufferedAmount: () => number;
   isOpen: () => boolean;
+  signal?: AbortSignal;
   highWater?: number;
   pollMs?: number;
   timeoutMs?: number;
@@ -27,10 +28,14 @@ export async function waitForSendCapacity(params: {
   const sleep = params.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const startedAt = now();
 
+  if (params.signal?.aborted) return 'aborted';
+
   while (params.getBufferedAmount() > highWater) {
+    if (params.signal?.aborted) return 'aborted';
     if (!params.isOpen()) return 'closed';
     if (now() - startedAt >= timeoutMs) return 'timeout';
     await sleep(pollMs);
   }
+  if (params.signal?.aborted) return 'aborted';
   return params.isOpen() ? 'ready' : 'closed';
 }

@@ -26,6 +26,21 @@ import {
 import type { ApiResponse, RegisterHostRequest, GeneratePinResponse, ConnectRequest, ConnectResponse } from '@remotebridge/shared';
 const isProd = process.env.NODE_ENV === 'production';
 
+function positiveIntEnv(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+// RemoteBridge Connect 滥用防护：限制单个 Host 与单个 Client 的活跃会话数
+const MAX_ACTIVE_SESSIONS_PER_HOST = positiveIntEnv(
+  process.env.CONNECT_MAX_ACTIVE_SESSIONS_PER_HOST,
+  20,
+);
+const MAX_ACTIVE_SESSIONS_PER_CLIENT = positiveIntEnv(
+  process.env.CONNECT_MAX_ACTIVE_SESSIONS_PER_CLIENT,
+  5,
+);
+
 function setCookies(reply: FastifyReply, accessToken: string, refreshToken: string): void {
   const secure = isProd ? '; Secure' : '';
   reply.raw.setHeader('Set-Cookie', [
@@ -354,6 +369,32 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
       });
 
       return reply.code(401).send({ success: false, data: null, error: { code: 'INVALID_PIN', message: 'PIN 码无效或已过期' }, timestamp: Date.now() });
+    }
+
+    // Connect 滥用防护：在消费 PIN 前检查活跃会话上限。
+    // 超限不消费 PIN，用户腾出会话后可继续使用当前 PIN。
+    const activeSessions = await db.select({ id: sessions.id, clientId: sessions.clientId })
+      .from(sessions)
+      .where(and(
+        eq(sessions.hostId, matchedHost.id),
+        isNull(sessions.revokedAt),
+        gt(sessions.expiresAt, now),
+      ));
+    if (activeSessions.length >= MAX_ACTIVE_SESSIONS_PER_HOST) {
+      return reply.code(429).send({
+        success: false,
+        data: null,
+        error: { code: 'SESSION_LIMIT_EXCEEDED', message: '该主机的活跃会话数已达上限，请稍后重试' },
+        timestamp: Date.now(),
+      });
+    }
+    if (activeSessions.filter((session) => session.clientId === clientId).length >= MAX_ACTIVE_SESSIONS_PER_CLIENT) {
+      return reply.code(429).send({
+        success: false,
+        data: null,
+        error: { code: 'SESSION_LIMIT_EXCEEDED', message: '该设备的活跃会话数已达上限，请先断开旧会话' },
+        timestamp: Date.now(),
+      });
     }
 
     // PIN 验证成功，创建会话。

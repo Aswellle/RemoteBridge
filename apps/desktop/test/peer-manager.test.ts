@@ -1,0 +1,318 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { RtcSignalPayload } from '@remotebridge/shared';
+import {
+  PeerManager,
+  type NativeDataChannel,
+  type NativePeerConfig,
+  type NativePeerConnection,
+  type NativeSelectedPair,
+} from '../src/main/peer/peer-manager';
+
+class FakeDataChannel implements NativeDataChannel {
+  closed = false;
+  private closedCb?: () => void;
+
+  constructor(private readonly label: string) {}
+
+  getLabel(): string { return this.label; }
+  isOpen(): boolean { return !this.closed; }
+  bufferedAmount(): number { return 0; }
+  maxMessageSize(): number { return 65536; }
+  close(): void { this.closed = true; this.closedCb?.(); }
+  sendMessageBinary(): boolean { return true; }
+  onClosed(cb: () => void): void { this.closedCb = cb; }
+  onError(): void {}
+  onMessage(): void {}
+  onBufferedAmountLow(): void {}
+  setBufferedAmountLowThreshold(): void {}
+}
+
+class FakePeerConnection implements NativePeerConnection {
+  readonly config: NativePeerConfig;
+  closed = false;
+  stateValue = 'new';
+  pair: NativeSelectedPair | null = null;
+  rttValue = 42;
+  sentBytes = 100;
+  receivedBytes = 200;
+  remoteDescriptions: Array<{ sdp: string; type: 'offer' | 'answer' }> = [];
+  candidates: Array<{ candidate: string; mid: string }> = [];
+
+  private localDescriptionCb?: (sdp: string, type: string) => void;
+  private localCandidateCb?: (candidate: string, mid: string) => void;
+  private stateCb?: (state: string) => void;
+  private dataChannelCb?: (dc: NativeDataChannel) => void;
+
+  constructor(config: NativePeerConfig) {
+    this.config = config;
+  }
+
+  close(): void { this.closed = true; this.stateValue = 'closed'; }
+  setRemoteDescription(sdp: string, type: 'offer' | 'answer'): void {
+    this.remoteDescriptions.push({ sdp, type });
+  }
+  addRemoteCandidate(candidate: string, mid: string): void {
+    this.candidates.push({ candidate, mid });
+  }
+  createDataChannel(label: string): NativeDataChannel { return new FakeDataChannel(label); }
+  localDescription(): { sdp: string; type: string } | null { return null; }
+  state(): string { return this.stateValue; }
+  iceState(): string { return 'new'; }
+  gatheringState(): string { return 'complete'; }
+  onLocalDescription(cb: (sdp: string, type: string) => void): void { this.localDescriptionCb = cb; }
+  onLocalCandidate(cb: (candidate: string, mid: string) => void): void { this.localCandidateCb = cb; }
+  onStateChange(cb: (state: string) => void): void { this.stateCb = cb; }
+  onIceStateChange(): void {}
+  onDataChannel(cb: (dc: NativeDataChannel) => void): void { this.dataChannelCb = cb; }
+  getSelectedCandidatePair(): NativeSelectedPair | null { return this.pair; }
+  rtt(): number { return this.rttValue; }
+  bytesSent(): number { return this.sentBytes; }
+  bytesReceived(): number { return this.receivedBytes; }
+
+  triggerAnswer(sdp: string): void { this.localDescriptionCb?.(sdp, 'answer'); }
+  triggerCandidate(candidate: string, mid: string): void { this.localCandidateCb?.(candidate, mid); }
+  triggerState(state: string): void { this.stateValue = state; this.stateCb?.(state); }
+  triggerDataChannel(dc: NativeDataChannel): void { this.dataChannelCb?.(dc); }
+}
+
+function offerPayload(overrides: Partial<RtcSignalPayload> = {}): RtcSignalPayload {
+  return {
+    version: 1,
+    kind: 'offer',
+    sessionId: 'session-1',
+    clientId: 'client-1',
+    signalId: 'sig-offer',
+    description: { type: 'offer', sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\n' },
+    sentAt: Date.now(),
+    ...overrides,
+  };
+}
+
+function createManager(overrides: Partial<ConstructorParameters<typeof PeerManager>[0]> = {}) {
+  const sent: RtcSignalPayload[] = [];
+  const pcs: FakePeerConnection[] = [];
+  const paths: Array<[string, string]> = [];
+  const channels: Array<[string, NativeDataChannel]> = [];
+  const manager = new PeerManager({
+    createPeerConnection: (_name, config) => {
+      const pc = new FakePeerConnection(config);
+      pcs.push(pc);
+      return pc;
+    },
+    sendSignal: (payload) => {
+      sent.push(payload);
+      return true;
+    },
+    iceConfig: { iceServers: ['stun:stun.example.test:3478'], iceTransportPolicy: 'all' },
+    onPathChange: (sessionId, path) => paths.push([sessionId, path]),
+    onDataChannel: (sessionId, dc) => channels.push([sessionId, dc]),
+    ...overrides,
+  });
+  return { manager, sent, pcs, paths, channels };
+}
+
+describe('PeerManager', () => {
+  it('creates a peer for a browser offer and answers with session routing', () => {
+    const { manager, sent, pcs } = createManager();
+    manager.handleSignal(offerPayload());
+
+    expect(manager.hasPeer('session-1')).toBe(true);
+    expect(pcs).toHaveLength(1);
+    expect(pcs[0].config).toEqual({
+      iceServers: ['stun:stun.example.test:3478'],
+      iceTransportPolicy: 'all',
+    });
+    expect(pcs[0].remoteDescriptions).toEqual([
+      { sdp: offerPayload().description!.sdp, type: 'offer' },
+    ]);
+
+    pcs[0].triggerAnswer('v=0\r\na=answer\r\n');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      version: 1,
+      kind: 'answer',
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      description: { type: 'answer', sdp: 'v=0\r\na=answer\r\n' },
+    });
+  });
+
+  it('forwards local candidates through the control channel', () => {
+    const { manager, sent, pcs } = createManager();
+    manager.handleSignal(offerPayload());
+    pcs[0].triggerCandidate('candidate:1 1 UDP 1 127.0.0.1 5000 typ host', '0');
+
+    expect(sent[0]).toMatchObject({
+      kind: 'ice-candidate',
+      sessionId: 'session-1',
+      candidate: { candidate: 'candidate:1 1 UDP 1 127.0.0.1 5000 typ host', sdpMid: '0', sdpMLineIndex: 0 },
+    });
+  });
+
+  it('adds remote candidates after the offer and drops them for unknown sessions', () => {
+    const { manager, pcs } = createManager();
+    manager.handleSignal(offerPayload());
+    manager.handleSignal({
+      ...offerPayload(),
+      kind: 'ice-candidate',
+      description: undefined,
+      candidate: { candidate: 'candidate:2', sdpMid: '0' },
+    });
+    manager.handleSignal({
+      ...offerPayload({ sessionId: 'missing' }),
+      kind: 'ice-candidate',
+      description: undefined,
+      candidate: { candidate: 'candidate:3', sdpMid: '0' },
+    });
+
+    expect(pcs[0].candidates).toEqual([{ candidate: 'candidate:2', mid: '0' }]);
+  });
+
+  it('sets a remote answer when the host is the offerer', () => {
+    const { manager, pcs } = createManager();
+    manager.handleSignal(offerPayload());
+    manager.handleSignal({
+      ...offerPayload(),
+      kind: 'answer',
+      description: { type: 'answer', sdp: 'answer-sdp' },
+    });
+    expect(pcs[0].remoteDescriptions.at(-1)).toEqual({ sdp: 'answer-sdp', type: 'answer' });
+  });
+
+  it('accepts only the rb-file-v1 data channel', () => {
+    const { manager, pcs, channels } = createManager();
+    manager.handleSignal(offerPayload());
+
+    const wrong = new FakeDataChannel('other-channel');
+    pcs[0].triggerDataChannel(wrong);
+    expect(wrong.closed).toBe(true);
+    expect(channels).toHaveLength(0);
+
+    const expected = new FakeDataChannel('rb-file-v1');
+    pcs[0].triggerDataChannel(expected);
+    expect(channels).toEqual([['session-1', expected]]);
+    expect(manager.getDataChannel('session-1')).toBe(expected);
+  });
+
+  it('classifies selected candidate pairs as direct or turn', () => {
+    const { manager, pcs, paths } = createManager();
+    manager.handleSignal(offerPayload());
+    pcs[0].pair = { local: { type: 'host' }, remote: { type: 'srflx' } };
+    pcs[0].triggerState('connected');
+    expect(manager.getPath('session-1')).toBe('direct');
+
+    pcs[0].pair = { local: { type: 'relay' }, remote: { type: 'host' } };
+    pcs[0].triggerState('connected');
+    expect(manager.getPath('session-1')).toBe('turn');
+    expect(paths).toEqual([
+      ['session-1', 'direct'],
+      ['session-1', 'turn'],
+    ]);
+  });
+
+  it('cleans up on failed state and remote close/restart', () => {
+    const { manager, pcs } = createManager();
+    manager.handleSignal(offerPayload());
+    pcs[0].triggerState('failed');
+    expect(manager.hasPeer('session-1')).toBe(false);
+    expect(pcs[0].closed).toBe(true);
+
+    manager.handleSignal(offerPayload());
+    manager.handleSignal({ ...offerPayload(), kind: 'close', description: undefined });
+    expect(manager.hasPeer('session-1')).toBe(false);
+
+    manager.handleSignal(offerPayload());
+    manager.handleSignal({ ...offerPayload(), kind: 'restart', description: undefined });
+    expect(manager.hasPeer('session-1')).toBe(false);
+  });
+
+  it('closes a disconnected peer after the grace period unless it recovers', () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, pcs } = createManager({ disconnectedGraceMs: 5000 });
+      manager.handleSignal(offerPayload());
+      pcs[0].triggerState('disconnected');
+      vi.advanceTimersByTime(4999);
+      expect(manager.hasPeer('session-1')).toBe(true);
+
+      pcs[0].triggerState('connected');
+      vi.advanceTimersByTime(10_000);
+      expect(manager.hasPeer('session-1')).toBe(true);
+
+      pcs[0].triggerState('disconnected');
+      vi.advanceTimersByTime(5001);
+      expect(manager.hasPeer('session-1')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rejects new peers beyond maxPeers and tells the client', () => {
+    const { manager, pcs, sent } = createManager({ maxPeers: 1 });
+    manager.handleSignal(offerPayload({ sessionId: 'session-1' }));
+    manager.handleSignal(offerPayload({ sessionId: 'session-2', clientId: 'client-2' }));
+
+    expect(pcs).toHaveLength(1);
+    expect(manager.hasPeer('session-2')).toBe(false);
+    expect(sent.some((p) => p.kind === 'close' && p.sessionId === 'session-2')).toBe(true);
+  });
+
+  it('reports selected candidate diagnostics without addresses', () => {
+    const { manager, pcs } = createManager();
+    manager.handleSignal(offerPayload({ sessionId: 'diag' }));
+    const pc = pcs[0];
+    pc.pair = {
+      local: { type: 'relay', transportType: 'udp' },
+      remote: { type: 'host' },
+    };
+
+    const diag = manager.getDiagnostics('diag');
+    expect(diag).toMatchObject({
+      sessionId: 'diag',
+      path: null,
+      selectedLocalType: 'relay',
+      selectedRemoteType: 'host',
+      transportType: 'udp',
+      rttMs: 42,
+      bytesSent: 100,
+      bytesReceived: 200,
+      state: 'new',
+    });
+    expect(diag).not.toHaveProperty('address');
+    expect(manager.getDiagnostics('missing')).toBeNull();
+  });
+
+  it('applies refreshed ICE config to new peer connections', () => {
+    const { manager, pcs } = createManager();
+    manager.setIceConfig({
+      iceServers: [{
+        hostname: 'turn.example.test',
+        port: 3478,
+        username: 'u',
+        password: 'p',
+        relayType: 'TurnUdp',
+      }],
+      iceTransportPolicy: 'relay',
+    });
+    manager.handleSignal(offerPayload({ sessionId: 'turn-peer' }));
+    expect(pcs[0].config).toMatchObject({
+      iceTransportPolicy: 'relay',
+      iceServers: [{ hostname: 'turn.example.test', relayType: 'TurnUdp' }],
+    });
+  });
+
+  it('closeAll and dispose are idempotent', () => {
+    const { manager, pcs } = createManager();
+    manager.handleSignal(offerPayload({ sessionId: 's1' }));
+    manager.handleSignal(offerPayload({ sessionId: 's2' }));
+    manager.closeAll('shutdown');
+    expect(manager.size).toBe(0);
+    expect(pcs.every((pc) => pc.closed)).toBe(true);
+
+    manager.handleSignal(offerPayload({ sessionId: 's3' }));
+    manager.dispose('shutdown');
+    expect(manager.size).toBe(0);
+    manager.handleSignal(offerPayload({ sessionId: 's4' }));
+    expect(manager.size).toBe(0);
+  });
+});

@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'vitest';
+import {
+  validateMessage,
+  InvalidPayloadError,
+  MESSAGE_DIRECTION,
+  WSMessageType,
+} from '../src/index';
+
+function offer(overrides: Record<string, unknown> = {}) {
+  return {
+    version: 1,
+    kind: 'offer',
+    sessionId: 'session-1',
+    signalId: 'signal-1',
+    description: { type: 'offer', sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\n' },
+    sentAt: Date.now(),
+    ...overrides,
+  };
+}
+
+function envelope(payload: unknown) {
+  return {
+    id: 'msg-1',
+    type: WSMessageType.RTC_SIGNAL,
+    payload,
+    timestamp: Date.now(),
+  };
+}
+
+describe('RTC_SIGNAL schema', () => {
+  it('accepts offer/answer/candidate/control signals from both roles', () => {
+    const messages = [
+      offer(),
+      offer({
+        kind: 'answer',
+        signalId: 'signal-2',
+        description: { type: 'answer', sdp: 'v=0\r\na=recvonly\r\n' },
+      }),
+      offer({
+        kind: 'ice-candidate',
+        signalId: 'signal-3',
+        description: undefined,
+        candidate: {
+          candidate: 'candidate:1 1 UDP 2122252543 192.0.2.1 50000 typ host',
+          sdpMid: '0',
+          sdpMLineIndex: 0,
+          usernameFragment: 'abcd',
+        },
+      }),
+      offer({ kind: 'ice-complete', signalId: 'signal-4', description: undefined }),
+      offer({ kind: 'restart', signalId: 'signal-5', description: undefined }),
+      offer({ kind: 'close', signalId: 'signal-6', description: undefined }),
+    ];
+
+    for (const payload of messages) {
+      expect(() => validateMessage(envelope(payload), 'client')).not.toThrow();
+      expect(() => validateMessage(envelope(payload), 'host')).not.toThrow();
+    }
+    expect(MESSAGE_DIRECTION[WSMessageType.RTC_SIGNAL]).toBe('both');
+  });
+
+  it('normalizes fields and drops unknown ones', () => {
+    const validated = validateMessage(
+      envelope(offer({ clientId: 'client-1', hostId: 'attacker', extra: true })),
+      'client',
+    );
+    expect(validated.payload).toMatchObject({
+      version: 1,
+      kind: 'offer',
+      sessionId: 'session-1',
+      signalId: 'signal-1',
+      clientId: 'client-1',
+    });
+    expect((validated.payload as Record<string, unknown>).hostId).toBeUndefined();
+    expect((validated.payload as Record<string, unknown>).extra).toBeUndefined();
+  });
+
+  it('rejects bad versions, ids and timestamps', () => {
+    expect(() => validateMessage(envelope(offer({ version: 2 })))).toThrow(InvalidPayloadError);
+    expect(() => validateMessage(envelope(offer({ sessionId: '' })))).toThrow(InvalidPayloadError);
+    expect(() => validateMessage(envelope(offer({ signalId: '' })))).toThrow(InvalidPayloadError);
+    expect(() => validateMessage(envelope(offer({ sentAt: -1 })))).toThrow(InvalidPayloadError);
+    expect(() => validateMessage(envelope(offer({ sentAt: 1.5 })))).toThrow(InvalidPayloadError);
+  });
+
+  it('enforces SDP and candidate size limits', () => {
+    expect(() =>
+      validateMessage(envelope(offer({
+        description: { type: 'offer', sdp: 'x'.repeat(64 * 1024 + 1) },
+      }))),
+    ).toThrow(InvalidPayloadError);
+
+    expect(() =>
+      validateMessage(envelope(offer({
+        kind: 'ice-candidate',
+        description: undefined,
+        candidate: { candidate: 'c'.repeat(4097) },
+      }))),
+    ).toThrow(InvalidPayloadError);
+  });
+
+  it('enforces kind/description/candidate coupling', () => {
+    expect(() =>
+      validateMessage(envelope(offer({ description: undefined }))),
+    ).toThrow(InvalidPayloadError);
+
+    expect(() =>
+      validateMessage(envelope(offer({
+        description: { type: 'answer', sdp: 'v=0' },
+      }))),
+    ).toThrow(InvalidPayloadError);
+
+    expect(() =>
+      validateMessage(envelope(offer({
+        candidate: { candidate: 'candidate:1' },
+      }))),
+    ).toThrow(InvalidPayloadError);
+
+    expect(() =>
+      validateMessage(envelope(offer({ kind: 'ice-candidate', description: undefined }))),
+    ).toThrow(InvalidPayloadError);
+
+    expect(() =>
+      validateMessage(envelope(offer({
+        kind: 'close',
+        candidate: { candidate: 'candidate:1' },
+      }))),
+    ).toThrow(InvalidPayloadError);
+  });
+
+  it('validates candidate field types', () => {
+    expect(() =>
+      validateMessage(envelope(offer({
+        kind: 'ice-candidate',
+        description: undefined,
+        candidate: { candidate: 'candidate:1', sdpMid: 42 },
+      }))),
+    ).toThrow(InvalidPayloadError);
+
+    expect(() =>
+      validateMessage(envelope(offer({
+        kind: 'ice-candidate',
+        description: undefined,
+        candidate: { candidate: 'candidate:1', sdpMLineIndex: 70000 },
+      }))),
+    ).toThrow(InvalidPayloadError);
+  });
+});

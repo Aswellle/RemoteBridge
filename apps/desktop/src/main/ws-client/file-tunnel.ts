@@ -1,14 +1,11 @@
-import fs from 'fs/promises';
 import type { FileHandle } from 'fs/promises';
-import path from 'path';
-import { WSMessageType, encodeFileChunkFrame, validateRangeAgainstSize } from '@remotebridge/shared';
+import { WSMessageType, encodeFileChunkFrame } from '@remotebridge/shared';
 import type { CmdFetchFilePayload, CmdCancelTransferPayload } from '@remotebridge/shared';
 import { getRelayClient } from './client';
-import db from '../db/client';
-import { validatePath, validatePathTOCTOU } from '../security/path-guard';
-import { logAccess } from '../security/audit-logger';
-import { validateDownloadToken, markTokenUsed } from '../file-server/token-manager';
-import { getContentTypeForExt } from '../file-server/server';
+import { RelayWsTransferTransport } from './relay-ws-transport';
+import { streamFileRange } from '../transfer/file-stream';
+import { openAuthorizedDownload } from '../transfer/open-download';
+import { transferTransportRegistry } from '../transfer/transfer-registry';
 import log from '../logger';
 
 // ===== 分块/背压配置 =====
@@ -62,16 +59,27 @@ export function setupFileTunnelHandler(): void {
       });
     };
 
+    // 同一 transfer 只允许一条数据通道
+    if (!transferTransportRegistry.bind(transferId, 'ws')) {
+      sendError('TRANSFER_BUSY', '该传输已绑定其他数据通道');
+      return;
+    }
+
     // P0-02: Create AbortController for this transfer
     const abortController = new AbortController();
     registerTransferController(transferId, abortController);
 
-    // TOCTOU: 句柄在 createReadStream 之后由流自动关闭；早退/异常路径由 cleanup 关闭
+    // 文件数据统一经 TransferTransport 发送；Legacy Relay 适配器共享控制连接，
+    // close() 只解除订阅，不会断开 RelayClient。
+    const transport = new RelayWsTransferTransport(client, { sessionId: '' });
+
+    // TOCTOU: 句柄在读取流结束后关闭；早退/异常路径由 cleanup 兜底关闭
     let handle: FileHandle | null = null;
-    let streamCreated = false;
     const cleanup = () => {
+      transferTransportRegistry.release(transferId);
       unregisterTransferController(transferId);
-      if (handle && !streamCreated) {
+      void transport.close('file tunnel finished');
+      if (handle) {
         const toClose = handle;
         handle = null;
         void toClose.close().catch(() => {});
@@ -79,78 +87,22 @@ export function setupFileTunnelHandler(): void {
     };
 
     try {
-      // 1. 验证令牌（单次使用、30 分钟过期；clientId 由 Relay 注入，校验令牌绑定）
-      const validation = validateDownloadToken(token, payload.clientId);
-      if (!validation.valid || !validation.token) {
-        sendError('INVALID_TOKEN', validation.reason || '令牌无效或已过期');
+      // 令牌校验、白名单、单次消费、句柄级 TOCTOU 与 Range 校验统一在此完成；
+      // P2P 下载复用同一入口，保证两条数据路径的安全语义一致。
+      const opened = await openAuthorizedDownload({
+        token,
+        clientId: payload.clientId,
+        rangeStart,
+        rangeEnd,
+        action: 'TUNNEL_FETCH',
+      });
+      if (!opened.ok) {
+        sendError(opened.code, opened.message);
         cleanup();
         return;
       }
-      const { filePath, clientId } = validation.token;
-
-      // 2. 二次安全校验（与 HTTP 文件服务器相同：防伪造令牌指向白名单外路径）
-      const allowedDirs = db.getAllowedDirectories();
-      const pathValidation = validatePath(filePath, allowedDirs as any);
-      if (!pathValidation.allowed) {
-        sendError('PATH_FORBIDDEN', '路径不在白名单中');
-        cleanup();
-        return;
-      }
-
-      // 3. 消费令牌
-      markTokenUsed(token);
-
-      // 4. 打开文件并做句柄级校验（TOCTOU）：校验与读取必须使用同一句柄，
-      //    不能在 open 之后重新按路径打开。
-      let openedHandle: FileHandle;
-      try {
-        openedHandle = await fs.open(filePath, 'r');
-        handle = openedHandle;
-      } catch {
-        sendError('FS_ERROR', '文件系统访问失败');
-        cleanup();
-        return;
-      }
-
-      if (!(await validatePathTOCTOU(openedHandle.fd, allowedDirs as any))) {
-        sendError('PATH_FORBIDDEN', '路径不在白名单中');
-        cleanup();
-        return;
-      }
-
-      // 5. 计算字节范围（含端点）
-      const stat = await openedHandle.stat();
-      if (!stat.isFile()) {
-        sendError('PATH_FORBIDDEN', '不是常规文件');
-        cleanup();
-        return;
-      }
-      const totalSize = stat.size;
-
-      // Range 校验统一复用 shared，与 Relay 代理/本地文件服务器保持同一组边界语义
-      if (rangeStart != null || rangeEnd != null) {
-        const range = { start: rangeStart ?? 0, end: rangeEnd };
-        if (range.start < 0 || (range.end != null && range.end < range.start)) {
-          sendError('INVALID_RANGE', 'Range end < start');
-          cleanup();
-          return;
-        }
-        if (validateRangeAgainstSize(range, totalSize)) {
-          sendError('INVALID_RANGE', 'Range 超出文件大小');
-          cleanup();
-          return;
-        }
-      }
-
-      const start = rangeStart != null ? rangeStart : 0;
-      // RFC 9110 §14.1.2：end 超界按「到末尾」截断
-      const end = rangeEnd != null ? Math.min(rangeEnd, totalSize - 1) : totalSize - 1;
-
-      const ext = path.extname(filePath).slice(1).toLowerCase();
-      const contentType = getContentTypeForExt(ext);
-      const fileName = path.basename(filePath);
-
-      await logAccess({ clientId, action: 'TUNNEL_FETCH', path: filePath, status: 'OK' });
+      handle = opened.handle;
+      const { totalSize, start, end, contentType, fileName } = opened;
 
       // 5. 空文件：单帧 eof
       if (totalSize === 0) {
@@ -158,81 +110,63 @@ export function setupFileTunnelHandler(): void {
           { transferId, seq: 0, eof: true, totalSize: 0, rangeStart: 0, rangeEnd: 0, contentType, fileName },
           Buffer.alloc(0),
         );
-        client.sendRaw(frame);
+        await transport.sendFrame(frame).catch(() => {});
         cleanup();
         return;
       }
 
-      // 6. 流式读取并分块回传
-      const stream = openedHandle.createReadStream({ start, end, highWaterMark: CHUNK_SIZE });
-      streamCreated = true;
-      let seq = 0;
-      let sentBytes = 0;
+      // 6. 流式读取并分块回传（读取循环与具体传输解耦，供后续 DataChannel 复用）
       const rangeLength = end - start + 1;
-
-      // P0-02: Listen for abort signal
-      const onAbort = () => {
-        stream.destroy();
-      };
-      abortController.signal.addEventListener('abort', onAbort);
-
-      for await (const chunk of stream) {
-        // P0-02: Check abort signal
-        if (abortController.signal.aborted) {
-          break;
-        }
-
-        // 背压：等待 WS 缓冲降到水位线下，避免大文件全堆在内存里
-        while (client.getBufferedAmount() > BACKPRESSURE_HIGH_WATER) {
-          if (!client.isConnected()) {
-            stream.destroy();
-            cleanup();
-            return;
+      const result = await streamFileRange({
+        handle: opened.handle,
+        start,
+        end,
+        chunkSize: CHUNK_SIZE,
+        signal: abortController.signal,
+        beforeChunk: async () => {
+          // 背压：等待发送缓冲降到水位线下，避免大文件全堆在内存里
+          while (transport.getBufferedAmount() > BACKPRESSURE_HIGH_WATER) {
+            if (!transport.isOpen() || abortController.signal.aborted) {
+              return false;
+            }
+            await sleep(BACKPRESSURE_POLL_MS);
           }
-          // P0-02: Check abort during backpressure wait
-          if (abortController.signal.aborted) {
-            break;
+          return !abortController.signal.aborted;
+        },
+        sendChunk: async (chunk, meta) => {
+          const frame = encodeFileChunkFrame(
+            {
+              transferId,
+              seq: meta.seq,
+              eof: meta.eof,
+              ...(meta.seq === 0
+                ? { totalSize, rangeStart: start, rangeEnd: end, contentType, fileName }
+                : {}),
+            },
+            chunk,
+          );
+          try {
+            await transport.sendFrame(frame);
+            return true;
+          } catch {
+            return false;
           }
-          await sleep(BACKPRESSURE_POLL_MS);
-        }
-
-        if (abortController.signal.aborted) {
-          break;
-        }
-
-        sentBytes += (chunk as Buffer).length;
-        const currentSeq = seq++;
-        const isEof = sentBytes >= rangeLength;
-        const meta = currentSeq === 0
-          ? { totalSize, rangeStart: start, rangeEnd: end, contentType, fileName }
-          : {};
-        const frame = encodeFileChunkFrame(
-          { transferId, seq: currentSeq, eof: isEof, ...meta },
-          chunk as Buffer,
-        );
-        const sent = client.sendRaw(frame);
-        if (!sent) {
-          stream.destroy();
-          cleanup();
-          return;
-        }
-        if (isEof) break;
-      }
+        },
+      });
 
       // 文件比声明短（传输中被截断等）：流已耗尽但 eof 帧未发出，对端会一直
       // 等待剩余分块直至超时——发 RESP_FILE_ERROR 让代理侧立即失败
       // （二进制 codec 没有 error 位，JSON 错误消息是既有的错误通道）
-      if (sentBytes < rangeLength) {
-        log.warn(`文件隧道流提前结束: transferId=${transferId}, sent=${sentBytes}/${rangeLength}`);
+      // 发送端已不可用（断开/取消）时不发，避免向已关闭连接写错误消息。
+      if (!result.sendFailed && result.sentBytes < rangeLength) {
+        log.warn(`文件隧道流提前结束: transferId=${transferId}, sent=${result.sentBytes}/${rangeLength}`);
         client.send({
           type: WSMessageType.RESP_FILE_ERROR,
-          payload: { transferId, code: 'TRUNCATED', message: `文件在传输中被截断（已发送 ${sentBytes}/${rangeLength} 字节）` },
+          payload: { transferId, code: 'TRUNCATED', message: `文件在传输中被截断（已发送 ${result.sentBytes}/${rangeLength} 字节）` },
           timestamp: Date.now(),
         });
       }
 
-      // Cleanup abort listener and controller
-      abortController.signal.removeEventListener('abort', onAbort);
       cleanup();
     } catch (err) {
       // P0-02: Don't log as error if this was an intentional cancel

@@ -19,6 +19,8 @@ import type {
 } from '@remotebridge/shared';
 import { BrowserWindow, Notification } from 'electron';
 import { getRelayClient } from './client';
+import { closeWriteStream, writeChunkToStream } from '../transfer/upload-writer';
+import { transferTransportRegistry } from '../transfer/transfer-registry';
 import { db } from '../db/client';
 import { config, getDefaultUploadPaths } from '../config/store';
 import path from 'path';
@@ -60,9 +62,22 @@ const uploadTransfers = new Map<string, UploadTransferV2>();
 // 前者的 writeStream/超时 timer 成为孤儿。此集合在查重后同步占位，set 成功或
 // 初始化失败后移除，把查重与登记之间的窗口闭合为同步区间。
 const pendingUploadStarts = new Set<string>();
-// 每个 transfer 的二进制分块处理链（见 onBinary 注册处）：writeUploadChunk 在
+// 每个 transfer 的二进制分块处理链（见 onBinary 注册处）：writeTransferChunk 在
 // 背压 drain 时最长等待 5s，并发处理会让后续帧被当作乱序全部丢弃
 const chunkQueues = new Map<string, Promise<void>>();
+// UPLOAD_START 的初始化是异步的（mkdir / 写 sidecar / 建写入流），而分块是
+// 另一条回调路径，可能在登记完成前就到达。以前这些帧按“未知 transfer”丢弃，
+// 临时文件始终是 0 字节、上传停在 0%，直到 UPLOAD_END 报 SIZE_MISMATCH。
+// 这里按 uploadId 暂存，登记完成后按序补写；UPLOAD_END 同理需要推迟到补写之后。
+interface PendingChunk {
+  seq: number;
+  eof: boolean;
+  data: Buffer;
+}
+const pendingChunks = new Map<string, PendingChunk[]>();
+const pendingEnds = new Set<string>();
+const PENDING_CHUNK_MAX_FRAMES = 256;
+const PENDING_CHUNK_MAX_BYTES = 16 * 1024 * 1024;
 
 // uploadId 由客户端提供：只允许 URL/UUID 风格字符，避免路径拼接与日志注入
 function isValidUploadId(uploadId: unknown): uploadId is string {
@@ -73,6 +88,30 @@ const UPLOAD_PART_PREFIX = '.rb-upload-';
 const UPLOAD_PART_SUFFIX = '.part';
 const UPLOAD_SIDECAR_SUFFIX = '.json';
 const SHA256_HEX = /^[0-9a-f]{64}$/i;
+
+// 写入/关闭临时文件的底层逻辑在 transfer/upload-writer.ts（Legacy WS 与未来
+// DataChannel 共用）。这里保留 transfer 状态更新语义。
+async function writeTransferChunk(
+  transfer: UploadTransferV2,
+  chunk: Buffer,
+): Promise<void> {
+  const stream = transfer.writeStream;
+  if (!stream || stream.destroyed) {
+    throw new Error('上传写入流不可用');
+  }
+  await writeChunkToStream(stream, chunk);
+}
+
+async function closeTransferWriteStream(
+  transfer: UploadTransferV2,
+): Promise<void> {
+  const stream = transfer.writeStream;
+  if (!stream || stream.destroyed) {
+    return;
+  }
+  await closeWriteStream(stream);
+  transfer.writeStream = null;
+}
 
 /**
  * 清理异常退出遗留的上传临时文件：
@@ -362,110 +401,6 @@ async function getUniqueSavePathV2(dir: string, fileName: string): Promise<strin
   }
 }
 
-// P1-01: Write chunk with backpressure — waits for 'drain' if kernel buffer is full
-async function writeUploadChunk(
-  transfer: UploadTransferV2,
-  chunk: Buffer,
-): Promise<void> {
-  const ws = transfer.writeStream;
-  if (!ws || ws.destroyed) {
-    throw new Error('上传写入流不可用');
-  }
-  if (!ws.write(chunk)) {
-    // Backpressure: wait for drain, but don't let it block forever
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-
-      const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          cleanup();
-          resolve(); // proceed even if drain times out
-        }
-      }, 5000);
-
-      const cleanup = () => {
-        clearTimeout(timer);
-        ws.removeListener('drain', onDrain);
-        ws.removeListener('error', onError);
-        ws.removeListener('close', onClose);
-      };
-
-      const onDrain = () => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve();
-      };
-
-      const onError = (err: Error) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(err);
-      };
-
-      const onClose = () => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(); // stream closed, proceed
-      };
-
-      ws.once('drain', onDrain);
-      ws.once('error', onError);
-      ws.once('close', onClose);
-    });
-  }
-}
-
-// P1-03: Close write stream and wait for OS handle release before rename
-async function closeUploadWriteStream(
-  transfer: UploadTransferV2,
-): Promise<void> {
-  const ws = transfer.writeStream;
-  if (!ws || ws.destroyed) {
-    return;
-  }
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        cleanup();
-        reject(new Error('关闭上传写入流超时'));
-      }
-    }, 30000);
-
-    const cleanup = () => {
-      clearTimeout(timer);
-      ws.removeListener('error', onError);
-      ws.removeListener('close', onClose);
-    };
-
-    const onError = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(err);
-    };
-
-    const onClose = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve();
-    };
-
-    ws.once('error', onError);
-    ws.once('close', onClose);
-
-    ws.end();
-  });
-
-  transfer.writeStream = null;
-}
 
 // Unified abort: destroy stream, cleanup temp, remove from map, notify peer
 async function abortUploadTransfer(
@@ -487,6 +422,9 @@ async function abortUploadTransfer(
   transfer.writeStream = null;
 
   uploadTransfers.delete(uploadId);
+    transferTransportRegistry.release(uploadId);
+  pendingChunks.delete(uploadId);
+  pendingEnds.delete(uploadId);
 
   try {
     await unlink(transfer.tempPath);
@@ -604,16 +542,74 @@ async function discardPausedUploadsFor(predicate: (paused: PausedUpload) => bool
   }
 }
 
-async function pauseUpload(uploadId: string): Promise<void> {
+export interface UploadPauseSnapshot {
+  status: 'paused' | 'completed' | 'unknown';
+  receivedBytes: number;
+  nextSeq: number;
+  totalSize: number;
+  savedPath?: string;
+}
+
+/**
+ * 只校验调用方提供的身份字段；未提供的一方不参与比较。
+ * 内部清理（clientId/sessionId 都不传）不限制身份。
+ */
+function isUploadOwner(
+  record: { clientId?: string; sessionId?: string },
+  clientId?: string,
+  sessionId?: string,
+): boolean {
+  if (clientId !== undefined && record.clientId && record.clientId !== clientId) return false;
+  if (sessionId !== undefined && record.sessionId && record.sessionId !== sessionId) return false;
+  return true;
+}
+
+/**
+ * 暂停上传并返回 Host 已确认写入的续传点。
+ *
+ * P2P 通道失败、客户端断开共用这条路径：返回的字节数来自 `actualBytes`
+ * （真正落盘并计入摘要的字节），不是客户端已发送/已排队的字节。
+ * 幂等：已经暂停的任务直接返回现有恢复点。
+ * clientId/sessionId 由 Relay 注入的控制消息提供，用于拒绝跨客户端操作。
+ */
+export async function pauseUploadTransfer(
+  uploadId: string,
+  clientId?: string,
+  sessionId?: string,
+): Promise<UploadPauseSnapshot | null> {
+  const alreadyPaused = pausedUploads.get(uploadId);
+  if (alreadyPaused) {
+    if (!isUploadOwner(alreadyPaused, clientId, sessionId)) return null;
+    return {
+      status: 'paused',
+      receivedBytes: alreadyPaused.actualBytes,
+      nextSeq: alreadyPaused.seq,
+      totalSize: alreadyPaused.totalSize,
+    };
+  }
+  const recent = recentUploadResults.get(uploadId);
+  if (recent) {
+    if (!isUploadOwner(recent, clientId, sessionId)) return null;
+    return {
+      status: 'completed',
+      receivedBytes: recent.totalSize,
+      nextSeq: 0,
+      totalSize: recent.totalSize,
+      ...(recent.savedPath ? { savedPath: recent.savedPath } : {}),
+    };
+  }
+
   const transfer = uploadTransfers.get(uploadId);
-  if (!transfer || transfer.completed) return;
+  if (!transfer || transfer.completed) return null;
+  if (!isUploadOwner(transfer, clientId, sessionId)) return null;
 
   transfer.completed = true;
   clearTimeout(transfer.timer);
   uploadTransfers.delete(uploadId);
+  transferTransportRegistry.release(uploadId);
 
   try {
-    await closeUploadWriteStream(transfer);
+    await closeTransferWriteStream(transfer);
   } catch (err) {
     log.warn(`暂停上传时关闭写入流失败: ${uploadId}`, err);
   }
@@ -628,7 +624,7 @@ async function pauseUpload(uploadId: string): Promise<void> {
     log.warn(`客户端暂停上传已达上限，放弃恢复点 uploadId=${uploadId}`);
     await unlink(transfer.tempPath).catch(() => {});
     await removeUploadSidecar(transfer.sidecarPath);
-    return;
+    return null;
   }
 
   const timer = setTimeout(() => {
@@ -655,6 +651,16 @@ async function pauseUpload(uploadId: string): Promise<void> {
     timer,
   });
   log.info(`上传已暂停，等待续传: ${uploadId} (${transfer.actualBytes}/${transfer.totalSize})`);
+  return {
+    status: 'paused',
+    receivedBytes: transfer.actualBytes,
+    nextSeq: transfer.seq,
+    totalSize: transfer.totalSize,
+  };
+}
+
+async function pauseUpload(uploadId: string): Promise<void> {
+  await pauseUploadTransfer(uploadId);
 }
 
 function pauseUploadsFor(predicate: (transfer: UploadTransferV2) => boolean): void {
@@ -859,7 +865,7 @@ async function uploadFinalize(uploadId: string): Promise<void> {
 
   try {
     // P1-03: Close stream and wait for OS handle release before rename
-    await closeUploadWriteStream(transfer);
+    await closeTransferWriteStream(transfer);
 
     // SEC-H1: actual byte count check (final guard)
     if (transfer.actualBytes > MAX_FILE_BYTES) {
@@ -873,6 +879,7 @@ async function uploadFinalize(uploadId: string): Promise<void> {
       if (actualDigest !== transfer.integrityDigest) {
         log.warn(`上传 SHA-256 不匹配，丢弃临时文件: uploadId=${uploadId}`);
         uploadTransfers.delete(uploadId);
+          transferTransportRegistry.release(uploadId);
         try {
           await unlink(transfer.tempPath);
         } catch {
@@ -909,6 +916,7 @@ async function uploadFinalize(uploadId: string): Promise<void> {
       ) {
         // 跳过：不落盘、不覆盖，明确告知客户端
         uploadTransfers.delete(uploadId);
+          transferTransportRegistry.release(uploadId);
         await unlink(transfer.tempPath).catch(() => {});
         await removeUploadSidecar(transfer.sidecarPath);
         rememberUploadResult({
@@ -959,6 +967,7 @@ async function uploadFinalize(uploadId: string): Promise<void> {
     // Remove from map only AFTER successful rename (file is committed)
     committed = true;
     uploadTransfers.delete(uploadId);
+      transferTransportRegistry.release(uploadId);
     await removeUploadSidecar(transfer.sidecarPath);
     rememberUploadResult({
       uploadId,
@@ -1024,7 +1033,8 @@ async function uploadFinalize(uploadId: string): Promise<void> {
     // Ensure map entry is removed on failure; 若提交阶段数据仍完整保留在临时文件，
     // 不要删除它（preserveTemp），否则覆盖失败会同时丢掉旧文件与新数据
     uploadTransfers.delete(uploadId);
-    // closeUploadWriteStream 超时抛错时流仍开着：Windows 上句柄未释放会使
+      transferTransportRegistry.release(uploadId);
+    // closeTransferWriteStream 超时抛错时流仍开着：Windows 上句柄未释放会使
     // 下面的 unlink 失败、临时文件滞留；先销毁流再清理
     transfer.writeStream?.destroy();
     if (err?.preserveTemp) {
@@ -1056,6 +1066,359 @@ async function uploadFinalize(uploadId: string): Promise<void> {
       },
     });
   }
+}
+
+// 上传初始化：Legacy WS 与 P2P 共用同一状态机/配额/原子写入路径。
+// 返回 false 表示初始化被拒绝或已快速跳过。
+export async function beginUploadTransfer(
+  rawPayload: UploadStartPayload,
+  transport: 'ws' | 'p2p' = 'ws',
+): Promise<boolean> {
+  const client = getRelayClient();
+  const {
+    uploadId,
+    fileName,
+    mimeType,
+    category,
+    totalSize,
+    targetCategory,
+    conflictPolicy,
+    integrity,
+    resumable,
+    clientId,
+    sessionId,
+  } = rawPayload || {};
+
+  // uploadId 会参与映射键与临时文件命名，先按安全字符集校验
+  if (!isValidUploadId(uploadId)) {
+    client?.send({
+      type: WSMessageType.RESP_UPLOAD_ERROR,
+      payload: { uploadId, code: 'INVALID_UPLOAD_ID', message: '上传任务 ID 无效', clientId, sessionId },
+    });
+    return false;
+  }
+
+  // Strict validation: totalSize must be a safe integer within allowed range
+  if (
+    !fileName ||
+    typeof fileName !== 'string' ||
+    !Number.isSafeInteger(totalSize) ||
+    totalSize < 0 ||
+    totalSize > MAX_FILE_BYTES
+  ) {
+    client?.send({
+      type: WSMessageType.RESP_UPLOAD_ERROR,
+      payload: { uploadId, code: 'INVALID_UPLOAD_SIZE', message: '上传文件大小无效或超过允许上限', clientId, sessionId },
+    });
+    return false;
+  }
+
+  // SL4: 校验 category 合法性
+  if (!isUploadCategory(category)) {
+    log.warn('上传：非法分类:', category);
+    client?.send({
+      type: WSMessageType.RESP_UPLOAD_ERROR,
+      payload: { uploadId, code: 'INVALID_CATEGORY', message: `无效的文件分类: ${category}`, clientId, sessionId },
+    });
+    return false;
+  }
+
+  // 目标目录只能从 Host 自己配置的分类目录中选择，不接受任意路径
+  if (targetCategory !== undefined && !isUploadCategory(targetCategory)) {
+    client?.send({
+      type: WSMessageType.RESP_UPLOAD_ERROR,
+      payload: { uploadId, code: 'INVALID_TARGET_CATEGORY', message: '无效的上传目标目录', clientId, sessionId },
+    });
+    return false;
+  }
+
+  const effectivePolicy: UploadConflictPolicy = conflictPolicy === undefined ? 'rename' : conflictPolicy;
+  if (!isConflictPolicy(effectivePolicy)) {
+    client?.send({
+      type: WSMessageType.RESP_UPLOAD_ERROR,
+      payload: { uploadId, code: 'INVALID_CONFLICT_POLICY', message: '无效的同名文件处理策略', clientId, sessionId },
+    });
+    return false;
+  }
+
+  // 完整性声明可选；声明时只接受 sha256 + 64 位 hex（Relay 校验后再做一次 Host 侧防御）
+  let integrityDigest: string | null = null;
+  if (integrity !== undefined) {
+    if (
+      !integrity ||
+      typeof integrity !== 'object' ||
+      integrity.algorithm !== 'sha256' ||
+      typeof integrity.digest !== 'string' ||
+      !SHA256_HEX.test(integrity.digest)
+    ) {
+      client?.send({
+        type: WSMessageType.RESP_UPLOAD_ERROR,
+        payload: { uploadId, code: 'INVALID_INTEGRITY', message: '上传完整性声明无效', clientId, sessionId },
+      });
+      return false;
+    }
+    integrityDigest = integrity.digest.toLowerCase();
+  }
+
+  // PH1: 并发上传数量检查
+  if (uploadTransfers.size >= MAX_CONCURRENT_UPLOADS) {
+    log.warn('上传配额已满，拒绝 uploadId:', uploadId);
+    client?.send({
+      type: WSMessageType.RESP_UPLOAD_ERROR,
+      payload: { uploadId, code: 'QUOTA_EXCEEDED', message: '上传配额已满，请稍后重试', clientId, sessionId },
+    });
+    return false;
+  }
+
+  // Guard: reject duplicate uploadId（进行中、暂停中或刚完成的任务都不能被复用）
+  if (
+    uploadTransfers.has(uploadId) ||
+    pendingUploadStarts.has(uploadId) ||
+    pausedUploads.has(uploadId) ||
+    recentUploadResults.has(uploadId)
+  ) {
+    client?.send({
+      type: WSMessageType.RESP_UPLOAD_ERROR,
+      payload: { uploadId, code: 'DUPLICATE_UPLOAD_ID', message: '上传任务 ID 已存在', clientId, sessionId },
+    });
+    return false;
+  }
+
+  // 单个 Client/Session 的并发上限：全局槽位还没满也要限制，
+  // 防止一个客户端把其他客户端的上传名额挤占掉
+  let clientUploads = 0;
+  let sessionUploads = 0;
+  for (const transfer of uploadTransfers.values()) {
+    if (clientId && transfer.clientId === clientId) clientUploads++;
+    if (sessionId && transfer.sessionId === sessionId) sessionUploads++;
+  }
+  if (
+    (clientId && clientUploads >= MAX_CONCURRENT_UPLOADS_PER_CLIENT) ||
+    (sessionId && sessionUploads >= MAX_CONCURRENT_UPLOADS_PER_SESSION)
+  ) {
+    log.warn(`上传配额已满（客户端/会话），拒绝 uploadId: ${uploadId}`);
+    client?.send({
+      type: WSMessageType.RESP_UPLOAD_ERROR,
+      payload: { uploadId, code: 'QUOTA_EXCEEDED', message: '该客户端的上传任务已达上限，请稍后重试', clientId, sessionId },
+    });
+    return false;
+  }
+
+  // 同一 uploadId 只能锁定一种数据通道，禁止 WS 与 P2P 同时写
+  if (!transferTransportRegistry.bind(uploadId, transport)) {
+    client?.send({
+      type: WSMessageType.RESP_UPLOAD_ERROR,
+      payload: { uploadId, code: 'TRANSFER_BUSY', message: '该传输已绑定其他数据通道', clientId, sessionId },
+    });
+    return false;
+  }
+
+  // 同步占位后进入异步初始化；无论成功（uploadTransfers 接管）或失败
+  // （skip / INIT_ERROR），都由 finally 移除占位
+  pendingUploadStarts.add(uploadId);
+  try {
+    const saveDir = await resolveUploadDir(category, targetCategory);
+
+    // skip 策略在开始阶段就快速失败，避免把整个文件传完才发现同名
+    if (
+      effectivePolicy === 'skip' &&
+      await pathExists(path.join(saveDir, path.basename(fileName)))
+    ) {
+      client?.send({
+        type: WSMessageType.RESP_UPLOAD_ERROR,
+        payload: { uploadId, code: 'UPLOAD_SKIPPED', message: '同名文件已存在，已跳过', clientId, sessionId },
+      });
+      return false;
+    }
+
+    // 临时文件放在最终保存目录内：保证 rename 处于同一文件系统且原子提交；
+    // 文件名完全由 Host 生成，不使用客户端提供的 uploadId 拼接路径。
+    await mkdir(saveDir, { recursive: true });
+    const tempPath = path.join(
+      saveDir,
+      `${UPLOAD_PART_PREFIX}${randomUUID()}${UPLOAD_PART_SUFFIX}`,
+    );
+
+    // resumable 上传在临时文件旁写元数据，Host 进程重启后可扫描恢复
+    const sidecarPath = resumable === true
+      ? await writeUploadSidecar({
+          uploadId,
+          tempPath,
+          fileName,
+          mimeType,
+          category,
+          targetCategory: targetCategory ?? category,
+          conflictPolicy: effectivePolicy,
+          totalSize,
+          integrityDigest,
+          clientId,
+          sessionId,
+        })
+      : null;
+
+    // Create write stream to temp file
+    const writeStream = createWriteStream(tempPath, { flags: 'wx', mode: 0o600 });
+
+    const timer = setTimeout(() => {
+      const t = uploadTransfers.get(uploadId);
+      if (t && !t.completed) {
+        log.warn('文件上传超时，丢弃 uploadId:', uploadId);
+        abortUploadTransfer(uploadId, 'TIMEOUT', '上传超时').catch(() => {});
+      }
+    }, 5 * 60 * 1000);
+
+    uploadTransfers.set(uploadId, {
+      uploadId,
+      tempPath,
+      saveDir,
+      writeStream,
+      fileName,
+      mimeType,
+      category,
+      targetCategory: targetCategory ?? category,
+      conflictPolicy: effectivePolicy,
+      totalSize,
+      actualBytes: 0,
+      seq: 0,
+      lastProgressAt: 0,
+      integrityDigest,
+      hasher: integrityDigest ? createHash('sha256') : null,
+      resumable: resumable === true,
+      sidecarPath,
+      clientId,
+      sessionId,
+      timer,
+      completed: false,
+    });
+
+    // 写入流错误必须显式收尾，避免未处理的 'error' 事件导致进程崩溃
+    writeStream.on('error', (err) => {
+      log.error(`上传写入流错误 uploadId=${uploadId}:`, err);
+      void abortUploadTransfer(uploadId, uploadErrorCode(err), uploadErrorMessage(err, '写入临时文件失败'));
+    });
+
+    // 初始化期间抢先到达的分块/UPLOAD_END 在这里按序补上
+    await flushPendingChunks(uploadId);
+  } catch (err: any) {
+    log.error('初始化上传失败:', err);
+    client?.send({
+      type: WSMessageType.RESP_UPLOAD_ERROR,
+      payload: { uploadId, code: 'INIT_ERROR', message: err.message || '初始化上传失败', clientId, sessionId },
+    });
+    return false;
+  } finally {
+    pendingUploadStarts.delete(uploadId);
+  }
+  return true;
+}
+
+// 暂存初始化期间到达的分块。上限按帧数与字节双重限制：初始化只涉及
+// mkdir/sidecar/建流，正常情况下只会积压个位数帧；超过上限说明客户端在
+// 违背协议抢跑，丢弃并让 UPLOAD_END 走正常的大小校验失败路径。
+function bufferPendingChunk(transferId: string, chunk: PendingChunk): void {
+  const list = pendingChunks.get(transferId) ?? [];
+  const bytes = list.reduce((sum, c) => sum + c.data.length, 0);
+  if (
+    list.length >= PENDING_CHUNK_MAX_FRAMES ||
+    bytes + chunk.data.length > PENDING_CHUNK_MAX_BYTES
+  ) {
+    log.warn(`初始化前积压分块超限，丢弃 uploadId: ${transferId}`);
+    return;
+  }
+  list.push(chunk);
+  pendingChunks.set(transferId, list);
+}
+
+// 登记完成后按序补写暂存分块；补写失败与正常分块处理同一条错误路径
+async function flushPendingChunks(transferId: string): Promise<void> {
+  const list = pendingChunks.get(transferId);
+  if (list) pendingChunks.delete(transferId);
+  if (list) {
+    for (const chunk of list) {
+      await processUploadChunkData(transferId, chunk.seq, chunk.eof, chunk.data);
+    }
+  }
+  if (pendingEnds.delete(transferId)) {
+    await uploadFinalize(transferId);
+  }
+}
+
+// 传输无关的上传 chunk 处理：Legacy WS 与 P2P DataChannel 共用。
+export async function processUploadChunkData(
+  transferId: string,
+  seq: number,
+  eof: boolean,
+  chunkData: Buffer,
+): Promise<void> {
+  try {
+    const transfer = uploadTransfers.get(transferId);
+    if (!transfer || transfer.completed) {
+      // UPLOAD_START 仍在异步初始化：先按序暂存，登记完成后补写。
+      // 其余情况（未知/已完成 transfer）仍然直接丢弃。
+      if (pendingUploadStarts.has(transferId)) {
+        bufferPendingChunk(transferId, { seq, eof, data: chunkData });
+      }
+      return;
+    }
+
+    // SEC: sequence validation — reject out-of-order chunks
+    if (seq !== transfer.seq) {
+      log.warn(`上传分块乱序: expected ${transfer.seq}, got ${seq},丢弃 uploadId: ${transferId}`);
+      return;
+    }
+
+    // SEC: per-chunk cap
+    if (transfer.actualBytes + chunkData.length > MAX_FILE_BYTES) {
+      log.warn(`文件上传超出上限，丢弃 uploadId: ${transferId}`);
+      await abortUploadTransfer(transferId, 'QUOTA_EXCEEDED', '文件过大');
+      return;
+    }
+
+    // Write chunk to temp file with backpressure handling
+    await writeTransferChunk(transfer, chunkData);
+    // 摘要只覆盖真正写入磁盘、且按序到达的字节
+    transfer.hasher?.update(chunkData);
+    transfer.actualBytes += chunkData.length;
+    transfer.seq++;
+
+    // PM5: reset timeout on each chunk
+    clearTimeout(transfer.timer);
+    transfer.timer = setTimeout(() => {
+      const t = uploadTransfers.get(transferId);
+      if (t && !t.completed) {
+        log.warn('文件上传超时，丢弃 uploadId:', transferId);
+        abortUploadTransfer(transferId, 'TIMEOUT', '上传超时').catch(() => {});
+      }
+    }, 5 * 60 * 1000);
+
+    // 进度只上报 Host 已确认写入的字节数（不是客户端已发送的字节数）
+    sendUploadProgress(transfer);
+
+    // EOF received — validate size consistency then finalize
+    if (eof) {
+      if (transfer.actualBytes !== transfer.totalSize) {
+        log.warn(`上传大小不匹配: ${transferId}, expected=${transfer.totalSize}, actual=${transfer.actualBytes}`);
+        await abortUploadTransfer(transferId, 'SIZE_MISMATCH', '上传文件大小与声明大小不一致');
+        return;
+      }
+      await uploadFinalize(transferId);
+    }
+  } catch (err: any) {
+    log.error('处理上传二进制帧失败:', err);
+  }
+}
+
+export async function processUploadChunkFrame(data: Buffer): Promise<void> {
+  const frame = decodeUploadChunkFrame(data);
+  await processUploadChunkData(frame.transferId, frame.seq, frame.eof, frame.data);
+}
+
+/** P2P 通道关闭/取消时终止对应上传（与 WS UPLOAD_CANCEL 共享清理逻辑） */
+export async function cancelUploadTransfer(
+  uploadId: string,
+  reason = 'P2P 传输已取消',
+): Promise<void> {
+  await abortUploadTransfer(uploadId, 'CANCELLED', reason);
 }
 
 // ===== 设置消息处理器 =====
@@ -1210,228 +1573,9 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
   });
 
   // --- V2 UPLOAD_START: begin streaming upload (P1-01) ---
-  client.on(WSMessageType.UPLOAD_START, async (rawPayload: UploadStartPayload) => {
-    const {
-      uploadId,
-      fileName,
-      mimeType,
-      category,
-      totalSize,
-      targetCategory,
-      conflictPolicy,
-      integrity,
-      resumable,
-      clientId,
-      sessionId,
-    } = rawPayload || {};
-
-    // uploadId 会参与映射键与临时文件命名，先按安全字符集校验
-    if (!isValidUploadId(uploadId)) {
-      client?.send({
-        type: WSMessageType.RESP_UPLOAD_ERROR,
-        payload: { uploadId, code: 'INVALID_UPLOAD_ID', message: '上传任务 ID 无效', clientId, sessionId },
-      });
-      return;
-    }
-
-    // Strict validation: totalSize must be a safe integer within allowed range
-    if (
-      !fileName ||
-      typeof fileName !== 'string' ||
-      !Number.isSafeInteger(totalSize) ||
-      totalSize < 0 ||
-      totalSize > MAX_FILE_BYTES
-    ) {
-      client?.send({
-        type: WSMessageType.RESP_UPLOAD_ERROR,
-        payload: { uploadId, code: 'INVALID_UPLOAD_SIZE', message: '上传文件大小无效或超过允许上限', clientId, sessionId },
-      });
-      return;
-    }
-
-    // SL4: 校验 category 合法性
-    if (!isUploadCategory(category)) {
-      log.warn('上传：非法分类:', category);
-      client?.send({
-        type: WSMessageType.RESP_UPLOAD_ERROR,
-        payload: { uploadId, code: 'INVALID_CATEGORY', message: `无效的文件分类: ${category}`, clientId, sessionId },
-      });
-      return;
-    }
-
-    // 目标目录只能从 Host 自己配置的分类目录中选择，不接受任意路径
-    if (targetCategory !== undefined && !isUploadCategory(targetCategory)) {
-      client?.send({
-        type: WSMessageType.RESP_UPLOAD_ERROR,
-        payload: { uploadId, code: 'INVALID_TARGET_CATEGORY', message: '无效的上传目标目录', clientId, sessionId },
-      });
-      return;
-    }
-
-    const effectivePolicy: UploadConflictPolicy = conflictPolicy === undefined ? 'rename' : conflictPolicy;
-    if (!isConflictPolicy(effectivePolicy)) {
-      client?.send({
-        type: WSMessageType.RESP_UPLOAD_ERROR,
-        payload: { uploadId, code: 'INVALID_CONFLICT_POLICY', message: '无效的同名文件处理策略', clientId, sessionId },
-      });
-      return;
-    }
-
-    // 完整性声明可选；声明时只接受 sha256 + 64 位 hex（Relay 校验后再做一次 Host 侧防御）
-    let integrityDigest: string | null = null;
-    if (integrity !== undefined) {
-      if (
-        !integrity ||
-        typeof integrity !== 'object' ||
-        integrity.algorithm !== 'sha256' ||
-        typeof integrity.digest !== 'string' ||
-        !SHA256_HEX.test(integrity.digest)
-      ) {
-        client?.send({
-          type: WSMessageType.RESP_UPLOAD_ERROR,
-          payload: { uploadId, code: 'INVALID_INTEGRITY', message: '上传完整性声明无效', clientId, sessionId },
-        });
-        return;
-      }
-      integrityDigest = integrity.digest.toLowerCase();
-    }
-
-    // PH1: 并发上传数量检查
-    if (uploadTransfers.size >= MAX_CONCURRENT_UPLOADS) {
-      log.warn('上传配额已满，拒绝 uploadId:', uploadId);
-      client?.send({
-        type: WSMessageType.RESP_UPLOAD_ERROR,
-        payload: { uploadId, code: 'QUOTA_EXCEEDED', message: '上传配额已满，请稍后重试', clientId, sessionId },
-      });
-      return;
-    }
-
-    // Guard: reject duplicate uploadId（进行中、暂停中或刚完成的任务都不能被复用）
-    if (
-      uploadTransfers.has(uploadId) ||
-      pendingUploadStarts.has(uploadId) ||
-      pausedUploads.has(uploadId) ||
-      recentUploadResults.has(uploadId)
-    ) {
-      client?.send({
-        type: WSMessageType.RESP_UPLOAD_ERROR,
-        payload: { uploadId, code: 'DUPLICATE_UPLOAD_ID', message: '上传任务 ID 已存在', clientId, sessionId },
-      });
-      return;
-    }
-
-    // 单个 Client/Session 的并发上限：全局槽位还没满也要限制，
-    // 防止一个客户端把其他客户端的上传名额挤占掉
-    let clientUploads = 0;
-    let sessionUploads = 0;
-    for (const transfer of uploadTransfers.values()) {
-      if (clientId && transfer.clientId === clientId) clientUploads++;
-      if (sessionId && transfer.sessionId === sessionId) sessionUploads++;
-    }
-    if (
-      (clientId && clientUploads >= MAX_CONCURRENT_UPLOADS_PER_CLIENT) ||
-      (sessionId && sessionUploads >= MAX_CONCURRENT_UPLOADS_PER_SESSION)
-    ) {
-      log.warn(`上传配额已满（客户端/会话），拒绝 uploadId: ${uploadId}`);
-      client?.send({
-        type: WSMessageType.RESP_UPLOAD_ERROR,
-        payload: { uploadId, code: 'QUOTA_EXCEEDED', message: '该客户端的上传任务已达上限，请稍后重试', clientId, sessionId },
-      });
-      return;
-    }
-
-    // 同步占位后进入异步初始化；无论成功（uploadTransfers 接管）或失败
-    // （skip / INIT_ERROR），都由 finally 移除占位
-    pendingUploadStarts.add(uploadId);
-    try {
-      const saveDir = await resolveUploadDir(category, targetCategory);
-
-      // skip 策略在开始阶段就快速失败，避免把整个文件传完才发现同名
-      if (
-        effectivePolicy === 'skip' &&
-        await pathExists(path.join(saveDir, path.basename(fileName)))
-      ) {
-        client?.send({
-          type: WSMessageType.RESP_UPLOAD_ERROR,
-          payload: { uploadId, code: 'UPLOAD_SKIPPED', message: '同名文件已存在，已跳过', clientId, sessionId },
-        });
-        return;
-      }
-
-      // 临时文件放在最终保存目录内：保证 rename 处于同一文件系统且原子提交；
-      // 文件名完全由 Host 生成，不使用客户端提供的 uploadId 拼接路径。
-      await mkdir(saveDir, { recursive: true });
-      const tempPath = path.join(
-        saveDir,
-        `${UPLOAD_PART_PREFIX}${randomUUID()}${UPLOAD_PART_SUFFIX}`,
-      );
-
-      // resumable 上传在临时文件旁写元数据，Host 进程重启后可扫描恢复
-      const sidecarPath = resumable === true
-        ? await writeUploadSidecar({
-            uploadId,
-            tempPath,
-            fileName,
-            mimeType,
-            category,
-            targetCategory: targetCategory ?? category,
-            conflictPolicy: effectivePolicy,
-            totalSize,
-            integrityDigest,
-            clientId,
-            sessionId,
-          })
-        : null;
-
-      // Create write stream to temp file
-      const writeStream = createWriteStream(tempPath, { flags: 'wx', mode: 0o600 });
-
-      const timer = setTimeout(() => {
-        const t = uploadTransfers.get(uploadId);
-        if (t && !t.completed) {
-          log.warn('文件上传超时，丢弃 uploadId:', uploadId);
-          abortUploadTransfer(uploadId, 'TIMEOUT', '上传超时').catch(() => {});
-        }
-      }, 5 * 60 * 1000);
-
-      uploadTransfers.set(uploadId, {
-        uploadId,
-        tempPath,
-        saveDir,
-        writeStream,
-        fileName,
-        mimeType,
-        category,
-        targetCategory: targetCategory ?? category,
-        conflictPolicy: effectivePolicy,
-        totalSize,
-        actualBytes: 0,
-        seq: 0,
-        lastProgressAt: 0,
-        integrityDigest,
-        hasher: integrityDigest ? createHash('sha256') : null,
-        resumable: resumable === true,
-        sidecarPath,
-        clientId,
-        sessionId,
-        timer,
-        completed: false,
-      });
-
-      // 写入流错误必须显式收尾，避免未处理的 'error' 事件导致进程崩溃
-      writeStream.on('error', (err) => {
-        log.error(`上传写入流错误 uploadId=${uploadId}:`, err);
-        void abortUploadTransfer(uploadId, uploadErrorCode(err), uploadErrorMessage(err, '写入临时文件失败'));
-      });
-    } catch (err: any) {
-      log.error('初始化上传失败:', err);
-      client?.send({
-        type: WSMessageType.RESP_UPLOAD_ERROR,
-        payload: { uploadId, code: 'INIT_ERROR', message: err.message || '初始化上传失败', clientId, sessionId },
-      });
-    } finally {
-      pendingUploadStarts.delete(uploadId);
-    }
+  client.on(WSMessageType.UPLOAD_START, (rawPayload: UploadStartPayload) => {
+    // 返回 Promise，保持测试与调用方可等待初始化完成
+    return beginUploadTransfer(rawPayload);
   });
 
   // --- V2 UPLOAD_CHUNK (binary frame): write chunk to temp file ---
@@ -1459,68 +1603,24 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
     return next;
   });
 
-  const processUploadChunkFrame = async (data: Buffer): Promise<void> => {
-    try {
-      const frame = decodeUploadChunkFrame(data);
-      const { transferId, seq, eof, data: chunkData } = frame;
-
-      const transfer = uploadTransfers.get(transferId);
-      if (!transfer || transfer.completed) {
-        // Unknown or completed transfer — discard
-        return;
-      }
-
-      // SEC: sequence validation — reject out-of-order chunks
-      if (seq !== transfer.seq) {
-        log.warn(`上传分块乱序: expected ${transfer.seq}, got ${seq},丢弃 uploadId: ${transferId}`);
-        return;
-      }
-
-      // SEC: per-chunk cap
-      if (transfer.actualBytes + chunkData.length > MAX_FILE_BYTES) {
-        log.warn(`文件上传超出上限，丢弃 uploadId: ${transferId}`);
-        await abortUploadTransfer(transferId, 'QUOTA_EXCEEDED', '文件过大');
-        return;
-      }
-
-      // Write chunk to temp file with backpressure handling
-      await writeUploadChunk(transfer, chunkData);
-      // 摘要只覆盖真正写入磁盘、且按序到达的字节
-      transfer.hasher?.update(chunkData);
-      transfer.actualBytes += chunkData.length;
-      transfer.seq++;
-
-      // PM5: reset timeout on each chunk
-      clearTimeout(transfer.timer);
-      transfer.timer = setTimeout(() => {
-        const t = uploadTransfers.get(transferId);
-        if (t && !t.completed) {
-          log.warn('文件上传超时，丢弃 uploadId:', transferId);
-          abortUploadTransfer(transferId, 'TIMEOUT', '上传超时').catch(() => {});
-        }
-      }, 5 * 60 * 1000);
-
-      // 进度只上报 Host 已确认写入的字节数（不是客户端已发送的字节数）
-      sendUploadProgress(transfer);
-
-      // EOF received — validate size consistency then finalize
-      if (eof) {
-        if (transfer.actualBytes !== transfer.totalSize) {
-          log.warn(`上传大小不匹配: ${transferId}, expected=${transfer.totalSize}, actual=${transfer.actualBytes}`);
-          await abortUploadTransfer(transferId, 'SIZE_MISMATCH', '上传文件大小与声明大小不一致');
-          return;
-        }
-        await uploadFinalize(transferId);
-      }
-    } catch (err: any) {
-      log.error('处理上传二进制帧失败:', err);
-    }
-  };
 
   // --- V2 UPLOAD_END: finalize streaming upload ---
   client.on(WSMessageType.UPLOAD_END, async (rawPayload: UploadEndPayload) => {
     const { uploadId } = rawPayload || {};
     if (!uploadId) return;
+    // UPLOAD_END 是 JSON 帧，分块是二进制帧，两者在 ws 上分属不同的回调路径：
+    // 分块被串到 chunkQueues 里异步落盘，而这里不排队。直接 finalize 会在
+    // 分块写完之前就比对大小（actual=0 → SIZE_MISMATCH），随后迟到的分块
+    // 又写进已销毁的流（ERR_STREAM_DESTROYED）。先等本上传的队列排空。
+    const queued = chunkQueues.get(uploadId);
+    if (queued) {
+      await queued.catch(() => {});
+    }
+    // UPLOAD_START 仍在初始化：登记完成后的 flushPendingChunks 负责收尾
+    if (pendingUploadStarts.has(uploadId)) {
+      pendingEnds.add(uploadId);
+      return;
+    }
     await uploadFinalize(uploadId);
   });
 
@@ -1737,6 +1837,8 @@ export function resetUploadTransfersForTests(): void {
   uploadTransfers.clear();
   pendingUploadStarts.clear();
   chunkQueues.clear();
+  pendingChunks.clear();
+  pendingEnds.clear();
   for (const paused of pausedUploads.values()) {
     clearTimeout(paused.timer);
   }
