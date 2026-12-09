@@ -99,6 +99,9 @@ export function buildTurnCredential(
 ): { username: string; credential: string } {
   const expirySeconds = Math.floor(expiresAtMs / 1000);
   const username = `${expirySeconds}:rb:${credentialScope(role, identity)}`;
+  // coturn 的 REST 凭证（use-auth-secret）在协议层规定用 HMAC-SHA1 计算
+  // password；换成 SHA-256 会让 coturn 校验失败。这不是可以自行升级的算法选择。
+  // codeql[js/weak-cryptographic-algorithm]
   const credential = createHmac('sha1', secret).update(username).digest('base64');
   return { username, credential };
 }

@@ -79,6 +79,8 @@ function buildTurnConfig(role = 'client') {
     const expiry = Math.floor(Date.now() / 1000) + ttl;
     // Host/Client 使用不同凭证，与生产 Server 按 role+identity 签发一致
     const username = `${expiry}:rb:${role}:${role}-${crypto.randomBytes(4).toString('hex')}`;
+    // coturn REST 凭证固定用 HMAC-SHA1，与服务端签发逻辑一致
+    // codeql[js/weak-cryptographic-algorithm]
     const password = crypto.createHmac('sha1', process.env.TURN_SHARED_SECRET)
       .update(username)
       .digest('base64');
