@@ -23,6 +23,7 @@ import { getRtcHealthSummary, getRtcMetrics } from './rtc/metrics';
 import { validateTurnConfiguration } from './rtc/ice-config';
 import { setupWebSocket } from './ws/handler';
 import { initClusterBus, closeClusterBus } from './cluster/cluster-bus';
+import { initHostOwnerStore, closeHostOwnerStore } from './cluster/host-owner';
 import { transferRegistry } from './ws/transfer-registry';
 import { startTicketCleaner } from './ws/tickets';
 import { CORS_OPTIONS, validateOrigin } from './utils/cors';
@@ -299,6 +300,8 @@ async function start() {
 
     // 跨实例控制面总线：未设置 RB_REDIS_URL 时保持单实例模式
     await initClusterBus();
+    // Host 归属表：让其他实例能区分「主机离线」与「主机在另一实例」
+    initHostOwnerStore();
 
     // 设置 WebSocket 处理
     setupWebSocket(app);
@@ -327,6 +330,7 @@ async function shutdown(signal: string): Promise<void> {
   app.log.info(`收到 ${signal} 信号，正在关闭...`);
   try {
     await app.close();
+    await closeHostOwnerStore();
     await closeClusterBus();
     closeDatabase();
     process.exit(0);
