@@ -43,6 +43,9 @@ function buildCredentials(urlsRaw, secret) {
   const ttl = Number(process.env.TURN_TTL_SECONDS) || DEFAULT_TTL_SECONDS;
   const expiry = Math.floor(Date.now() / 1000) + ttl;
   const username = `${expiry}:rb:client:xregion-${crypto.randomBytes(4).toString('hex')}`;
+  // coturn 的 REST 凭证（use-auth-secret）在协议层规定用 HMAC-SHA1；换成 SHA-256
+  // 会让 coturn 校验失败。与 apps/server/src/rtc/ice-config.ts 的实现保持一致。
+  // codeql[js/weak-cryptographic-algorithm]
   const credential = crypto.createHmac('sha1', secret).update(username).digest('base64');
   return { urls, username, credential };
 }
