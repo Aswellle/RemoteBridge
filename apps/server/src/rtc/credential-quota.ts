@@ -53,6 +53,19 @@ function cleanup(now: number): void {
   globalTimestamps = trimWindow(globalTimestamps, now - MINUTE_MS);
 }
 
+export interface TurnQuotaLimits {
+  maxPerIdentityPerHour: number;
+  maxGlobalPerMinute: number;
+}
+
+/** 当前生效的 TURN 凭证配额（供签发与运维概览共用）。 */
+export function getTurnQuotaLimits(env: NodeJS.ProcessEnv = process.env): TurnQuotaLimits {
+  return {
+    maxPerIdentityPerHour: positiveInt(env.TURN_CREDENTIAL_MAX_PER_HOUR, 30),
+    maxGlobalPerMinute: positiveInt(env.TURN_CREDENTIAL_GLOBAL_MAX_PER_MINUTE, 120),
+  };
+}
+
 export function checkTurnCredentialQuota(
   identity: string,
   options: QuotaOptions = {},
@@ -60,10 +73,9 @@ export function checkTurnCredentialQuota(
   env: NodeJS.ProcessEnv = process.env,
 ): QuotaDecision {
   cleanup(now);
-  const maxPerIdentity = options.maxPerIdentityPerHour
-    ?? positiveInt(env.TURN_CREDENTIAL_MAX_PER_HOUR, 30);
-  const maxGlobal = options.maxGlobalPerMinute
-    ?? positiveInt(env.TURN_CREDENTIAL_GLOBAL_MAX_PER_MINUTE, 120);
+  const limits = getTurnQuotaLimits(env);
+  const maxPerIdentity = options.maxPerIdentityPerHour ?? limits.maxPerIdentityPerHour;
+  const maxGlobal = options.maxGlobalPerMinute ?? limits.maxGlobalPerMinute;
 
   globalTimestamps = trimWindow(globalTimestamps, now - MINUTE_MS);
   if (globalTimestamps.length >= maxGlobal) {

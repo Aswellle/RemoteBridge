@@ -1,7 +1,6 @@
 // ===== 实例身份（P1-07: 多实例架构封口） =====
-import { randomUUID } from 'node:crypto';
-/** 实例唯一标识，启动时生成，用于多实例部署区分和客户端重连路由 */
-export const INSTANCE_ID = process.env.RB_INSTANCE_ID || randomUUID();
+import { INSTANCE_ID } from './instance';
+export { INSTANCE_ID };
 
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -19,6 +18,7 @@ import { messagesRoutes } from './routes/messages';
 import { securityLogsRoutes } from './routes/security-logs';
 import { proxyRoutes } from './routes/proxy';
 import { networkRoutes } from './routes/network';
+import { metricsRoutes } from './routes/metrics';
 import { getRtcHealthSummary, getRtcMetrics } from './rtc/metrics';
 import { validateTurnConfiguration } from './rtc/ice-config';
 import { setupWebSocket } from './ws/handler';
@@ -271,6 +271,9 @@ async function registerRoutes() {
 
   // 网络/ICE 配置（短时 TURN 凭证）
   await app.register(networkRoutes, { prefix: '/api/v1' });
+
+  // 运维概览指标
+  await app.register(metricsRoutes, { prefix: '/api/v1' });
 }
 
 // ===== 启动服务器 =====
