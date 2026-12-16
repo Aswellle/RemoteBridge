@@ -21,11 +21,59 @@ import { waitForDrainOrClose } from '../utils/http-drain';
 // 否则浏览器拦截代理下载/预览（curl/Node 不校验 CORS，API 级测试无感）
 import { corsHeadersFor } from '../utils/cors';
 import { resourceRegistry } from './resource-registry';
+import { lookupHostOwner, isLocalInstance } from '../cluster/host-owner';
 type ProxyRequest = FastifyRequest<{ Params: { sessionId: string }; Querystring: { filePath: string } }>;
 
 // Node 把重复头解析成数组；If-Range 只接受单个校验器，取第一个即可
 function singleHeader(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
+}
+
+/**
+ * 取本实例上的 Host socket；本地没有时用归属表区分「真离线」和「在别的实例」。
+ *
+ * 二进制文件帧只走本地 socket，所以 Host 在别的实例时这里无法完成传输。
+ * 关键是把原因说清楚：之前统一返回 HOST_OFFLINE，会让人误以为主机掉线，
+ * 实际是多实例部署缺少粘性路由。
+ */
+async function resolveHostSocketOrReply(
+  hostId: string,
+): Promise<{ ws: WebSocket } | { error: 'offline' | 'other-instance' | 'unknown' }> {
+  const ws = getHostSocket(hostId);
+  if (ws && ws.readyState === WebSocket.OPEN) return { ws };
+
+  const owner = await lookupHostOwner(hostId);
+  if (owner && !isLocalInstance(owner)) return { error: 'other-instance' };
+  // 归属未知（条目过期/Redis 不可用）时按离线处理，但用独立错误码区分
+  return { error: owner ? 'offline' : 'unknown' };
+}
+
+/** 把 Host 不可达的原因写成统一的 HTTP 错误响应。 */
+function sendHostUnavailable(
+  reply: FastifyReply,
+  error: 'offline' | 'other-instance' | 'unknown',
+): void {
+  if (error === 'other-instance') {
+    reply.code(503).send({
+      success: false,
+      data: null,
+      error: {
+        code: 'HOST_ON_OTHER_INSTANCE',
+        message: '目标主机连接在另一个实例上；多实例部署需要粘性路由才能传输文件',
+      },
+      timestamp: Date.now(),
+    });
+    return;
+  }
+  reply.code(502).send({
+    success: false,
+    data: null,
+    error: {
+      code: 'HOST_OFFLINE',
+      message: error === 'offline' ? '目标主机不在线' : '目标主机归属未知',
+    },
+    timestamp: Date.now(),
+  });
 }
 
 // ===== Range 头解析（PR-04: 严格 Range 语义） =====
@@ -336,17 +384,14 @@ async function proxyFileRequest(
   const sessionRow = await validateSession(sessionId, reply);
   if (!sessionRow) return;
 
-  // 5. 查找 Host WebSocket
+  // 5. 查找 Host WebSocket（区分离线与「在另一实例」）
   const { hostId } = sessionRow;
-  const hostWs = getHostSocket(hostId);
-  if (!hostWs) {
-    return reply.code(502).send({
-      success: false,
-      data: null,
-      error: { code: 'HOST_OFFLINE', message: '目标主机不在线' },
-      timestamp: Date.now(),
-    });
+  const resolved = await resolveHostSocketOrReply(hostId);
+  if ('error' in resolved) {
+    sendHostUnavailable(reply, resolved.error);
+    return;
   }
+  const hostWs = resolved.ws;
 
   // 6. 注册等待（必须先于发送，避免响应先到）→ 向 Host 发送 CMD_REQUEST_*
   const isDownload = mode === 'download';
@@ -480,10 +525,12 @@ export async function proxyRoutes(fastify: FastifyInstance): Promise<void> {
         return reply.code(404).send({ success: false, data: null, error: { code: 'RESOURCE_NOT_FOUND', message: '资源不存在或已过期' }, timestamp: Date.now() });
       }
 
-      const hostWs = getHostSocket(grant.hostId);
-      if (!hostWs) {
-        return reply.code(502).send({ success: false, data: null, error: { code: 'HOST_OFFLINE', message: '目标主机不在线' }, timestamp: Date.now() });
+      const resolvedGrantHost = await resolveHostSocketOrReply(grant.hostId);
+      if ('error' in resolvedGrantHost) {
+        sendHostUnavailable(reply, resolvedGrantHost.error);
+        return;
       }
+      const hostWs = resolvedGrantHost.ws;
       const requestId = randomUUID();
       const isDownload = grant.mode === 'download';
       const respPromise = waitForHostResponse(requestId,
