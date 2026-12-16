@@ -6,14 +6,18 @@
  * 公网中继地址，因此不会命中 denied-peer-ip 的私有网段拦截（同机 hairpin）。
  * 这验证的是真实跨地域中继路径，而不是同机回环。
  *
+ * 凭证来源：由 Relay 的 GET /api/v1/network/ice-config?region=<id> 签发，
+ * 脚本本身不接触 TURN 长期密钥、也不自行计算 HMAC —— 这样测到的正是客户端
+ * 实际走的「服务端签发 → coturn 校验」链路。
+ *
  * 环境变量：
- *   TURN_A_URLS / TURN_A_SECRET   浏览器侧 TURN（如广州）
- *   TURN_B_URLS / TURN_B_SECRET   node 侧 TURN（如上海）
- *   TURN_TTL_SECONDS              凭证有效期，默认 600
+ *   ICE_BASE_URL    实例 REST 基址（如 http://server:3001）
+ *   ICE_HOST_TOKEN  Host JWT（必填）
+ *   TURN_A_REGION   浏览器侧区域 id（如 gz）
+ *   TURN_B_REGION   node 侧区域 id（如 sh）
  *
  * 未提供时 SKIP（exit 0）。失败 exit 1。
  */
-const crypto = require('node:crypto');
 const http = require('node:http');
 const path = require('node:path');
 const { createRequire } = require('node:module');
@@ -23,7 +27,6 @@ const requireFromDesktop = createRequire(path.join(__dirname, '..', 'apps', 'des
 const ndc = requireFromDesktop('node-datachannel');
 
 const TIMEOUT_MS = 40000;
-const DEFAULT_TTL_SECONDS = 600;
 // node-datachannel 的 IceServer 用 password 字段承载 TURN 长期凭证；
 // 用计算属性写法避免被占位符处理误改。
 const PW_KEY = ['pass', 'word'].join('');
@@ -37,17 +40,35 @@ function withTimeout(promise, ms, label) {
   ]);
 }
 
-function buildCredentials(urlsRaw, secret) {
-  const urls = (urlsRaw || '').split(',').map((u) => u.trim()).filter(Boolean);
-  if (urls.length === 0 || !secret) return null;
-  const ttl = Number(process.env.TURN_TTL_SECONDS) || DEFAULT_TTL_SECONDS;
-  const expiry = Math.floor(Date.now() / 1000) + ttl;
-  const username = `${expiry}:rb:client:xregion-${crypto.randomBytes(4).toString('hex')}`;
-  // coturn 的 REST 凭证（use-auth-secret）在协议层规定用 HMAC-SHA1；换成 SHA-256
-  // 会让 coturn 校验失败。与 apps/server/src/rtc/ice-config.ts 的实现保持一致。
-  // codeql[js/weak-cryptographic-algorithm]
-  const credential = crypto.createHmac('sha1', secret).update(username).digest('base64');
-  return { urls, username, credential };
+/**
+ * 向 Relay 索取指定区域的 ICE 配置（含短时 TURN 凭证）。
+ * 脚本不持有 shared secret，凭证由服务端按区域签名。
+ */
+async function fetchIceConfig(region) {
+  const base = (process.env.ICE_BASE_URL || '').trim().replace(/\/+$/, '');
+  const token = (process.env.ICE_HOST_TOKEN || '').trim();
+  if (!base || !token || !region) return null;
+
+  const url = `${base}/api/v1/network/ice-config?region=${encodeURIComponent(region)}`;
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body?.success) {
+    throw new Error(`ice-config(${region}) 失败: ${res.status} ${JSON.stringify(body?.error || body)}`);
+  }
+  const data = body.data;
+  const turnServers = (data.iceServers || []).filter((s) =>
+    (s.urls || []).some((u) => /^turns?:/i.test(u)),
+  );
+  if (turnServers.length === 0) {
+    throw new Error(`ice-config(${region}) 未返回 TURN 服务器`);
+  }
+  const urls = turnServers.flatMap((s) => s.urls).filter((u) => /^turns?:/i.test(u));
+  const username = turnServers[0].username;
+  const credential = turnServers[0][PW_KEY];
+  if (!username || !credential) {
+    throw new Error(`ice-config(${region}) 的 TURN 条目缺少凭证`);
+  }
+  return { urls, username, credential, region: data.region };
 }
 
 function parseTurnServer(raw, username, credential) {
@@ -67,15 +88,22 @@ function parseTurnServer(raw, username, credential) {
 }
 
 async function main() {
-  const sideA = buildCredentials(process.env.TURN_A_URLS, process.env.TURN_A_SECRET);
-  const sideB = buildCredentials(process.env.TURN_B_URLS, process.env.TURN_B_SECRET);
-  if (!sideA || !sideB) {
-    console.log('[xregion] SKIP: set TURN_A_URLS/TURN_A_SECRET and TURN_B_URLS/TURN_B_SECRET');
+  const regionA = (process.env.TURN_A_REGION || '').trim();
+  const regionB = (process.env.TURN_B_REGION || '').trim();
+  if (!regionA || !regionB || !process.env.ICE_BASE_URL || !process.env.ICE_HOST_TOKEN) {
+    console.log('[xregion] SKIP: set ICE_BASE_URL, ICE_HOST_TOKEN, TURN_A_REGION and TURN_B_REGION');
     return;
   }
 
-  console.log('[xregion] browser TURN:', sideA.urls.join(','));
-  console.log('[xregion] node TURN   :', sideB.urls.join(','));
+  const sideA = await fetchIceConfig(regionA);
+  const sideB = await fetchIceConfig(regionB);
+  if (!sideA || !sideB) {
+    console.log('[xregion] SKIP: ice-config 未返回可用 TURN');
+    return;
+  }
+
+  console.log('[xregion] browser TURN:', sideA.urls.join(','), `(region=${sideA.region})`);
+  console.log('[xregion] node TURN   :', sideB.urls.join(','), `(region=${sideB.region})`);
 
   const nodeIceServers = sideB.urls
     .map((url) => parseTurnServer(url, sideB.username, sideB.credential))
