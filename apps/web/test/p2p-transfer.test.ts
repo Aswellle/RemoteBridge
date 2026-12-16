@@ -327,11 +327,11 @@ describe('P2pTransferClient', () => {
 
 describe('P2P chunk size configuration (web)', () => {
   it('uses the default, clamps configured values and respects the channel limit', () => {
-    expect(configuredP2pChunkSize({} as NodeJS.ProcessEnv)).toBe(256 * 1024);
-    expect(configuredP2pChunkSize({ NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE: '1024' } as NodeJS.ProcessEnv)).toBe(16 * 1024);
-    expect(configuredP2pChunkSize({ NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE: String(64 * 1024 * 1024) } as NodeJS.ProcessEnv)).toBe(1024 * 1024);
+    expect(configuredP2pChunkSize({} as unknown as NodeJS.ProcessEnv)).toBe(256 * 1024);
+    expect(configuredP2pChunkSize({ NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE: '1024' } as unknown as NodeJS.ProcessEnv)).toBe(16 * 1024);
+    expect(configuredP2pChunkSize({ NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE: String(64 * 1024 * 1024) } as unknown as NodeJS.ProcessEnv)).toBe(1024 * 1024);
 
-    expect(resolveP2pChunkSize(65536, {} as NodeJS.ProcessEnv)).toBe(65536 - 2048);
-    expect(resolveP2pChunkSize(65536, { NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE: String(32 * 1024) } as NodeJS.ProcessEnv)).toBe(32 * 1024);
+    expect(resolveP2pChunkSize(65536, {} as unknown as NodeJS.ProcessEnv)).toBe(65536 - 2048);
+    expect(resolveP2pChunkSize(65536, { NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE: String(32 * 1024) } as unknown as NodeJS.ProcessEnv)).toBe(32 * 1024);
   });
 });

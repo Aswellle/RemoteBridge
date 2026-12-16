@@ -299,13 +299,13 @@ describe('P2pTransferManager', () => {
 
 describe('P2P chunk size configuration', () => {
   it('uses the default, clamps configured values and respects the channel limit', () => {
-    expect(configuredP2pChunkSize({} as NodeJS.ProcessEnv)).toBe(256 * 1024);
-    expect(configuredP2pChunkSize({ RB_P2P_CHUNK_SIZE: '1024' } as NodeJS.ProcessEnv)).toBe(16 * 1024);
-    expect(configuredP2pChunkSize({ RB_P2P_CHUNK_SIZE: String(64 * 1024 * 1024) } as NodeJS.ProcessEnv)).toBe(1024 * 1024);
-    expect(configuredP2pChunkSize({ RB_P2P_CHUNK_SIZE: 'not-a-number' } as NodeJS.ProcessEnv)).toBe(256 * 1024);
+    expect(configuredP2pChunkSize({} as unknown as NodeJS.ProcessEnv)).toBe(256 * 1024);
+    expect(configuredP2pChunkSize({ RB_P2P_CHUNK_SIZE: '1024' } as unknown as NodeJS.ProcessEnv)).toBe(16 * 1024);
+    expect(configuredP2pChunkSize({ RB_P2P_CHUNK_SIZE: String(64 * 1024 * 1024) } as unknown as NodeJS.ProcessEnv)).toBe(1024 * 1024);
+    expect(configuredP2pChunkSize({ RB_P2P_CHUNK_SIZE: 'not-a-number' } as unknown as NodeJS.ProcessEnv)).toBe(256 * 1024);
 
-    expect(resolveP2pChunkSize(262144, {} as NodeJS.ProcessEnv)).toBe(262144 - 2048);
-    expect(resolveP2pChunkSize(65536, { RB_P2P_CHUNK_SIZE: String(512 * 1024) } as NodeJS.ProcessEnv)).toBe(65536 - 2048);
-    expect(resolveP2pChunkSize(65536, { RB_P2P_CHUNK_SIZE: String(32 * 1024) } as NodeJS.ProcessEnv)).toBe(32 * 1024);
+    expect(resolveP2pChunkSize(262144, {} as unknown as NodeJS.ProcessEnv)).toBe(262144 - 2048);
+    expect(resolveP2pChunkSize(65536, { RB_P2P_CHUNK_SIZE: String(512 * 1024) } as unknown as NodeJS.ProcessEnv)).toBe(65536 - 2048);
+    expect(resolveP2pChunkSize(65536, { RB_P2P_CHUNK_SIZE: String(32 * 1024) } as unknown as NodeJS.ProcessEnv)).toBe(32 * 1024);
   });
 });
