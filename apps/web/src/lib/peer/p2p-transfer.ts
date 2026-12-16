@@ -26,7 +26,25 @@ const DEFAULT_IDLE_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
 const DEFAULT_MAX_WRITE_QUEUE_BYTES = 8 * 1024 * 1024;
 const CHUNK_SIZE = 256 * 1024;
+const MIN_CHUNK_SIZE = 16 * 1024;
+const MAX_CONFIGURED_CHUNK_SIZE = 1024 * 1024;
 const FRAME_HEADROOM = 2048;
+
+/** 解析 P2P chunk 大小配置：NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE（字节，钳制 16 KiB–1 MiB）。 */
+export function configuredP2pChunkSize(env: NodeJS.ProcessEnv = process.env): number {
+  const parsed = Number(env.NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE);
+  if (!Number.isFinite(parsed) || parsed <= 0) return CHUNK_SIZE;
+  return Math.min(MAX_CONFIGURED_CHUNK_SIZE, Math.max(MIN_CHUNK_SIZE, Math.floor(parsed)));
+}
+
+/** 实际 chunk 大小：不超过 DataChannel 单帧上限（扣除帧头）。 */
+export function resolveP2pChunkSize(
+  maxMessageSize: number,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const maxPayload = maxMessageSize - FRAME_HEADROOM;
+  return Math.max(1024, Math.min(configuredP2pChunkSize(env), maxPayload));
+}
 
 export interface P2pProgressInfo {
   transferId: string;
@@ -438,10 +456,7 @@ export class P2pTransferClient {
       }
       phase = 'streaming';
 
-      const chunkSize = Math.max(
-        1024,
-        Math.min(CHUNK_SIZE, (this.options.maxMessageSize ?? 64 * 1024) - FRAME_HEADROOM),
-      );
+      const chunkSize = resolveP2pChunkSize(this.options.maxMessageSize ?? 64 * 1024);
       let offset = 0;
       let seq = 0;
       while (offset < params.file.size) {

@@ -41,6 +41,8 @@ export class WebRtcDataChannelTransport extends BaseTransferTransport {
   private readonly closeChannel: boolean;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
+  /** 观测到的最大缓冲字节数（诊断/调优用，不记录内容） */
+  private bufferedAmountMaxObserved = 0;
 
   private readonly handleMessage = (msg: string | ArrayBuffer | Uint8Array): void => {
     if (typeof msg === 'string') return; // P2P 只承载二进制帧
@@ -92,13 +94,23 @@ export class WebRtcDataChannelTransport extends BaseTransferTransport {
     return this.channel.bufferedAmount();
   }
 
+  getBufferedAmountMaxObserved(): number {
+    return this.bufferedAmountMaxObserved;
+  }
+
+  private sampleBufferedAmount(): number {
+    const amount = this.channel.bufferedAmount();
+    if (amount > this.bufferedAmountMaxObserved) this.bufferedAmountMaxObserved = amount;
+    return amount;
+  }
+
   async waitForCapacity(_requiredBytes: number, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) {
       throw new TransferTransportError('aborted', '等待发送容量已中止');
     }
     const startedAt = this.now();
 
-    while (this.channel.bufferedAmount() > this.highWater) {
+    while (this.sampleBufferedAmount() > this.highWater) {
       if (signal?.aborted) {
         throw new TransferTransportError('aborted', '等待发送容量已中止');
       }
@@ -130,6 +142,7 @@ export class WebRtcDataChannelTransport extends BaseTransferTransport {
     if (!this.channel.sendMessageBinary(frame)) {
       throw new TransferTransportError('closed', 'DataChannel 发送失败');
     }
+    this.sampleBufferedAmount();
   }
 
   protected onCloseTransport(): void {

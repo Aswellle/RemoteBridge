@@ -122,4 +122,18 @@ describe('DataChannelTransport (web)', () => {
     expect(channel.closeCalls).toBe(0);
     expect(channel.listenerCount('message')).toBe(0);
   });
+
+  it('tracks the maximum observed buffered amount', async () => {
+    const channel = new FakeRTCDataChannel();
+    const transport = new DataChannelTransport(asChannel(channel), { sessionId: 's1' });
+    expect(transport.getBufferedAmountMaxObserved()).toBe(0);
+
+    channel.bufferedAmount = 2048;
+    await transport.sendFrame(new Uint8Array([1, 2]));
+    expect(transport.getBufferedAmountMaxObserved()).toBe(2048);
+
+    channel.bufferedAmount = 0;
+    await transport.sendFrame(new Uint8Array([3]));
+    expect(transport.getBufferedAmountMaxObserved()).toBe(2048);
+  });
 });

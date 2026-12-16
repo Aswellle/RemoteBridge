@@ -70,4 +70,30 @@ describe('download sink', () => {
     });
     await expect(createDownloadSink({ fileName: 'c.bin' })).rejects.toMatchObject({ name: 'AbortError' });
   });
+
+  it('streams many chunks through the file-system sink without retaining them', async () => {
+    const writeSizes: number[] = [];
+    const writable = {
+      write: vi.fn(async (chunk: Uint8Array) => { writeSizes.push(chunk.byteLength); }),
+      close: vi.fn(async () => {}),
+      abort: vi.fn(async () => {}),
+      truncate: vi.fn(async () => {}),
+      seek: vi.fn(async () => {}),
+    };
+    (window as any).showSaveFilePicker = vi.fn(async () => ({
+      createWritable: async () => writable,
+    }));
+
+    const sink = await createDownloadSink({ fileName: 'stream.bin' });
+    expect(sink.kind).toBe('file-system');
+    for (let i = 0; i < 1000; i += 1) {
+      await sink.write(new Uint8Array(1024));
+    }
+    expect(writeSizes).toHaveLength(1000);
+    expect(sink.bytesWritten).toBe(1000 * 1024);
+    // 流式 sink 不持有已写 chunk 的引用
+    expect('chunks' in sink).toBe(false);
+    await sink.finish();
+    expect(writable.close).toHaveBeenCalledTimes(1);
+  });
 });
