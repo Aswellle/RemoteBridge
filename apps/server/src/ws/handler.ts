@@ -10,6 +10,7 @@ import {
   WSMessage,
   WSMessageType,
   validateMessage,
+  decodeUploadChunkFrame,
   type RtcSignalPayload,
   type RtcStatsPayload,
 } from '@remotebridge/shared';
@@ -45,6 +46,7 @@ import { MessageTokenBucket } from './message-rate-limit';
 import { handleRtcSignal } from './rtc-signaling';
 import { recordRtcStats } from '../rtc/metrics';
 import { installClusterRouter } from '../cluster/cluster-router';
+import { claimHostOwner, releaseHostOwner } from '../cluster/host-owner';
 
 // ===== 每连接消息写入限速（固定窗口） =====
 // 认证后的连接可高频灌 32KB 消息：90 天保留期内 messages 表无界增长，
@@ -119,6 +121,8 @@ export function setupWebSocket(app: FastifyInstance): void {
         app.log.warn(`Host ${hostId} 心跳超时，关闭连接`);
         ws.close(4000, 'Heartbeat timeout');
       } else {
+        // 顺带续期归属表，避免长时间在线的 Host 因 TTL 过期被判为未知归属
+        void claimHostOwner(hostId);
         sendWSMessage(ws, { type: WSMessageType.PING, timestamp: now });
       }
     });
@@ -239,6 +243,8 @@ export function setupWebSocket(app: FastifyInstance): void {
     // 注册到房间管理（meta.id = payload.sub 或 ticketData.clientId，两条路径均已填充）
     if (type === 'host') {
       registerHost(meta.id, socket);
+      // 记录归属，供其他实例判断该 Host 是否落在本实例；失败只降级为未知归属
+      void claimHostOwner(meta.id);
       if (previousSocket && previousSocket !== socket) {
         previousSocket.close(4002, 'Replaced by new connection');
       }
@@ -296,9 +302,9 @@ export function setupWebSocket(app: FastifyInstance): void {
         } else {
           // Client → Relay → Host: V2 upload binary chunk forwarding
           // 直接以 binary 帧原样转发给 Host，Host 端 onBinary 处理器解码
-          const sent = relayBinaryToHost(data as Buffer, meta.id);
-          if (!sent) {
-            app.log.warn('转发上传二进制帧失败：Host 不在线');
+          const result = relayBinaryToHost(data as Buffer, meta.id);
+          if (!result.ok) {
+            notifyUploadRelayFailure(socket, meta, data as Buffer, result.reason, app);
           }
         }
         return;
@@ -336,6 +342,7 @@ export function setupWebSocket(app: FastifyInstance): void {
             return;
           }
           app.log.info(`Host ${meta.id} 已断开 (${code}: ${reason})`);
+          void releaseHostOwner(meta.id);
           resourceRegistry.invalidateHost(meta.id);
           rejectPendingRequestsForHost(meta.id);
           // 正在经隧道回传的下载立即失败，客户端不必等到空闲超时
@@ -393,6 +400,51 @@ export function setupWebSocket(app: FastifyInstance): void {
     forEachHost((_hostId, ws) => ws.close(1001, 'Server shutting down'));
     forEachClient((_clientId, ws) => ws.close(1001, 'Server shutting down'));
     clearAll();
+  });
+}
+
+// ===== 上传二进制帧转发失败的通知 =====
+/**
+ * 二进制帧无法转发给 Host 时，把原因回传给 Client。
+ *
+ * 多实例部署下 Host 可能落在另一实例，此时二进制帧不能跨实例转发（文件字节
+ * 不进 Redis）。如果不回传原因，客户端会一直等到上传超时；这里发一条
+ * RESP_UPLOAD_ERROR，让前端立即停止并把传输标为失败。
+ */
+function notifyUploadRelayFailure(
+  socket: WebSocket,
+  meta: ConnectionMeta,
+  frame: Buffer,
+  reason: 'no-session' | 'host-offline' | 'backpressure',
+  app: FastifyInstance,
+): void {
+  // backpressure 已由 relayBinaryToHost 关闭连接（4009），无需再发消息
+  if (reason === 'backpressure') return;
+
+  let uploadId = '';
+  try {
+    uploadId = decodeUploadChunkFrame(frame).transferId;
+  } catch {
+    // 帧本身无法解析时仍尝试通知，只是缺少 uploadId
+  }
+
+  const message = reason === 'no-session'
+    ? '会话已失效，上传已中断'
+    : '目标主机不在当前实例上，上传已中断（多实例部署需要粘性路由）';
+  app.log.warn(
+    { clientId: meta.id, uploadId, reason },
+    '上传二进制帧无法转发给 Host，已通知 Client 中断',
+  );
+  sendWSMessage(socket, {
+    type: WSMessageType.RESP_UPLOAD_ERROR,
+    payload: {
+      uploadId,
+      code: reason === 'no-session' ? 'SESSION_INVALID' : 'HOST_UNAVAILABLE',
+      message,
+      clientId: meta.id,
+      sessionId: meta.sessionId,
+    },
+    timestamp: Date.now(),
   });
 }
 

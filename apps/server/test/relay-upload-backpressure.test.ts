@@ -39,7 +39,7 @@ describe('relayBinaryToHost — upload backpressure', () => {
   it('forwards binary frames while the host buffer is below the limit', () => {
     state.hostSocket.bufferedAmount = LIMIT;
 
-    expect(relayBinaryToHost(Buffer.from('chunk'), 'c1')).toBe(true);
+    expect(relayBinaryToHost(Buffer.from('chunk'), 'c1')).toEqual({ ok: true });
     expect(state.hostSocket.send).toHaveBeenCalledTimes(1);
     expect(state.clientSocket.close).not.toHaveBeenCalled();
   });
@@ -47,15 +47,30 @@ describe('relayBinaryToHost — upload backpressure', () => {
   it('closes the client instead of growing the host buffer without bound', () => {
     state.hostSocket.bufferedAmount = LIMIT + 1;
 
-    expect(relayBinaryToHost(Buffer.from('chunk'), 'c1')).toBe(false);
+    expect(relayBinaryToHost(Buffer.from('chunk'), 'c1')).toEqual({ ok: false, reason: 'backpressure' });
     expect(state.hostSocket.send).not.toHaveBeenCalled();
     expect(state.clientSocket.close).toHaveBeenCalledWith(4009, 'Upload backpressure limit exceeded');
   });
 
-  it('does not close anything when the client is not bound to a host', () => {
+  it('reports no-session when the client is not bound to a host', () => {
     state.hostId = null;
 
-    expect(relayBinaryToHost(Buffer.from('chunk'), 'c1')).toBe(false);
+    expect(relayBinaryToHost(Buffer.from('chunk'), 'c1')).toEqual({ ok: false, reason: 'no-session' });
     expect(state.clientSocket.close).not.toHaveBeenCalled();
+  });
+
+  it('reports host-offline when the host has no local socket', () => {
+    // 多实例场景：Host 落在另一实例，本实例没有它的 socket
+    state.hostSocket = null;
+
+    expect(relayBinaryToHost(Buffer.from('chunk'), 'c1')).toEqual({ ok: false, reason: 'host-offline' });
+    expect(state.clientSocket.close).not.toHaveBeenCalled();
+  });
+
+  it('treats a closing host socket as offline', () => {
+    state.hostSocket.readyState = 2; // CLOSING
+
+    expect(relayBinaryToHost(Buffer.from('chunk'), 'c1')).toEqual({ ok: false, reason: 'host-offline' });
+    expect(state.hostSocket.send).not.toHaveBeenCalled();
   });
 });
