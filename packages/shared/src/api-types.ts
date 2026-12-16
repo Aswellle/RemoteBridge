@@ -183,4 +183,6 @@ export interface IceConfigData {
   turnEnabled: boolean;
   /** 凭证 TTL（秒），无 TURN 时为 0 */
   ttlSeconds: number;
+  /** 多地区 TURN 选中的区域 id（仅配置 TURN_REGIONS 时返回） */
+  region?: string;
 }

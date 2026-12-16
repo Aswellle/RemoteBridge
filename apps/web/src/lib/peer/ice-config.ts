@@ -129,7 +129,9 @@ export async function fetchBrowserIceConfig(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
-    const response = await fetchImpl(`${apiBase.replace(/\/$/, '')}/network/ice-config`, {
+    const region = process.env.NEXT_PUBLIC_RTC_TURN_REGION?.trim();
+    const url = `${apiBase.replace(/\/$/, '')}/network/ice-config${region ? `?region=${encodeURIComponent(region)}` : ''}`;
+    const response = await fetchImpl(url, {
       credentials: 'include',
       signal: controller.signal,
     });

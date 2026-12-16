@@ -5,6 +5,8 @@ import {
   buildTurnCredential,
   getIceConfigOptions,
   isTurnConfigured,
+  parseTurnRegions,
+  resolveTurnConfig,
   sanitizeIceUrls,
   validateTurnConfiguration,
   type IceConfigOptions,
@@ -202,5 +204,96 @@ describe('server ICE config', () => {
     expect(metrics.connections.turnSharePct).toBe(33.3);
     expect(metrics.connections.failurePct).toBe(33.3);
     expect(metrics.connections.fallbackReasons['DataChannel 已关闭']).toBe(1);
+  });
+});
+
+describe('multi-region TURN configuration', () => {
+  const REGION_A_SECRET = 'a'.repeat(48);
+  const REGION_B_SECRET = 'b'.repeat(48);
+
+  function regionOptions(overrides: Partial<IceConfigOptions> = {}): IceConfigOptions {
+    return options({
+      turnUrls: [],
+      turnSecret: null,
+      turnRegions: [
+        { id: 'cn', urls: ['turn:cn.turn.example.test:3478?transport=udp'], secret: REGION_A_SECRET },
+        { id: 'us', urls: ['turn:us.turn.example.test:3478?transport=udp'], secret: REGION_B_SECRET },
+      ],
+      defaultRegion: 'cn',
+      ...overrides,
+    });
+  }
+
+  it('parses TURN_REGIONS and rejects malformed entries', () => {
+    const valid = parseTurnRegions(JSON.stringify([
+      { id: 'CN', urls: 'turn:cn.example.test:3478?transport=udp, turns:cn.example.test:5349?transport=tcp', sharedSecret: REGION_A_SECRET },
+    ]));
+    expect(valid.error).toBeNull();
+    expect(valid.regions).toEqual([{
+      id: 'cn',
+      urls: ['turn:cn.example.test:3478?transport=udp', 'turns:cn.example.test:5349?transport=tcp'],
+      secret: REGION_A_SECRET,
+    }]);
+    expect(parseTurnRegions(undefined)).toEqual({ regions: [], error: null });
+    expect(parseTurnRegions('not-json').error).toBeTruthy();
+    expect(parseTurnRegions('[]').error).toBeTruthy();
+    expect(parseTurnRegions(JSON.stringify([{ id: 'bad id', urls: ['turn:a:3478'], sharedSecret: REGION_A_SECRET }])).error).toBeTruthy();
+    expect(parseTurnRegions(JSON.stringify([
+      { id: 'cn', urls: ['turn:a:3478'], sharedSecret: REGION_A_SECRET },
+      { id: 'cn', urls: ['turn:b:3478'], sharedSecret: REGION_B_SECRET },
+    ])).error).toBeTruthy();
+    expect(parseTurnRegions(JSON.stringify([{ id: 'cn', urls: ['stun:a:3478'], sharedSecret: REGION_A_SECRET }])).error).toBeTruthy();
+    expect(parseTurnRegions(JSON.stringify([{ id: 'cn', urls: ['turn:a:3478'], sharedSecret: 'short' }])).error).toBeTruthy();
+  });
+
+  it('reads region options from the environment', () => {
+    const opts = getIceConfigOptions({
+      ICE_STUN_URLS: 'stun:stun.example.test:3478',
+      TURN_REGIONS: JSON.stringify([
+        { id: 'cn', urls: ['turn:cn.example.test:3478'], sharedSecret: REGION_A_SECRET },
+        { id: 'us', urls: ['turn:us.example.test:3478'], sharedSecret: REGION_B_SECRET },
+      ]),
+      TURN_DEFAULT_REGION: 'US',
+    } as NodeJS.ProcessEnv);
+    expect(opts.turnRegions).toHaveLength(2);
+    expect(opts.turnRegionsError).toBeNull();
+    expect(opts.defaultRegion).toBe('us');
+    expect(isTurnConfigured(opts)).toBe(true);
+    expect(isTurnConfigured(opts, 'us')).toBe(true);
+  });
+
+  it('selects the requested region and falls back to the default region', () => {
+    const opts = regionOptions();
+    expect(resolveTurnConfig(opts, 'US')).toMatchObject({ region: 'us' });
+    expect(resolveTurnConfig(opts, 'unknown')).toMatchObject({ region: 'cn' });
+
+    const requested = buildIceConfig({ role: 'client', identity: 'c1', options: opts, region: 'us' });
+    expect(requested.ok).toBe(true);
+    if (!requested.ok) return;
+    expect(requested.data.region).toBe('us');
+    expect(requested.data.turnEnabled).toBe(true);
+    const turn = requested.data.iceServers.find((server) => server.username);
+    expect(turn?.urls).toEqual(['turn:us.turn.example.test:3478?transport=udp']);
+    const expected = createHmac('sha1', REGION_B_SECRET).update(turn!.username!).digest('base64');
+    expect(turn?.credential).toBe(expected);
+
+    const fallback = buildIceConfig({ role: 'client', identity: 'c1', options: opts, region: 'unknown' });
+    expect(fallback.ok).toBe(true);
+    if (!fallback.ok) return;
+    expect(fallback.data.region).toBe('cn');
+    expect(fallback.data.iceServers.find((server) => server.username)?.urls)
+      .toEqual(['turn:cn.turn.example.test:3478?transport=udp']);
+  });
+
+  it('fails closed when TURN_REGIONS is invalid and rejects bad defaults in production', () => {
+    const broken = options({ turnRegions: [], turnRegionsError: 'TURN_REGIONS 不是合法 JSON' });
+    const result = buildIceConfig({ role: 'host', identity: 'h1', options: broken });
+    expect(result).toMatchObject({ ok: false, code: 'ICE_CONFIG_UNAVAILABLE' });
+    expect(isTurnConfigured(broken)).toBe(false);
+
+    const opts = regionOptions({ defaultRegion: 'missing' });
+    expect(() => validateTurnConfiguration(opts, 'production')).toThrow(/TURN_DEFAULT_REGION/);
+    expect(() => validateTurnConfiguration(regionOptions(), 'production')).not.toThrow();
+    expect(() => validateTurnConfiguration(broken, 'production')).toThrow(/TURN 配置无效/);
   });
 });

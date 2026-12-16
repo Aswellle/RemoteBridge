@@ -107,4 +107,21 @@ describe('web ICE config', () => {
       vi.fn(async () => response({ success: false }, 503)) as any,
     )).rejects.toThrow('HTTP 503');
   });
+
+  it('sends the configured TURN region when NEXT_PUBLIC_RTC_TURN_REGION is set', async () => {
+    process.env.NEXT_PUBLIC_RTC_TURN_REGION = 'cn';
+    try {
+      const fetchMock = vi.fn(async () => response({
+        success: true,
+        data: { iceServers: [], expiresAt: 0, policy: 'all', turnEnabled: false, ttlSeconds: 0 },
+      }));
+      await fetchBrowserIceConfig('http://relay/api/v1', fetchMock as any);
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://relay/api/v1/network/ice-config?region=cn',
+        expect.anything(),
+      );
+    } finally {
+      delete process.env.NEXT_PUBLIC_RTC_TURN_REGION;
+    }
+  });
 });

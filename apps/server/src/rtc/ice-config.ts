@@ -24,6 +24,30 @@ export interface IceConfigOptions {
   /** 服务端强制策略；请求只能收紧到 relay，不能放松 */
   policy: IcePolicy;
   ttlSeconds: number;
+  /** 多地区 TURN 配置（TURN_REGIONS）；配置后优先于 turnUrls/turnSecret */
+  turnRegions?: TurnRegion[];
+  /** TURN_REGIONS 解析错误；非空时 TURN 不可用（fail closed） */
+  turnRegionsError?: string | null;
+  /** 默认区域 id（TURN_DEFAULT_REGION） */
+  defaultRegion?: string | null;
+}
+
+export interface TurnRegion {
+  id: string;
+  urls: string[];
+  secret: string;
+}
+
+export interface TurnRegionParseResult {
+  regions: TurnRegion[];
+  error: string | null;
+}
+
+export interface ResolvedTurnConfig {
+  /** 选中的区域 id；未配置多地区时为 null */
+  region: string | null;
+  urls: string[];
+  secret: string | null;
 }
 
 export type IceConfigResult =
@@ -32,6 +56,7 @@ export type IceConfigResult =
 
 const STUN_URL = /^stuns?:[^\s,]{1,512}$/i;
 const TURN_URL = /^turns?:[^\s,]{1,512}$/i;
+const TURN_REGION_ID = /^[a-z0-9_-]{1,32}$/;
 const MIN_TURN_SECRET_LENGTH = 32;
 const MIN_TTL_SECONDS = 60;
 const MAX_TTL_SECONDS = 3600;
@@ -56,14 +81,86 @@ function clampTtl(value: string | undefined): number {
   return Math.min(MAX_TTL_SECONDS, Math.max(MIN_TTL_SECONDS, Math.floor(parsed)));
 }
 
+/**
+ * 解析 TURN_REGIONS（JSON 数组：[{ id, urls, sharedSecret }]）。
+ * 任何一项非法都整体失败（fail closed），避免部分地区带着错误配置上线。
+ */
+export function parseTurnRegions(raw: string | undefined): TurnRegionParseResult {
+  const text = raw?.trim();
+  if (!text) return { regions: [], error: null };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { regions: [], error: 'TURN_REGIONS 不是合法 JSON' };
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    return { regions: [], error: 'TURN_REGIONS 必须是非空数组' };
+  }
+  const regions: TurnRegion[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < parsed.length; i += 1) {
+    const item = parsed[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { regions: [], error: `TURN_REGIONS[${i}] 不是对象` };
+    }
+    const record = item as Record<string, unknown>;
+    const id = typeof record.id === 'string' ? record.id.trim().toLowerCase() : '';
+    if (!TURN_REGION_ID.test(id)) {
+      return { regions: [], error: `TURN_REGIONS[${i}].id 无效` };
+    }
+    if (seen.has(id)) {
+      return { regions: [], error: `TURN_REGIONS[${i}].id 重复` };
+    }
+    const rawUrls = Array.isArray(record.urls)
+      ? record.urls
+      : typeof record.urls === 'string'
+        ? record.urls.split(',')
+        : [];
+    const urls = rawUrls
+      .map((url) => (typeof url === 'string' ? url.trim() : ''))
+      .filter((url) => url.length > 0);
+    if (urls.length === 0 || urls.some((url) => !TURN_URL.test(url))) {
+      return { regions: [], error: `TURN_REGIONS[${i}].urls 无效` };
+    }
+    const secret = typeof record.sharedSecret === 'string' ? record.sharedSecret : '';
+    if (secret.length < MIN_TURN_SECRET_LENGTH) {
+      return { regions: [], error: `TURN_REGIONS[${i}].sharedSecret 长度不足 ${MIN_TURN_SECRET_LENGTH}` };
+    }
+    seen.add(id);
+    regions.push({ id, urls: [...new Set(urls)], secret });
+  }
+  return { regions, error: null };
+}
+
+/** 根据请求区域选择 TURN 配置；未知区域回退默认区域（或第一个区域）。 */
+export function resolveTurnConfig(
+  options: IceConfigOptions,
+  requestedRegion?: string | null,
+): ResolvedTurnConfig {
+  const regions = options.turnRegions ?? [];
+  if (regions.length > 0) {
+    const wanted = requestedRegion?.trim().toLowerCase();
+    const chosen = (wanted && regions.find((region) => region.id === wanted))
+      || (options.defaultRegion && regions.find((region) => region.id === options.defaultRegion))
+      || regions[0];
+    return { region: chosen.id, urls: chosen.urls, secret: chosen.secret };
+  }
+  return { region: null, urls: options.turnUrls, secret: options.turnSecret };
+}
+
 export function getIceConfigOptions(env: NodeJS.ProcessEnv = process.env): IceConfigOptions {
   const policy: IcePolicy = env.ICE_POLICY === 'relay' ? 'relay' : 'all';
+  const parsedRegions = parseTurnRegions(env.TURN_REGIONS);
   return {
     stunUrls: splitUrls(env.ICE_STUN_URLS),
     turnUrls: splitUrls(env.ICE_TURN_URLS),
     turnSecret: env.TURN_SHARED_SECRET ?? null,
     policy,
     ttlSeconds: clampTtl(env.TURN_CREDENTIAL_TTL_SECONDS),
+    turnRegions: parsedRegions.regions,
+    turnRegionsError: parsedRegions.error,
+    defaultRegion: env.TURN_DEFAULT_REGION?.trim().toLowerCase() || null,
   };
 }
 
@@ -78,11 +175,13 @@ export function sanitizeIceUrls(options: IceConfigOptions): {
   };
 }
 
-export function isTurnConfigured(options: IceConfigOptions): boolean {
-  const { turnUrls } = sanitizeIceUrls(options);
+export function isTurnConfigured(options: IceConfigOptions, region?: string | null): boolean {
+  if (options.turnRegionsError) return false;
+  const resolved = resolveTurnConfig(options, region);
+  const turnUrls = resolved.urls.filter((url) => TURN_URL.test(url));
   return turnUrls.length > 0
-    && typeof options.turnSecret === 'string'
-    && options.turnSecret.length >= MIN_TURN_SECRET_LENGTH;
+    && typeof resolved.secret === 'string'
+    && resolved.secret.length >= MIN_TURN_SECRET_LENGTH;
 }
 
 /** 身份在 coturn 用户名中只保留哈希前缀，避免 clientId/sessionId 进入 TURN 日志。 */
@@ -114,10 +213,21 @@ export function buildIceConfig(input: {
   identity: string;
   options?: IceConfigOptions;
   policyOverride?: string | null;
+  /** 请求的区域 id；未知区域回退默认区域 */
+  region?: string | null;
   now?: number;
 }): IceConfigResult {
   const options = input.options ?? getIceConfigOptions();
-  const { stunUrls, turnUrls } = sanitizeIceUrls(options);
+  if (options.turnRegionsError) {
+    return {
+      ok: false,
+      code: 'ICE_CONFIG_UNAVAILABLE',
+      message: 'TURN 区域配置无效',
+    };
+  }
+  const { stunUrls } = sanitizeIceUrls(options);
+  const resolved = resolveTurnConfig(options, input.region);
+  const turnUrls = resolved.urls.filter((url) => TURN_URL.test(url));
   const policy: IcePolicy = options.policy === 'relay' || input.policyOverride === 'relay'
     ? 'relay'
     : 'all';
@@ -128,7 +238,7 @@ export function buildIceConfig(input: {
     iceServers.push({ urls: stunUrls });
   }
 
-  const turnReady = isTurnConfigured(options);
+  const turnReady = isTurnConfigured(options, input.region);
   if (policy === 'relay' && (!turnReady || turnUrls.length === 0)) {
     // relay-only 但没有可用 TURN：不能静默退化成直连，更不能匿名中继
     return {
@@ -146,10 +256,12 @@ export function buildIceConfig(input: {
     };
   }
 
+  const regionField = resolved.region ? { region: resolved.region } : {};
+
   if (turnReady && turnUrls.length > 0) {
     const expiresAt = now + options.ttlSeconds * 1000;
     const { username, credential } = buildTurnCredential(
-      options.turnSecret!,
+      resolved.secret!,
       input.role,
       input.identity,
       expiresAt,
@@ -163,6 +275,7 @@ export function buildIceConfig(input: {
         policy,
         turnEnabled: true,
         ttlSeconds: options.ttlSeconds,
+        ...regionField,
       },
     };
   }
@@ -175,6 +288,7 @@ export function buildIceConfig(input: {
       policy,
       turnEnabled: false,
       ttlSeconds: 0,
+      ...regionField,
     },
   };
 }
@@ -184,6 +298,25 @@ export function validateTurnConfiguration(
   options: IceConfigOptions = getIceConfigOptions(),
   nodeEnv: string | undefined = process.env.NODE_ENV,
 ): void {
+  if (options.turnRegionsError) {
+    if (nodeEnv === 'production') {
+      throw new Error(`TURN 配置无效: ${options.turnRegionsError}`);
+    }
+    logger.warn({ reason: options.turnRegionsError }, 'TURN 区域配置无效（TURN 将被禁用）');
+    return;
+  }
+  const regions = options.turnRegions ?? [];
+  if (regions.length > 0) {
+    if (options.defaultRegion && !regions.some((region) => region.id === options.defaultRegion)) {
+      const message = 'TURN_DEFAULT_REGION 未匹配任何 TURN_REGIONS 条目';
+      if (nodeEnv === 'production') {
+        throw new Error(`TURN 配置无效: ${message}`);
+      }
+      logger.warn({ reason: message }, 'TURN 默认区域无效（回退第一个区域）');
+    }
+    return;
+  }
+
   const hasUrls = sanitizeIceUrls(options).turnUrls.length > 0;
   const secret = options.turnSecret;
   const secretInvalid = !!secret && secret.length < MIN_TURN_SECRET_LENGTH;
