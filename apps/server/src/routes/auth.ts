@@ -19,27 +19,14 @@ import { resourceRegistry } from './resource-registry';
 import { dropPendingResourcesForSession } from '../ws/pending-resources';
 import { rejectPendingRequestsForSession } from '../ws/pending-requests';
 import { RATE_LIMIT_CONFIG, WSMessageType } from '@remotebridge/shared';
+import { publishClusterSessionRevoke } from '../cluster/cluster-bus';
+import { SESSION_LIMITS } from '../config/session-limits';
 import {
   evaluateRefreshRotation,
   normalizeRefreshVersion,
 } from '../utils/refresh-rotation';
 import type { ApiResponse, RegisterHostRequest, GeneratePinResponse, ConnectRequest, ConnectResponse } from '@remotebridge/shared';
 const isProd = process.env.NODE_ENV === 'production';
-
-function positiveIntEnv(value: string | undefined, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
-}
-
-// RemoteBridge Connect 滥用防护：限制单个 Host 与单个 Client 的活跃会话数
-const MAX_ACTIVE_SESSIONS_PER_HOST = positiveIntEnv(
-  process.env.CONNECT_MAX_ACTIVE_SESSIONS_PER_HOST,
-  20,
-);
-const MAX_ACTIVE_SESSIONS_PER_CLIENT = positiveIntEnv(
-  process.env.CONNECT_MAX_ACTIVE_SESSIONS_PER_CLIENT,
-  5,
-);
 
 function setCookies(reply: FastifyReply, accessToken: string, refreshToken: string): void {
   const secure = isProd ? '; Secure' : '';
@@ -114,6 +101,8 @@ async function revokeSessionForRefreshReuse(params: {
   } catch {
     // 客户端可能已离线
   }
+  // 多实例：通知其他实例关闭该会话的本地连接并取消传输
+  publishClusterSessionRevoke(sessionId);
 }
 
 function parseCookieValue(cookieHeader: string | undefined, name: string): string | undefined {
@@ -380,7 +369,7 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
         isNull(sessions.revokedAt),
         gt(sessions.expiresAt, now),
       ));
-    if (activeSessions.length >= MAX_ACTIVE_SESSIONS_PER_HOST) {
+    if (activeSessions.length >= SESSION_LIMITS.maxActivePerHost) {
       return reply.code(429).send({
         success: false,
         data: null,
@@ -388,7 +377,7 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
         timestamp: Date.now(),
       });
     }
-    if (activeSessions.filter((session) => session.clientId === clientId).length >= MAX_ACTIVE_SESSIONS_PER_CLIENT) {
+    if (activeSessions.filter((session) => session.clientId === clientId).length >= SESSION_LIMITS.maxActivePerClient) {
       return reply.code(429).send({
         success: false,
         data: null,
@@ -838,6 +827,8 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
     } catch {
       // 通知失败不影响吊销本身（数据库状态已更新）
     }
+    // 多实例：通知其他实例关闭该会话的本地连接并取消传输
+    publishClusterSessionRevoke(sessionId);
 
     const response: ApiResponse<null> = {
       success: true,

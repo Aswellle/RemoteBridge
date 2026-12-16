@@ -10,7 +10,7 @@ import {
   type CmdP2pTransferStartPayload,
 } from '@remotebridge/shared';
 import type { NativeDataChannel } from '../src/main/peer/peer-manager';
-import { P2pTransferManager } from '../src/main/peer/p2p-transfer';
+import { P2pTransferManager, configuredP2pChunkSize, resolveP2pChunkSize } from '../src/main/peer/p2p-transfer';
 import { transferTransportRegistry } from '../src/main/transfer/transfer-registry';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -294,5 +294,18 @@ describe('P2pTransferManager', () => {
     manager.handleStart(downloadStart({ token: undefined, p2pHandle: 'bad', transferId: 't-bad' }));
     const error = controls.find((m) => m.type === WSMessageType.RESP_P2P_TRANSFER_ERROR);
     expect(error?.payload.code).toBe('INVALID_P2P_HANDLE');
+  });
+});
+
+describe('P2P chunk size configuration', () => {
+  it('uses the default, clamps configured values and respects the channel limit', () => {
+    expect(configuredP2pChunkSize({} as unknown as NodeJS.ProcessEnv)).toBe(256 * 1024);
+    expect(configuredP2pChunkSize({ RB_P2P_CHUNK_SIZE: '1024' } as unknown as NodeJS.ProcessEnv)).toBe(16 * 1024);
+    expect(configuredP2pChunkSize({ RB_P2P_CHUNK_SIZE: String(64 * 1024 * 1024) } as unknown as NodeJS.ProcessEnv)).toBe(1024 * 1024);
+    expect(configuredP2pChunkSize({ RB_P2P_CHUNK_SIZE: 'not-a-number' } as unknown as NodeJS.ProcessEnv)).toBe(256 * 1024);
+
+    expect(resolveP2pChunkSize(262144, {} as unknown as NodeJS.ProcessEnv)).toBe(262144 - 2048);
+    expect(resolveP2pChunkSize(65536, { RB_P2P_CHUNK_SIZE: String(512 * 1024) } as unknown as NodeJS.ProcessEnv)).toBe(65536 - 2048);
+    expect(resolveP2pChunkSize(65536, { RB_P2P_CHUNK_SIZE: String(32 * 1024) } as unknown as NodeJS.ProcessEnv)).toBe(32 * 1024);
   });
 });

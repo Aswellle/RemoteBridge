@@ -73,10 +73,12 @@ export async function networkRoutes(fastify: FastifyInstance): Promise<void> {
     }
 
     const options = getIceConfigOptions();
-    const policyOverride = (request.query as { policy?: string } | undefined)?.policy;
+    const query = request.query as { policy?: string; region?: string } | undefined;
+    const policyOverride = query?.policy;
+    const requestedRegion = typeof query?.region === 'string' ? query.region : undefined;
 
     // 只有会签发 TURN 凭证的请求才消耗配额；STUN-only 请求不占额度
-    if (isTurnConfigured(options)) {
+    if (isTurnConfigured(options, requestedRegion)) {
       const quota = checkTurnCredentialQuota(`${role}:${identity}`);
       if (!quota.ok) {
         recordIceConfig('rate_limited');
@@ -93,7 +95,7 @@ export async function networkRoutes(fastify: FastifyInstance): Promise<void> {
       }
     }
 
-    const result = buildIceConfig({ role, identity, options, policyOverride });
+    const result = buildIceConfig({ role, identity, options, policyOverride, region: requestedRegion });
     if (!result.ok) {
       recordIceConfig('unavailable');
       return reply.code(503).send({

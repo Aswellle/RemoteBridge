@@ -44,6 +44,7 @@ import { connectionLimiter, type ConnectionLease } from './connection-limits';
 import { MessageTokenBucket } from './message-rate-limit';
 import { handleRtcSignal } from './rtc-signaling';
 import { recordRtcStats } from '../rtc/metrics';
+import { installClusterRouter } from '../cluster/cluster-router';
 
 // ===== 每连接消息写入限速（固定窗口） =====
 // 认证后的连接可高频灌 32KB 消息：90 天保留期内 messages 表无界增长，
@@ -100,6 +101,8 @@ const binaryFrameLimiter = new BinaryFrameLimiter();
 
 // ===== 设置 WebSocket 处理 =====
 export function setupWebSocket(app: FastifyInstance): void {
+  // 跨实例控制面消息：订阅集群总线（单实例模式下为空操作）
+  const uninstallClusterRouter = installClusterRouter();
   // 心跳定时器
   const heartbeatTimer = setInterval(() => {
     const now = Date.now();
@@ -384,6 +387,7 @@ export function setupWebSocket(app: FastifyInstance): void {
   // 优雅关闭：清理定时器并主动断开所有连接（code 1001），
   // 房间状态是纯内存的，干净断开能让 Host/Client 立即触发重连到新实例
   app.addHook('onClose', () => {
+    uninstallClusterRouter();
     clearInterval(heartbeatTimer);
     rejectAllPendingRequests();
     forEachHost((_hostId, ws) => ws.close(1001, 'Server shutting down'));

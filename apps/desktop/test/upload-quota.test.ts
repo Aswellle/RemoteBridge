@@ -94,6 +94,21 @@ beforeEach(() => {
   setupMessageHandlers(() => null);
 });
 
+/**
+ * abortUploadTransfer 在 unlink/清理 sidecar 之后才发送错误消息，
+ * 文件系统慢时固定 sleep 不够；这里轮询等待直到条件成立或超时。
+ */
+async function waitForCondition(
+  predicate: () => boolean,
+  timeoutMs = 5000,
+): Promise<void> {
+  const startedAt = Date.now();
+  while (!predicate()) {
+    if (Date.now() - startedAt > timeoutMs) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 describe('V2 Upload Quota (PH1 / SEC-H1)', () => {
   it('rejects upload when accumulated bytes exceed the 100 MB per-file cap', async () => {
     const uploadId = 'uid-over-cap';
@@ -349,7 +364,9 @@ describe('V2 Upload Quota (PH1 / SEC-H1)', () => {
 
     await leftHandler!({ clientId: 'leaving-client', timestamp: Date.now() });
     // abortUploadTransfer 在 unlink 之后才发送错误消息
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitForCondition(() => sentMessages.some(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.uploadId === 'uid-left-leaving-client',
+    ));
 
     const leftErrors = sentMessages.filter(
       (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.uploadId === 'uid-left-leaving-client',
@@ -396,7 +413,9 @@ describe('V2 Upload Quota (PH1 / SEC-H1)', () => {
       reason: 'revoked_by_host',
       timestamp: Date.now(),
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitForCondition(() => sentMessages.some(
+      (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.uploadId === 'uid-revoked',
+    ));
 
     const errors = sentMessages.filter(
       (m) => m.type === WSMessageType.RESP_UPLOAD_ERROR && m.payload.uploadId === 'uid-revoked',

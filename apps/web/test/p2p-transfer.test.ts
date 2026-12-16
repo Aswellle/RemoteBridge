@@ -5,7 +5,7 @@ import {
   encodeP2pFrame,
   type WSMessage,
 } from '@remotebridge/shared';
-import { P2pTransferClient, type P2pProgressInfo } from '../src/lib/peer/p2p-transfer';
+import { P2pTransferClient, configuredP2pChunkSize, resolveP2pChunkSize, type P2pProgressInfo } from '../src/lib/peer/p2p-transfer';
 
 class FakeRTCDataChannel {
   readyState: RTCDataChannelState = 'open';
@@ -322,5 +322,16 @@ describe('P2pTransferClient', () => {
       nextSeq: 4,
       totalSize: 4096,
     });
+  });
+});
+
+describe('P2P chunk size configuration (web)', () => {
+  it('uses the default, clamps configured values and respects the channel limit', () => {
+    expect(configuredP2pChunkSize({} as unknown as NodeJS.ProcessEnv)).toBe(256 * 1024);
+    expect(configuredP2pChunkSize({ NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE: '1024' } as unknown as NodeJS.ProcessEnv)).toBe(16 * 1024);
+    expect(configuredP2pChunkSize({ NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE: String(64 * 1024 * 1024) } as unknown as NodeJS.ProcessEnv)).toBe(1024 * 1024);
+
+    expect(resolveP2pChunkSize(65536, {} as unknown as NodeJS.ProcessEnv)).toBe(65536 - 2048);
+    expect(resolveP2pChunkSize(65536, { NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE: String(32 * 1024) } as unknown as NodeJS.ProcessEnv)).toBe(32 * 1024);
   });
 });

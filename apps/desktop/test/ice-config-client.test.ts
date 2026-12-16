@@ -51,6 +51,21 @@ describe('desktop ICE config client', () => {
     vi.unstubAllGlobals();
     delete process.env.RTC_STUN_URLS;
     delete process.env.RTC_ICE_POLICY;
+    delete process.env.RTC_TURN_REGION;
+  });
+
+  it('sends the configured TURN region when RTC_TURN_REGION is set', async () => {
+    process.env.RTC_TURN_REGION = 'us';
+    try {
+      const fetchMock = vi.fn(async () => response(turnBody));
+      await fetchHostIceConfig('http://relay/api/v1', 'token', fetchMock as any);
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://relay/api/v1/network/ice-config?region=us',
+        expect.anything(),
+      );
+    } finally {
+      delete process.env.RTC_TURN_REGION;
+    }
   });
 
   it('fetches structured TURN credentials and computes refresh time', async () => {

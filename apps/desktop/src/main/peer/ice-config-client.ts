@@ -43,7 +43,9 @@ export async function fetchHostIceConfig(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
-    const response = await fetchImpl(`${apiUrl.replace(/\/$/, '')}/network/ice-config`, {
+    const region = process.env.RTC_TURN_REGION?.trim();
+    const url = `${apiUrl.replace(/\/$/, '')}/network/ice-config${region ? `?region=${encodeURIComponent(region)}` : ''}`;
+    const response = await fetchImpl(url, {
       headers: { Authorization: `Bearer ${hostToken}` },
       signal: controller.signal,
     });

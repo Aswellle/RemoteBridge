@@ -32,6 +32,11 @@ import {
   startHostIceRefresh,
   stopHostIceRefresh,
 } from './ice-config-client';
+import {
+  createHostIdentitySigner,
+  generateHostIdentityKey,
+  type HostIdentitySigner,
+} from './host-identity';
 import { PeerManager, createNativePeerConnection } from './peer-manager';
 import { P2pTransferManager } from './p2p-transfer';
 
@@ -42,6 +47,26 @@ let setupGeneration = 0;
 function positiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+/** 读取或首次生成 Host 设备身份密钥（私钥经 safeStorage 加密存储）。 */
+function resolveHostIdentitySigner(): HostIdentitySigner | null {
+  try {
+    let privateKeyPem = config.getHostIdentityPrivateKey();
+    let publicKeySpkiBase64Url = config.getHostIdentityPublicKey();
+    if (!privateKeyPem || !publicKeySpkiBase64Url) {
+      const generated = generateHostIdentityKey();
+      privateKeyPem = generated.privateKeyPem;
+      publicKeySpkiBase64Url = generated.publicKeySpkiBase64Url;
+      config.setHostIdentityPrivateKey(privateKeyPem);
+      config.setHostIdentityPublicKey(publicKeySpkiBase64Url);
+      log.info('已生成 Host 设备身份密钥');
+    }
+    return createHostIdentitySigner({ privateKeyPem, publicKeySpkiBase64Url });
+  } catch (err) {
+    log.warn('Host 设备身份密钥不可用，answer 将不包含指纹签名', err);
+    return null;
+  }
 }
 
 /** 每次创建/替换 RelayClient 后调用；重复调用会先清理旧 manager。 */
@@ -94,6 +119,7 @@ async function initializePeerManager(generation: number): Promise<void> {
           sessionId: payload.sessionId,
         }),
       iceConfig,
+      hostIdentity: resolveHostIdentitySigner() ?? undefined,
       maxPeers: positiveInt(process.env.RB_MAX_RTC_PEERS, 16),
       logger: log,
       onDataChannel: (sessionId, dc) => {

@@ -12,6 +12,8 @@ import { P2pTransferClient, type P2pProgressInfo } from './p2p-transfer';
 export interface WebPeerSessionOptions {
   sessionId: string;
   clientId: string;
+  /** Host 标识：用于 Host 指纹签名校验与 TOFU 固定（M8） */
+  hostId?: string;
   sendSignal: (payload: RtcSignalPayload) => void;
   sendControl: (message: Partial<WSMessage>) => boolean;
   iceConfig?: BrowserIceConfig;
@@ -34,6 +36,7 @@ export class WebPeerSession {
     this.peer = new BrowserPeerManager({
       sessionId: options.sessionId,
       clientId: options.clientId,
+      hostId: options.hostId,
       sendSignal: options.sendSignal,
       iceConfig: options.iceConfig,
       onPathChange: (path) => {

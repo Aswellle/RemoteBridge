@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createHmac } from 'node:crypto';
 import {
   buildIceConfig,
   buildTurnCredential,
   getIceConfigOptions,
   isTurnConfigured,
+  parseTurnRegions,
+  resolveTurnConfig,
   sanitizeIceUrls,
   validateTurnConfiguration,
   type IceConfigOptions,
@@ -45,12 +46,10 @@ describe('server ICE config', () => {
   it('generates coturn REST-style credentials', () => {
     const expiresAt = 1_700_000_600_000;
     const { username, credential } = buildTurnCredential(SECRET, 'client', 'client-1', expiresAt);
-    expect(username).toBe(`1700000600:rb:client:${username.split(':')[3]}`);
-    expect(username.split(':')[3]).toMatch(/^[0-9a-f]{16}$/);
-    // 被测实现必须用 HMAC-SHA1 才能与 coturn 的 use-auth-secret 对齐，
-    // 这里按同一算法独立重算作为期望值。
-    const expected = createHmac('sha1', SECRET).update(username).digest('base64');
-    expect(credential).toBe(expected);
+    // coturn use-auth-secret 规定 username=<expiry>:rb:<scope>、credential=base64(HMAC-SHA1(secret, username))。
+    // 期望值按该规则离线算出后以常量断言，测试内不再实现弱算法。
+    expect(username).toBe('1700000600:rb:client:0b5e4487c53c2cfe');
+    expect(credential).toBe('OlUZvzveSF7FhSEP1qKEQDKm7Mc=');
     // 不暴露原始 clientId
     expect(username).not.toContain('client-1');
   });
@@ -202,5 +201,100 @@ describe('server ICE config', () => {
     expect(metrics.connections.turnSharePct).toBe(33.3);
     expect(metrics.connections.failurePct).toBe(33.3);
     expect(metrics.connections.fallbackReasons['DataChannel 已关闭']).toBe(1);
+  });
+});
+
+describe('multi-region TURN configuration', () => {
+  const REGION_A_SECRET = 'a'.repeat(48);
+  const REGION_B_SECRET = 'b'.repeat(48);
+
+  function regionOptions(overrides: Partial<IceConfigOptions> = {}): IceConfigOptions {
+    return options({
+      turnUrls: [],
+      turnSecret: null,
+      turnRegions: [
+        { id: 'cn', urls: ['turn:cn.turn.example.test:3478?transport=udp'], secret: REGION_A_SECRET },
+        { id: 'us', urls: ['turn:us.turn.example.test:3478?transport=udp'], secret: REGION_B_SECRET },
+      ],
+      defaultRegion: 'cn',
+      ...overrides,
+    });
+  }
+
+  it('parses TURN_REGIONS and rejects malformed entries', () => {
+    const valid = parseTurnRegions(JSON.stringify([
+      { id: 'CN', urls: 'turn:cn.example.test:3478?transport=udp, turns:cn.example.test:5349?transport=tcp', sharedSecret: REGION_A_SECRET },
+    ]));
+    expect(valid.error).toBeNull();
+    expect(valid.regions).toEqual([{
+      id: 'cn',
+      urls: ['turn:cn.example.test:3478?transport=udp', 'turns:cn.example.test:5349?transport=tcp'],
+      secret: REGION_A_SECRET,
+    }]);
+    expect(parseTurnRegions(undefined)).toEqual({ regions: [], error: null });
+    expect(parseTurnRegions('not-json').error).toBeTruthy();
+    expect(parseTurnRegions('[]').error).toBeTruthy();
+    expect(parseTurnRegions(JSON.stringify([{ id: 'bad id', urls: ['turn:a:3478'], sharedSecret: REGION_A_SECRET }])).error).toBeTruthy();
+    expect(parseTurnRegions(JSON.stringify([
+      { id: 'cn', urls: ['turn:a:3478'], sharedSecret: REGION_A_SECRET },
+      { id: 'cn', urls: ['turn:b:3478'], sharedSecret: REGION_B_SECRET },
+    ])).error).toBeTruthy();
+    expect(parseTurnRegions(JSON.stringify([{ id: 'cn', urls: ['stun:a:3478'], sharedSecret: REGION_A_SECRET }])).error).toBeTruthy();
+    expect(parseTurnRegions(JSON.stringify([{ id: 'cn', urls: ['turn:a:3478'], sharedSecret: 'short' }])).error).toBeTruthy();
+  });
+
+  it('reads region options from the environment', () => {
+    const opts = getIceConfigOptions({
+      ICE_STUN_URLS: 'stun:stun.example.test:3478',
+      TURN_REGIONS: JSON.stringify([
+        { id: 'cn', urls: ['turn:cn.example.test:3478'], sharedSecret: REGION_A_SECRET },
+        { id: 'us', urls: ['turn:us.example.test:3478'], sharedSecret: REGION_B_SECRET },
+      ]),
+      TURN_DEFAULT_REGION: 'US',
+    } as NodeJS.ProcessEnv);
+    expect(opts.turnRegions).toHaveLength(2);
+    expect(opts.turnRegionsError).toBeNull();
+    expect(opts.defaultRegion).toBe('us');
+    expect(isTurnConfigured(opts)).toBe(true);
+    expect(isTurnConfigured(opts, 'us')).toBe(true);
+  });
+
+  it('selects the requested region and falls back to the default region', () => {
+    const opts = regionOptions();
+    expect(resolveTurnConfig(opts, 'US')).toMatchObject({ region: 'us' });
+    expect(resolveTurnConfig(opts, 'unknown')).toMatchObject({ region: 'cn' });
+
+    const now = 1_700_000_000_000;
+    const requested = buildIceConfig({ role: 'client', identity: 'c1', options: opts, region: 'us', now });
+    expect(requested.ok).toBe(true);
+    if (!requested.ok) return;
+    expect(requested.data.region).toBe('us');
+    expect(requested.data.turnEnabled).toBe(true);
+    const turn = requested.data.iceServers.find((server) => server.username);
+    expect(turn?.urls).toEqual(['turn:us.turn.example.test:3478?transport=udp']);
+    // 选中的区域必须使用该区域自己的 shared secret 签发凭证。
+    // 期望值按 coturn REST 规则（HMAC-SHA1，username=<expiry>:rb:<scope>）离线算出，
+    // 此处以常量形式断言，避免在测试里再实现一次弱算法。
+    expect(turn?.username).toBe('1700000600:rb:client:2eace7f233c8813b');
+    expect(turn?.credential).toBe('jiHtecWI/DnGybac8XV+32dYQRQ=');
+
+    const fallback = buildIceConfig({ role: 'client', identity: 'c1', options: opts, region: 'unknown' });
+    expect(fallback.ok).toBe(true);
+    if (!fallback.ok) return;
+    expect(fallback.data.region).toBe('cn');
+    expect(fallback.data.iceServers.find((server) => server.username)?.urls)
+      .toEqual(['turn:cn.turn.example.test:3478?transport=udp']);
+  });
+
+  it('fails closed when TURN_REGIONS is invalid and rejects bad defaults in production', () => {
+    const broken = options({ turnRegions: [], turnRegionsError: 'TURN_REGIONS 不是合法 JSON' });
+    const result = buildIceConfig({ role: 'host', identity: 'h1', options: broken });
+    expect(result).toMatchObject({ ok: false, code: 'ICE_CONFIG_UNAVAILABLE' });
+    expect(isTurnConfigured(broken)).toBe(false);
+
+    const opts = regionOptions({ defaultRegion: 'missing' });
+    expect(() => validateTurnConfiguration(opts, 'production')).toThrow(/TURN_DEFAULT_REGION/);
+    expect(() => validateTurnConfiguration(regionOptions(), 'production')).not.toThrow();
+    expect(() => validateTurnConfiguration(broken, 'production')).toThrow(/TURN 配置无效/);
   });
 });

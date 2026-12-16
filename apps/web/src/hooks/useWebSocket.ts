@@ -140,6 +140,7 @@ export class WebSocketManager {
             startWebPeerSession({
               sessionId,
               clientId: getOrCreateClientId(),
+              hostId: this.store.getState().hostInfo?.hostId,
               iceConfig,
               sendSignal: (payload) => {
                 this.send({ type: WSMessageType.RTC_SIGNAL, payload, sessionId });

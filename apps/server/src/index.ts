@@ -1,7 +1,6 @@
 // ===== 实例身份（P1-07: 多实例架构封口） =====
-import { randomUUID } from 'node:crypto';
-/** 实例唯一标识，启动时生成，用于多实例部署区分和客户端重连路由 */
-export const INSTANCE_ID = process.env.RB_INSTANCE_ID || randomUUID();
+import { INSTANCE_ID } from './instance';
+export { INSTANCE_ID };
 
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -19,9 +18,11 @@ import { messagesRoutes } from './routes/messages';
 import { securityLogsRoutes } from './routes/security-logs';
 import { proxyRoutes } from './routes/proxy';
 import { networkRoutes } from './routes/network';
+import { metricsRoutes } from './routes/metrics';
 import { getRtcHealthSummary, getRtcMetrics } from './rtc/metrics';
 import { validateTurnConfiguration } from './rtc/ice-config';
 import { setupWebSocket } from './ws/handler';
+import { initClusterBus, closeClusterBus } from './cluster/cluster-bus';
 import { transferRegistry } from './ws/transfer-registry';
 import { startTicketCleaner } from './ws/tickets';
 import { CORS_OPTIONS, validateOrigin } from './utils/cors';
@@ -270,6 +271,9 @@ async function registerRoutes() {
 
   // 网络/ICE 配置（短时 TURN 凭证）
   await app.register(networkRoutes, { prefix: '/api/v1' });
+
+  // 运维概览指标
+  await app.register(metricsRoutes, { prefix: '/api/v1' });
 }
 
 // ===== 启动服务器 =====
@@ -292,6 +296,9 @@ async function start() {
     // 注册插件和路由
     await registerPlugins();
     await registerRoutes();
+
+    // 跨实例控制面总线：未设置 RB_REDIS_URL 时保持单实例模式
+    await initClusterBus();
 
     // 设置 WebSocket 处理
     setupWebSocket(app);
@@ -320,6 +327,7 @@ async function shutdown(signal: string): Promise<void> {
   app.log.info(`收到 ${signal} 信号，正在关闭...`);
   try {
     await app.close();
+    await closeClusterBus();
     closeDatabase();
     process.exit(0);
   } catch (err) {

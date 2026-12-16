@@ -38,6 +38,8 @@ export class DataChannelTransport extends BaseTransferTransport {
   private readonly closeChannel: boolean;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
+  /** 观测到的最大缓冲字节数（诊断/调优用，不记录内容） */
+  private bufferedAmountMaxObserved = 0;
 
   private readonly handleMessage = (event: MessageEvent): void => {
     const data = event.data;
@@ -90,12 +92,22 @@ export class DataChannelTransport extends BaseTransferTransport {
     return this.channel.bufferedAmount;
   }
 
+  getBufferedAmountMaxObserved(): number {
+    return this.bufferedAmountMaxObserved;
+  }
+
+  private sampleBufferedAmount(): number {
+    const amount = this.channel.bufferedAmount;
+    if (amount > this.bufferedAmountMaxObserved) this.bufferedAmountMaxObserved = amount;
+    return amount;
+  }
+
   async waitForCapacity(_requiredBytes: number, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) {
       throw new TransferTransportError('aborted', '等待发送容量已中止');
     }
     const startedAt = this.now();
-    while (this.channel.bufferedAmount > this.highWater) {
+    while (this.sampleBufferedAmount() > this.highWater) {
       if (signal?.aborted) {
         throw new TransferTransportError('aborted', '等待发送容量已中止');
       }
@@ -127,6 +139,7 @@ export class DataChannelTransport extends BaseTransferTransport {
       ? (frame as Uint8Array<ArrayBuffer>)
       : new Uint8Array(frame);
     this.channel.send(payload);
+    this.sampleBufferedAmount();
   }
 
   protected onCloseTransport(): void {

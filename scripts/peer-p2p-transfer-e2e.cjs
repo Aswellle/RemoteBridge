@@ -389,7 +389,10 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+main().then(() => {
+  // 清理完成后显式退出：避免残留的库定时器（ws / playwright）让进程挂起
+  process.exit(0);
+}).catch((err) => {
   console.error('[spike] FAIL:', err);
   process.exit(1);
 });

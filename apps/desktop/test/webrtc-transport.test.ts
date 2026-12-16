@@ -143,4 +143,18 @@ describe('WebRtcDataChannelTransport (desktop)', () => {
     const owned = createTransport(new FakeDataChannel(), { closeChannel: true });
     await owned.close('done');
   });
+
+  it('tracks the maximum observed buffered amount', async () => {
+    const channel = new FakeDataChannel();
+    const transport = createTransport(channel);
+    expect(transport.getBufferedAmountMaxObserved()).toBe(0);
+
+    channel.buffered = 1024;
+    await transport.sendFrame(new Uint8Array([1, 2, 3]));
+    expect(transport.getBufferedAmountMaxObserved()).toBe(1024);
+
+    channel.buffered = 0;
+    await transport.sendFrame(new Uint8Array([4]));
+    expect(transport.getBufferedAmountMaxObserved()).toBe(1024);
+  });
 });

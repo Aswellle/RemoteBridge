@@ -5,13 +5,14 @@
  * 路由目标完全由已认证连接的 ConnectionMeta 推导，不信任 payload 中的 hostId；
  * 信令不落库、不写普通访问日志，日志只记录 kind/方向/拒绝原因与会话哈希。
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
 import {
   WSMessageType,
   type RtcSignalPayload,
 } from '@remotebridge/shared';
 import { sendWSMessage } from './relay';
+import { publishClusterDeliver } from '../cluster/cluster-bus';
 import { recordSignaling } from '../rtc/metrics';
 import {
   getClientHost,
@@ -163,8 +164,7 @@ export function handleRtcSignal(
     }
 
     const hostId = meta.hostId || getClientHost(meta.id);
-    const hostWs = hostId ? getHostSocket(hostId) : undefined;
-    if (!hostId || !hostWs || hostWs.readyState !== WebSocket.OPEN) {
+    if (!hostId) {
       reject(socket, meta, payload.kind, 'RTC_TARGET_UNAVAILABLE', 'host offline', sessionId);
       return;
     }
@@ -174,12 +174,23 @@ export function handleRtcSignal(
     }
 
     // Client → Host：目标由连接元数据推导；clientId 由 Relay 注入，覆盖 payload 自报值
-    sendWSMessage(hostWs, {
+    const forwarded = {
       type: WSMessageType.RTC_SIGNAL,
       payload: { ...payload, sessionId, clientId: meta.id },
       sessionId,
       timestamp: now,
-    });
+    };
+    const hostWs = getHostSocket(hostId);
+    if (hostWs && hostWs.readyState === WebSocket.OPEN) {
+      sendWSMessage(hostWs, forwarded);
+    } else if (!publishClusterDeliver({
+      target: { kind: 'host', hostId },
+      sessionId,
+      message: { id: randomUUID(), ...forwarded },
+    })) {
+      reject(socket, meta, payload.kind, 'RTC_TARGET_UNAVAILABLE', 'host offline', sessionId);
+      return;
+    }
     state.seen.set(payload.signalId, now + SEEN_TTL_MS);
     recordSignaling('forwarded');
     logger.debug(
@@ -210,29 +221,42 @@ export function handleRtcSignal(
 
   const clientWs = getClientSocket(clientId);
   const clientMeta = clientWs ? getConnMeta(clientWs) : undefined;
-  if (
-    !clientWs ||
-    clientWs.readyState !== WebSocket.OPEN ||
-    !clientMeta ||
-    clientMeta.type !== 'client' ||
-    clientMeta.hostId !== meta.id ||
-    clientMeta.sessionId !== sessionId
-  ) {
-    // 统一返回 target unavailable，不泄露其他 Host/Client 是否存在
-    reject(socket, meta, payload.kind, 'RTC_TARGET_UNAVAILABLE', 'target unavailable', sessionId);
-    return;
+  if (clientWs) {
+    if (
+      clientWs.readyState !== WebSocket.OPEN ||
+      !clientMeta ||
+      clientMeta.type !== 'client' ||
+      clientMeta.hostId !== meta.id ||
+      clientMeta.sessionId !== sessionId
+    ) {
+      // 统一返回 target unavailable，不泄露其他 Host/Client 是否存在
+      reject(socket, meta, payload.kind, 'RTC_TARGET_UNAVAILABLE', 'target unavailable', sessionId);
+      return;
+    }
   }
   if (payload.kind === 'ice-candidate' && !takeCandidateSlot(state, sessionId, now)) {
     reject(socket, meta, payload.kind, 'RTC_CANDIDATE_LIMIT', 'candidate limit', sessionId);
     return;
   }
 
-  sendWSMessage(clientWs, {
+  const forwarded = {
     type: WSMessageType.RTC_SIGNAL,
     payload: { ...payload, sessionId, clientId },
     sessionId,
     timestamp: now,
-  });
+  };
+  if (clientWs) {
+    sendWSMessage(clientWs, forwarded);
+  } else if (!publishClusterDeliver({
+    target: { kind: 'client', clientId },
+    hostId: meta.id,
+    sessionId,
+    message: { id: randomUUID(), ...forwarded },
+  })) {
+    // 本地无连接且集群总线未启用：拒绝
+    reject(socket, meta, payload.kind, 'RTC_TARGET_UNAVAILABLE', 'target unavailable', sessionId);
+    return;
+  }
   state.seen.set(payload.signalId, now + SEEN_TTL_MS);
   recordSignaling('forwarded');
   logger.debug(

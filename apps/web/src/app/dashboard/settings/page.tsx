@@ -3,11 +3,29 @@
 import { useState, useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useRouter } from 'next/navigation';
-import { Settings as SettingsIcon, Monitor, Palette, Unlink, Sun, Moon, Save, Info } from 'lucide-react';
+import { Settings as SettingsIcon, Monitor, Palette, Unlink, Sun, Moon, Save, Info, Activity, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { applyTheme, getSavedTheme } from '@/lib/theme';
+import api from '@/lib/api';
+
+interface OverviewData {
+  connections: { hostsOnline: number; clientsOnline: number };
+  sessions: { active: number | null };
+  transfers: { active: number };
+  rtc: {
+    connections: {
+      total: number;
+      byPath: Record<string, { count: number }>;
+      directSharePct: number;
+      turnSharePct: number;
+      relaySharePct: number;
+      failurePct: number;
+    };
+  };
+  limits: Record<string, number>;
+}
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -23,6 +41,39 @@ export default function SettingsPage() {
 
   const [clientLabel, setClientLabel] = useState('');
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
+  const [overview, setOverview] = useState<OverviewData | null>(null);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+
+  const loadOverview = () => {
+    setOverviewLoading(true);
+    setOverviewError(null);
+    api.get('/metrics/overview')
+      .then((res) => {
+        const data = res.data?.data as OverviewData | undefined;
+        if (!data) throw new Error('invalid overview response');
+        setOverview(data);
+      })
+      .catch(() => setOverviewError('无法获取服务状态'))
+      .finally(() => setOverviewLoading(false));
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    api.get('/metrics/overview')
+      .then((res) => {
+        if (cancelled) return;
+        const data = res.data?.data as OverviewData | undefined;
+        if (data) setOverview(data);
+        else setOverviewError('无法获取服务状态');
+      })
+      .catch(() => {
+        if (!cancelled) setOverviewError('无法获取服务状态');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Load saved values from localStorage
   useEffect(() => {
@@ -141,6 +192,59 @@ export default function SettingsPage() {
               </>
             )}
           </div>
+        </section>
+
+        {/* Ops overview */}
+        <section className="bg-card rounded-lg p-5 border border-border">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide flex items-center gap-2">
+              <Activity className="w-4 h-4" />
+              服务状态
+            </h2>
+            <button
+              onClick={loadOverview}
+              disabled={overviewLoading}
+              aria-label="刷新服务状态"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-xs text-foreground transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${overviewLoading ? 'animate-spin' : ''}`} />
+              刷新
+            </button>
+          </div>
+          {overviewError ? (
+            <p className="text-sm text-muted-foreground">{overviewError}</p>
+          ) : overview ? (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-muted-foreground">在线主机 / 客户端</span>
+                <span className="text-sm text-foreground">
+                  {overview.connections.hostsOnline} / {overview.connections.clientsOnline}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-muted-foreground">活跃会话</span>
+                <span className="text-sm text-foreground">{overview.sessions.active ?? '-'}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-muted-foreground">活跃传输</span>
+                <span className="text-sm text-foreground">{overview.transfers.active}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-muted-foreground">RTC 连接（直连 / TURN / 中继 / 失败）</span>
+                <span className="text-sm text-foreground">
+                  {overview.rtc.connections.byPath.direct?.count ?? 0} /{' '}
+                  {overview.rtc.connections.byPath.turn?.count ?? 0} /{' '}
+                  {overview.rtc.connections.byPath.relay?.count ?? 0} /{' '}
+                  {overview.rtc.connections.byPath.failed?.count ?? 0}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                当前指标为本实例视角，只包含计数与聚合值。
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">正在加载…</p>
+          )}
         </section>
 
         {/* Theme */}

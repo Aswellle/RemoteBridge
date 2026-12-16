@@ -15,6 +15,7 @@
 import { randomUUID } from 'node:crypto';
 import type { RtcSignalPayload } from '@remotebridge/shared';
 import type { NativeIceServer, RtcIceConfig } from './ice-config';
+import { extractSdpFingerprint, type HostIdentitySigner } from './host-identity';
 
 export interface NativeDataChannel {
   getLabel(): string;
@@ -116,6 +117,8 @@ export interface PeerManagerOptions {
   maxPeers?: number;
   dataChannelLabel?: string;
   disconnectedGraceMs?: number;
+  /** Host 设备身份签名器：在 answer 中附带 DTLS 指纹签名（M8 TOFU） */
+  hostIdentity?: HostIdentitySigner;
   onDataChannel?: (sessionId: string, dc: NativeDataChannel) => void;
   onPathChange?: (sessionId: string, path: PeerPath) => void;
   logger?: {
@@ -133,6 +136,8 @@ interface PeerEntry {
   dc: NativeDataChannel | null;
   remoteSet: boolean;
   pendingCandidates: Array<{ candidate: string; mid: string }>;
+  /** offer 中 Browser 发来的随机挑战，用于签名 answer 指纹 */
+  challenge?: string;
   path: PeerPath | null;
   disconnectTimer: NodeJS.Timeout | null;
 }
@@ -327,6 +332,7 @@ export class PeerManager {
       dc: null,
       remoteSet: false,
       pendingCandidates: [],
+      challenge: payload.challenge,
       path: null,
       disconnectTimer: null,
     };
@@ -335,6 +341,23 @@ export class PeerManager {
     pc.onLocalDescription((sdp, type) => {
       // Host 只负责 answer（浏览器 offer 策略）
       if (type !== 'answer') return;
+      // 对 answer SDP 中的 DTLS 指纹签名；Browser 校验并 TOFU 固定公钥。
+      let hostIdentity: RtcSignalPayload['hostIdentity'];
+      if (this.options.hostIdentity && entry.challenge) {
+        const fingerprint = extractSdpFingerprint(sdp);
+        if (fingerprint) {
+          try {
+            hostIdentity = this.options.hostIdentity.signAnswer({
+              sessionId,
+              clientId: payload.clientId,
+              challenge: entry.challenge,
+              fingerprint,
+            });
+          } catch (err) {
+            this.options.logger?.warn('签名 Host 身份失败', { sessionId, err });
+          }
+        }
+      }
       this.sendSignal({
         version: 1,
         kind: 'answer',
@@ -342,6 +365,7 @@ export class PeerManager {
         clientId: payload.clientId,
         signalId: randomUUID(),
         description: { type: 'answer', sdp },
+        ...(hostIdentity ? { hostIdentity } : {}),
         sentAt: Date.now(),
       });
     });
