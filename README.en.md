@@ -266,7 +266,7 @@ docker compose up -d
 
 **Production hardening**: non-root (uid 1001) · server ≤1 CPU / 512 MB, web ≤0.5 CPU / 256 MB · log rotation `max-size: 10m` · `no-new-privileges` blocks privilege escalation · `depends_on: service_healthy` accepts traffic only when ready · Caddy completes HSTS / X-Content-Type-Options / X-Frame-Options / Referrer-Policy / Permissions-Policy
 
-**Optional TURN fallback** (when RTC direct transfer is enabled): set `ICE_STUN_URLS` / `ICE_TURN_URLS` / `TURN_SHARED_SECRET` in `.env` alongside a coturn instance for a relay path on restricted networks.
+**Optional TURN fallback** (when RTC direct transfer is enabled): set `ICE_STUN_URLS` / `ICE_TURN_URLS` / `TURN_SHARED_SECRET` in `.env` alongside a coturn instance for a relay path on restricted networks. Multi-region deployments can use `TURN_REGIONS` (JSON) and `TURN_DEFAULT_REGION`; multi-instance deployments can set `RB_REDIS_URL` to forward control-plane messages over Redis Pub/Sub (single-instance stays the default).
 
 ### Bare Metal
 
