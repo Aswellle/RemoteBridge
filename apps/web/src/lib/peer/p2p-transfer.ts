@@ -31,8 +31,15 @@ const MAX_CONFIGURED_CHUNK_SIZE = 1024 * 1024;
 const FRAME_HEADROOM = 2048;
 
 /** 解析 P2P chunk 大小配置：NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE（字节，钳制 16 KiB–1 MiB）。 */
-export function configuredP2pChunkSize(env: NodeJS.ProcessEnv = process.env): number {
-  const parsed = Number(env.NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE);
+export function configuredP2pChunkSize(env?: Record<string, string | undefined>): number {
+  let raw: string | undefined;
+  if (env) {
+    raw = env.NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE;
+  } else if (typeof process !== 'undefined' && process.env) {
+    // 浏览器环境由构建器内联 NEXT_PUBLIC_*；无 process 的环境安全回退默认值
+    raw = process.env.NEXT_PUBLIC_RTC_P2P_CHUNK_SIZE;
+  }
+  const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) return CHUNK_SIZE;
   return Math.min(MAX_CONFIGURED_CHUNK_SIZE, Math.max(MIN_CHUNK_SIZE, Math.floor(parsed)));
 }
@@ -40,7 +47,7 @@ export function configuredP2pChunkSize(env: NodeJS.ProcessEnv = process.env): nu
 /** 实际 chunk 大小：不超过 DataChannel 单帧上限（扣除帧头）。 */
 export function resolveP2pChunkSize(
   maxMessageSize: number,
-  env: NodeJS.ProcessEnv = process.env,
+  env?: Record<string, string | undefined>,
 ): number {
   const maxPayload = maxMessageSize - FRAME_HEADROOM;
   return Math.max(1024, Math.min(configuredP2pChunkSize(env), maxPayload));
