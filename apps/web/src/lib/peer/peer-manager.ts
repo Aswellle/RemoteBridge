@@ -11,6 +11,10 @@
  * - restart 使用 RTCPeerConnection.restartIce() + 新 offer。
  */
 import type { RtcSignalPayload } from '@remotebridge/shared';
+import {
+  generateIdentityChallenge,
+  verifyAndPinHostIdentity,
+} from './host-identity';
 
 export type PeerPath = 'direct' | 'turn';
 
@@ -54,6 +58,10 @@ export interface BrowserIceConfig {
 export interface BrowserPeerManagerOptions {
   sessionId: string;
   clientId?: string;
+  /** Host 标识；设置后启用 Host 指纹签名校验与 TOFU 固定（M8） */
+  hostId?: string;
+  /** 测试注入的存储（默认 localStorage） */
+  storage?: Storage;
   sendSignal: (payload: RtcSignalPayload) => void;
   iceConfig?: BrowserIceConfig;
   createPeerConnection?: PeerConnectionFactory;
@@ -98,6 +106,8 @@ export class BrowserPeerManager {
   private queue: Promise<void> = Promise.resolve();
   private path: PeerPath | null = null;
   private closed = false;
+  /** 当前 offer 的随机挑战；Host 在 answer 的 hostIdentity 中签名它 */
+  private challenge: string | null = null;
 
   constructor(options: BrowserPeerManagerOptions) {
     this.options = options;
@@ -203,8 +213,10 @@ export class BrowserPeerManager {
     if (this.options.iceConfig?.iceTransportPolicy === 'relay') {
       await waitForGathering(pc, 5000);
     }
+    this.challenge = generateIdentityChallenge();
     this.sendSignal('offer', {
       description: { type: 'offer', sdp: pc.localDescription?.sdp ?? offer.sdp ?? '' },
+      challenge: this.challenge,
     });
   }
 
@@ -296,6 +308,24 @@ export class BrowserPeerManager {
   private async handleAnswer(payload: RtcSignalPayload): Promise<void> {
     const sdp = payload.description?.sdp;
     if (!sdp || !this.pc) return;
+    // M8：校验 Host 指纹签名并 TOFU 固定；失败则拒绝 answer（P2P 不可用，
+    // 文件传输继续留在 Legacy WSS，不影响既有功能）。
+    if (this.options.hostId && this.challenge) {
+      const check = await verifyAndPinHostIdentity({
+        hostId: this.options.hostId,
+        sessionId: this.options.sessionId,
+        clientId: this.options.clientId,
+        challenge: this.challenge,
+        sdp,
+        proof: payload.hostIdentity,
+        storage: this.options.storage,
+      });
+      if (!check.ok) {
+        this.options.onError?.(new Error(`Host 身份校验失败: ${check.reason}`));
+        await this.close(`host identity ${check.reason}`);
+        return;
+      }
+    }
     await this.pc.setRemoteDescription({ type: 'answer', sdp });
     this.remoteDescriptionSet = true;
     await this.flushCandidates();
@@ -341,8 +371,10 @@ export class BrowserPeerManager {
       restartable.restartIce();
       const offer = await pc.createOffer({ iceRestart: true });
       await pc.setLocalDescription(offer);
+      this.challenge = generateIdentityChallenge();
       this.sendSignal('offer', {
         description: { type: 'offer', sdp: offer.sdp ?? '' },
+        challenge: this.challenge,
       });
       return;
     }

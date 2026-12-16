@@ -1,6 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { RtcSignalPayload } from '@remotebridge/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { generateKeyPairSync, sign, webcrypto } from 'node:crypto';
+import type { RtcHostIdentityProof, RtcSignalPayload } from '@remotebridge/shared';
 import { BrowserPeerManager, getSelectedPath } from '../src/lib/peer/peer-manager';
+import {
+  buildHostIdentityPayload,
+  loadPinnedHostIdentity,
+} from '../src/lib/peer/host-identity';
 
 class FakeDataChannel {
   closed = false;
@@ -295,5 +300,133 @@ describe('getDiagnostics', () => {
       selectedRemoteType: 'unknown',
       transportType: 'unknown',
     });
+  });
+});
+
+class MemoryStorage implements Storage {
+  private data = new Map<string, string>();
+  get length(): number { return this.data.size; }
+  clear(): void { this.data.clear(); }
+  getItem(key: string): string | null { return this.data.get(key) ?? null; }
+  key(index: number): string | null { return [...this.data.keys()][index] ?? null; }
+  removeItem(key: string): void { this.data.delete(key); }
+  setItem(key: string, value: string): void { this.data.set(key, value); }
+}
+
+const HOST_FINGERPRINT = `sha-256 ${Array.from({ length: 32 }, (_, i) =>
+  i.toString(16).padStart(2, '0').toUpperCase(),
+).join(':')}`;
+const SIGNED_ANSWER_SDP = `v=0\r\na=fingerprint:sha-256 ${HOST_FINGERPRINT.slice(8)}\r\n`;
+
+function createHostKey() {
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  return {
+    publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'),
+    privateKey,
+  };
+}
+
+function signedAnswer(
+  key: ReturnType<typeof createHostKey>,
+  challenge: string,
+): RtcSignalPayload {
+  const payload = buildHostIdentityPayload({
+    sessionId: 'session-1',
+    clientId: 'client-1',
+    challenge,
+    fingerprint: HOST_FINGERPRINT,
+  });
+  const proof: RtcHostIdentityProof = {
+    version: 1,
+    algorithm: 'ecdsa-p256-sha256',
+    publicKey: key.publicKey,
+    fingerprint: HOST_FINGERPRINT,
+    signature: sign('sha256', Buffer.from(payload, 'utf8'), {
+      key: key.privateKey,
+      dsaEncoding: 'ieee-p1363',
+    }).toString('base64url'),
+  };
+  return {
+    ...answerPayload(),
+    description: { type: 'answer', sdp: SIGNED_ANSWER_SDP },
+    hostIdentity: proof,
+  };
+}
+
+function createVerifiedManager(storage: Storage, errors: unknown[]) {
+  const sent: RtcSignalPayload[] = [];
+  let pc!: FakePeerConnection;
+  const manager = new BrowserPeerManager({
+    sessionId: 'session-1',
+    clientId: 'client-1',
+    hostId: 'host-1',
+    storage,
+    sendSignal: (payload) => sent.push(payload),
+    iceConfig: { iceServers: [{ urls: 'stun:stun.example.test:3478' }] },
+    createPeerConnection: () => {
+      pc = new FakePeerConnection();
+      return pc as unknown as RTCPeerConnection;
+    },
+    onError: (err) => errors.push(err),
+  });
+  return { manager, sent, getPc: () => pc };
+}
+
+describe('BrowserPeerManager host identity verification', () => {
+  beforeEach(() => {
+    vi.stubGlobal('crypto', webcrypto);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('sends a challenge in the offer and rejects an answer without proof', async () => {
+    const errors: unknown[] = [];
+    const { manager, sent, getPc } = createVerifiedManager(new MemoryStorage(), errors);
+    await manager.connect();
+    expect(sent[0].challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+    await manager.handleSignal(answerPayload());
+    expect(getPc().remoteDescriptions).toHaveLength(0);
+    expect(manager.isClosed()).toBe(true);
+    expect(errors).toHaveLength(1);
+  });
+
+  it('accepts a valid signed answer, pins the key, and rejects a changed key', async () => {
+    const storage = new MemoryStorage();
+    const errors: unknown[] = [];
+    const key = createHostKey();
+    const first = createVerifiedManager(storage, errors);
+    await first.manager.connect();
+    const challenge = first.sent[0].challenge!;
+
+    await first.manager.handleSignal(signedAnswer(key, challenge));
+    expect(first.getPc().remoteDescriptions).toHaveLength(1);
+    expect(errors).toHaveLength(0);
+    expect(loadPinnedHostIdentity('host-1', storage)?.publicKey).toBe(key.publicKey);
+
+    // 同一公钥的新会话：验证通过
+    const second = createVerifiedManager(storage, errors);
+    await second.manager.connect();
+    await second.manager.handleSignal(signedAnswer(key, second.sent[0].challenge!));
+    expect(second.getPc().remoteDescriptions).toHaveLength(1);
+
+    // 公钥变化：拒绝并关闭
+    const other = createHostKey();
+    const third = createVerifiedManager(storage, errors);
+    await third.manager.connect();
+    await third.manager.handleSignal(signedAnswer(other, third.sent[0].challenge!));
+    expect(third.getPc().remoteDescriptions).toHaveLength(0);
+    expect(third.manager.isClosed()).toBe(true);
+  });
+
+  it('rejects a proof signed for a different challenge', async () => {
+    const errors: unknown[] = [];
+    const key = createHostKey();
+    const { manager, getPc } = createVerifiedManager(new MemoryStorage(), errors);
+    await manager.connect();
+    await manager.handleSignal(signedAnswer(key, 'z'.repeat(43)));
+    expect(getPc().remoteDescriptions).toHaveLength(0);
+    expect(manager.isClosed()).toBe(true);
   });
 });

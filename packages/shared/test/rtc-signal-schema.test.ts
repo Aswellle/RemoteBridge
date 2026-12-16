@@ -146,3 +146,92 @@ describe('RTC_SIGNAL schema', () => {
     ).toThrow(InvalidPayloadError);
   });
 });
+
+const VALID_FINGERPRINT = `sha-256 ${Array.from({ length: 32 }, () => 'AB').join(':')}`;
+const VALID_HOST_IDENTITY = {
+  version: 1,
+  algorithm: 'ecdsa-p256-sha256',
+  publicKey: 'A'.repeat(87),
+  fingerprint: VALID_FINGERPRINT,
+  signature: 'B'.repeat(86),
+};
+
+describe('RTC_SIGNAL host identity fields', () => {
+  it('accepts challenge in offer and hostIdentity in answer', () => {
+    const offerPayload = offer({ challenge: 'c'.repeat(43) });
+    const validatedOffer = validateMessage(envelope(offerPayload), 'client');
+    expect((validatedOffer.payload as Record<string, unknown>).challenge).toBe('c'.repeat(43));
+
+    const answerPayload = offer({
+      kind: 'answer',
+      signalId: 'signal-answer',
+      description: { type: 'answer', sdp: 'v=0\r\na=recvonly\r\n' },
+      hostIdentity: { ...VALID_HOST_IDENTITY, fingerprint: VALID_FINGERPRINT.toLowerCase() },
+    });
+    const validatedAnswer = validateMessage(envelope(answerPayload), 'host');
+    expect((validatedAnswer.payload as Record<string, unknown>).hostIdentity).toEqual(VALID_HOST_IDENTITY);
+  });
+
+  it('rejects challenge/hostIdentity on the wrong kinds', () => {
+    expect(() =>
+      validateMessage(envelope(offer({
+        kind: 'answer',
+        description: { type: 'answer', sdp: 'v=0' },
+        challenge: 'c'.repeat(43),
+      }))),
+    ).toThrow(InvalidPayloadError);
+
+    expect(() =>
+      validateMessage(envelope(offer({
+        kind: 'ice-candidate',
+        description: undefined,
+        candidate: { candidate: 'candidate:1' },
+        hostIdentity: VALID_HOST_IDENTITY,
+      }))),
+    ).toThrow(InvalidPayloadError);
+
+    expect(() =>
+      validateMessage(envelope(offer({ hostIdentity: VALID_HOST_IDENTITY }))),
+    ).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects malformed challenge and hostIdentity', () => {
+    expect(() => validateMessage(envelope(offer({ challenge: 'short' })))).toThrow(InvalidPayloadError);
+    expect(() => validateMessage(envelope(offer({ challenge: 'bad char!'.repeat(4) })))).toThrow(InvalidPayloadError);
+
+    const answerBase = {
+      kind: 'answer',
+      description: { type: 'answer', sdp: 'v=0' },
+    };
+    expect(() =>
+      validateMessage(envelope(offer({
+        ...answerBase,
+        hostIdentity: { ...VALID_HOST_IDENTITY, algorithm: 'rsa-sha1' },
+      }))),
+    ).toThrow(InvalidPayloadError);
+    expect(() =>
+      validateMessage(envelope(offer({
+        ...answerBase,
+        hostIdentity: { ...VALID_HOST_IDENTITY, fingerprint: 'sha-256 not-a-fingerprint' },
+      }))),
+    ).toThrow(InvalidPayloadError);
+    expect(() =>
+      validateMessage(envelope(offer({
+        ...answerBase,
+        hostIdentity: { ...VALID_HOST_IDENTITY, publicKey: 'short' },
+      }))),
+    ).toThrow(InvalidPayloadError);
+    expect(() =>
+      validateMessage(envelope(offer({
+        ...answerBase,
+        hostIdentity: { ...VALID_HOST_IDENTITY, signature: 'short' },
+      }))),
+    ).toThrow(InvalidPayloadError);
+    expect(() =>
+      validateMessage(envelope(offer({
+        ...answerBase,
+        hostIdentity: { ...VALID_HOST_IDENTITY, version: 2 },
+      }))),
+    ).toThrow(InvalidPayloadError);
+  });
+});

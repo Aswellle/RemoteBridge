@@ -57,6 +57,7 @@ import type {
   RtcStatsPayload,
   RtcSessionDescriptionPayload,
   RtcIceCandidatePayload,
+  RtcHostIdentityProof,
   SessionRevokedPayload,
   UploadCancelPayload,
   UploadEndPayload,
@@ -948,6 +949,11 @@ const RTC_MAX_CANDIDATE_CHARS = 4096;
 const RTC_MAX_SDP_MID_CHARS = 256;
 const RTC_MAX_USERNAME_FRAGMENT_CHARS = 256;
 const RTC_SDP_TYPES = ['offer', 'answer'] as const;
+const RTC_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+const RTC_PUBLIC_KEY_PATTERN = /^[A-Za-z0-9_-]{32,256}$/;
+const RTC_SIGNATURE_PATTERN = /^[A-Za-z0-9_-]{64,256}$/;
+const RTC_FINGERPRINT_PATTERN = /^sha-256(?: [0-9a-f]{2}(?::[0-9a-f]{2}){31})$/i;
+const RTC_IDENTITY_ALGORITHMS = ['ecdsa-p256-sha256'] as const;
 
 function validateRtcDescription(value: unknown): RtcSessionDescriptionPayload {
   if (!isObject(value)) {
@@ -983,6 +989,35 @@ function validateRtcCandidate(value: unknown): RtcIceCandidatePayload {
   };
 }
 
+function validateRtcHostIdentity(value: unknown): RtcHostIdentityProof {
+  if (!isObject(value)) {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'hostIdentity must be an object');
+  }
+  if (value.version !== 1) {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'hostIdentity.version must be 1');
+  }
+  const algorithm = asEnum(value.algorithm, 'hostIdentity.algorithm', RTC_IDENTITY_ALGORITHMS);
+  const publicKey = asString(value.publicKey, 'hostIdentity.publicKey', 256);
+  if (!RTC_PUBLIC_KEY_PATTERN.test(publicKey)) {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'hostIdentity.publicKey is invalid');
+  }
+  const fingerprint = asString(value.fingerprint, 'hostIdentity.fingerprint', 128);
+  if (!RTC_FINGERPRINT_PATTERN.test(fingerprint)) {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'hostIdentity.fingerprint is invalid');
+  }
+  const signature = asString(value.signature, 'hostIdentity.signature', 256);
+  if (!RTC_SIGNATURE_PATTERN.test(signature)) {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'hostIdentity.signature is invalid');
+  }
+  return {
+    version: 1,
+    algorithm,
+    publicKey,
+    fingerprint: `sha-256 ${fingerprint.slice('sha-256 '.length).toUpperCase()}`,
+    signature,
+  };
+}
+
 function validateRtcSignalPayload(payload: unknown): RtcSignalPayload {
   const p = asPayloadObject(payload, WSMessageType.RTC_SIGNAL);
   if (p.version !== 1) {
@@ -1013,6 +1048,22 @@ function validateRtcSignalPayload(payload: unknown): RtcSignalPayload {
     );
   }
 
+  if (p.challenge !== undefined && kind !== 'offer') {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'challenge is only allowed in offer');
+  }
+  if (p.hostIdentity !== undefined && kind !== 'answer') {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'hostIdentity is only allowed in answer');
+  }
+  const challenge = p.challenge === undefined
+    ? undefined
+    : asString(p.challenge, 'challenge', 128);
+  if (challenge !== undefined && !RTC_CHALLENGE_PATTERN.test(challenge)) {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'challenge is invalid');
+  }
+  const hostIdentity = p.hostIdentity === undefined
+    ? undefined
+    : validateRtcHostIdentity(p.hostIdentity);
+
   return {
     version: 1,
     kind,
@@ -1021,6 +1072,8 @@ function validateRtcSignalPayload(payload: unknown): RtcSignalPayload {
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
     description,
     candidate,
+    ...(challenge !== undefined ? { challenge } : {}),
+    ...(hostIdentity !== undefined ? { hostIdentity } : {}),
     sentAt: asNonNegativeInt(p.sentAt, 'sentAt', Number.MAX_SAFE_INTEGER),
   };
 }

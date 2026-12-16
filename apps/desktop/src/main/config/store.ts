@@ -46,6 +46,10 @@ interface ConfigSchema {
   lastLaunchVersion: string;
   /** 自托管 Relay 的 CA 证书文件路径（PEM）。空字符串表示只用内置根证书 */
   extraCaCertPath: string;
+  /** Host 设备身份私钥（PKCS8 PEM，经 safeStorage 加密），用于签名 DTLS 指纹 */
+  hostIdentityPrivateKey: string;
+  /** Host 设备身份公钥（SPKI DER base64url） */
+  hostIdentityPublicKey: string;
 }
 
 // ===== 默认值 =====
@@ -72,6 +76,8 @@ const defaults: ConfigSchema = {
   firstLaunchDone: false,
   lastLaunchVersion: '',
   extraCaCertPath: '',
+  hostIdentityPrivateKey: '',
+  hostIdentityPublicKey: '',
 };
 
 // ===== safeStorage 加密工具 =====
@@ -256,6 +262,12 @@ export const config = {
     return configStore.get('extraCaCertPath', '');
   },
   setExtraCaCertPath: (value: string): void => { configStore.set('extraCaCertPath', value); },
+
+  // Host 设备身份密钥（M8）：用于签名 DTLS 指纹，首次启用 RTC 时生成。
+  getHostIdentityPrivateKey: (): string => decryptField(configStore.get('hostIdentityPrivateKey', '')),
+  setHostIdentityPrivateKey: (value: string): void => { configStore.set('hostIdentityPrivateKey', encryptField(value)); },
+  getHostIdentityPublicKey: (): string => configStore.get('hostIdentityPublicKey', ''),
+  setHostIdentityPublicKey: (value: string): void => { configStore.set('hostIdentityPublicKey', value); },
 
   // 批量获取所有配置
   getAll: (): ConfigSchema => configStore.store,

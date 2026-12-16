@@ -7,6 +7,12 @@ import {
   type NativePeerConnection,
   type NativeSelectedPair,
 } from '../src/main/peer/peer-manager';
+import {
+  buildHostIdentityPayload,
+  createHostIdentitySigner,
+  generateHostIdentityKey,
+  verifyHostIdentitySignature,
+} from '../src/main/peer/host-identity';
 
 class FakeDataChannel implements NativeDataChannel {
   closed = false;
@@ -147,6 +153,55 @@ describe('PeerManager', () => {
       sessionId: 'session-1',
       candidate: { candidate: 'candidate:1 1 UDP 1 127.0.0.1 5000 typ host', sdpMid: '0', sdpMLineIndex: 0 },
     });
+  });
+
+  it('signs the answer DTLS fingerprint when the offer carries a challenge', () => {
+    const keyPair = generateHostIdentityKey();
+    const { manager, sent, pcs } = createManager({
+      hostIdentity: createHostIdentitySigner(keyPair),
+    });
+    const challenge = 'c'.repeat(43);
+    manager.handleSignal(offerPayload({ challenge }));
+
+    const rawFingerprint = Array.from({ length: 32 }, (_, i) =>
+      i.toString(16).padStart(2, '0'),
+    ).join(':');
+    const answerSdp = `v=0\r\na=fingerprint:sha-256 ${rawFingerprint}\r\n`;
+    pcs[0].triggerAnswer(answerSdp);
+
+    const answer = sent.find((signal) => signal.kind === 'answer');
+    const proof = answer?.hostIdentity;
+    const normalized = `sha-256 ${rawFingerprint.toUpperCase()}`;
+    expect(proof).toBeDefined();
+    expect(proof).toMatchObject({
+      version: 1,
+      algorithm: 'ecdsa-p256-sha256',
+      fingerprint: normalized,
+      publicKey: keyPair.publicKeySpkiBase64Url,
+    });
+    expect(verifyHostIdentitySignature({
+      publicKeySpkiBase64Url: proof!.publicKey,
+      payload: buildHostIdentityPayload({
+        sessionId: 'session-1',
+        clientId: 'client-1',
+        challenge,
+        fingerprint: normalized,
+      }),
+      signatureBase64Url: proof!.signature,
+    })).toBe(true);
+  });
+
+  it('omits hostIdentity when there is no challenge or signer', () => {
+    const keyPair = generateHostIdentityKey();
+    const withSigner = createManager({ hostIdentity: createHostIdentitySigner(keyPair) });
+    withSigner.manager.handleSignal(offerPayload());
+    withSigner.pcs[0].triggerAnswer('v=0\r\na=fingerprint:sha-256 00:00\r\n');
+    expect(withSigner.sent.find((signal) => signal.kind === 'answer')?.hostIdentity).toBeUndefined();
+
+    const withoutSigner = createManager();
+    withoutSigner.manager.handleSignal(offerPayload({ challenge: 'c'.repeat(43) }));
+    withoutSigner.pcs[0].triggerAnswer('v=0\r\na=fingerprint:sha-256 00:00\r\n');
+    expect(withoutSigner.sent.find((signal) => signal.kind === 'answer')?.hostIdentity).toBeUndefined();
   });
 
   it('adds remote candidates after the offer and drops them for unknown sessions', () => {

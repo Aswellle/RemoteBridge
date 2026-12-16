@@ -484,6 +484,22 @@ export interface RtcIceCandidatePayload {
   usernameFragment?: string;
 }
 
+/**
+ * Host 对自身 DTLS 指纹的签名证明（M8）。
+ * Browser 用 publicKey 校验 signature，确认 answer SDP 中的 a=fingerprint
+ * 确实由 Host 签发；首次连接按 TOFU 固定 publicKey，后续变化即拒绝。
+ */
+export interface RtcHostIdentityProof {
+  version: 1;
+  algorithm: 'ecdsa-p256-sha256';
+  /** base64url(SPKI DER) 公钥 */
+  publicKey: string;
+  /** 规范化指纹：`sha-256 XX:XX:...`（与 answer SDP 的 a=fingerprint 一致） */
+  fingerprint: string;
+  /** base64url(IEEE P1363 ECDSA-SHA256 签名) */
+  signature: string;
+}
+
 export interface RtcSignalPayload extends RelayRoutingFields {
   version: 1;
   kind: RtcSignalKind;
@@ -495,6 +511,10 @@ export interface RtcSignalPayload extends RelayRoutingFields {
   signalId: string;
   description?: RtcSessionDescriptionPayload;
   candidate?: RtcIceCandidatePayload;
+  /** 仅 offer：Browser 生成的随机挑战，Host 在 hostIdentity 中签名 */
+  challenge?: string;
+  /** 仅 answer：Host 对 answer SDP 指纹的签名证明 */
+  hostIdentity?: RtcHostIdentityProof;
   sentAt: number;
 }
 
