@@ -19,6 +19,7 @@ import { resourceRegistry } from './resource-registry';
 import { dropPendingResourcesForSession } from '../ws/pending-resources';
 import { rejectPendingRequestsForSession } from '../ws/pending-requests';
 import { RATE_LIMIT_CONFIG, WSMessageType } from '@remotebridge/shared';
+import { publishClusterSessionRevoke } from '../cluster/cluster-bus';
 import {
   evaluateRefreshRotation,
   normalizeRefreshVersion,
@@ -114,6 +115,8 @@ async function revokeSessionForRefreshReuse(params: {
   } catch {
     // 客户端可能已离线
   }
+  // 多实例：通知其他实例关闭该会话的本地连接并取消传输
+  publishClusterSessionRevoke(sessionId);
 }
 
 function parseCookieValue(cookieHeader: string | undefined, name: string): string | undefined {
@@ -838,6 +841,8 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
     } catch {
       // 通知失败不影响吊销本身（数据库状态已更新）
     }
+    // 多实例：通知其他实例关闭该会话的本地连接并取消传输
+    publishClusterSessionRevoke(sessionId);
 
     const response: ApiResponse<null> = {
       success: true,

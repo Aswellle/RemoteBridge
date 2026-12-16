@@ -9,7 +9,21 @@ import {
   forEachClient,
   getConnMeta,
 } from './connection-registry';
+import { publishClusterDeliver } from '../cluster/cluster-bus';
 import { logger } from '../utils/logger';
+
+function normalizeWireMessage(message: Partial<WSMessage>): WSMessage | null {
+  if (!message.type) return null;
+  return {
+    id: message.id ?? randomUUID(),
+    type: message.type,
+    payload: message.payload ?? {},
+    timestamp: message.timestamp ?? Date.now(),
+    ...(message.sessionId ? { sessionId: message.sessionId } : {}),
+    ...(message.senderId ? { senderId: message.senderId } : {}),
+    ...(message.senderType ? { senderType: message.senderType } : {}),
+  };
+}
 
 // ===== 发送 WS 消息（统一序列化） =====
 export function sendWSMessage(ws: WebSocket, message: Partial<WSMessage>): void {
@@ -24,13 +38,18 @@ export function sendWSMessage(ws: WebSocket, message: Partial<WSMessage>): void 
   }
 }
 // ===== 中继消息到 Host =====
-export function relayToHost(msg: WSMessage, hostId: string, _sessionId?: string): boolean {
+export function relayToHost(msg: WSMessage, hostId: string, sessionId?: string): boolean {
   const hostWs = getHostSocket(hostId);
   if (hostWs) {
     sendWSMessage(hostWs, msg);
     return true;
   }
-  return false;
+  // 多实例：本地没有该 Host 的连接时经集群总线转发到持有连接的实例
+  return publishClusterDeliver({
+    target: { kind: 'host', hostId },
+    ...(sessionId ? { sessionId } : {}),
+    message: msg,
+  });
 }
 
 // ===== 中继二进制帧到 Host（V2 Upload Chunk P1-01） =====
@@ -75,7 +94,16 @@ export function relayToClient(msg: WSMessage, clientId: string, sessionId?: stri
         found = true;
       }
     });
-    return found;
+    if (found) return true;
+  }
+
+  // 多实例：本地没有该 Client 的连接时经集群总线转发
+  if (clientId) {
+    return publishClusterDeliver({
+      target: { kind: 'client', clientId },
+      ...(sessionId ? { sessionId } : {}),
+      message: msg,
+    });
   }
 
   return false;
@@ -94,11 +122,21 @@ export function relayToClientFromHost(
   if (clientId) {
     const clientWs = getClientSocket(clientId);
     const clientMeta = clientWs ? getConnMeta(clientWs) : undefined;
-    if (clientWs && clientMeta?.hostId === hostId) {
-      sendWSMessage(clientWs, msg);
-      return true;
+    if (clientWs) {
+      if (clientMeta?.hostId === hostId) {
+        sendWSMessage(clientWs, msg);
+        return true;
+      }
+      // 本地 socket 属于其他 Host：绝不转发，也不走集群总线
+      return false;
     }
-    return false;
+    // 多实例：目标 Client 不在本实例时经集群总线转发；接收端会复核 hostId/sessionId
+    return publishClusterDeliver({
+      target: { kind: 'client', clientId },
+      hostId,
+      ...(sessionId ? { sessionId } : {}),
+      message: msg,
+    });
   }
 
   if (sessionId) {
@@ -181,6 +219,11 @@ export function notifyHost(hostId: string, type: WSMessageType, payload: unknown
       payload,
       timestamp: Date.now(),
     });
+    return;
+  }
+  const message = normalizeWireMessage({ type, payload, timestamp: Date.now() });
+  if (message) {
+    publishClusterDeliver({ target: { kind: 'host', hostId }, message });
   }
 }
 
@@ -231,7 +274,9 @@ export function sendToClient(clientId: string, message: Partial<WSMessage>): boo
     sendWSMessage(clientWs, message);
     return true;
   }
-  return false;
+  const wire = normalizeWireMessage(message);
+  if (!wire) return false;
+  return publishClusterDeliver({ target: { kind: 'client', clientId }, message: wire });
 }
 
 // ===== 发送消息给特定 Host =====
@@ -241,5 +286,7 @@ export function sendToHost(hostId: string, message: Partial<WSMessage>): boolean
     sendWSMessage(hostWs, message);
     return true;
   }
-  return false;
+  const wire = normalizeWireMessage(message);
+  if (!wire) return false;
+  return publishClusterDeliver({ target: { kind: 'host', hostId }, message: wire });
 }
