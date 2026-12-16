@@ -1,0 +1,113 @@
+# RemoteBridge staging — 多实例联调覆盖文件
+#
+# 与默认单实例编排叠加使用，不改变 `docker compose up -d` 的默认行为：
+#
+#   cd deploy/staging
+#   RB_REDIS_PASSWORD=... docker compose -f docker-compose.yml -f docker-compose.cluster.yml up -d
+#
+# 作用：
+# - 增加 redis 服务（仅 internal 网络，不开公网端口）
+# - server 注入 RB_REDIS_URL / TURN_REGIONS / TURN_DEFAULT_REGION
+# - 增加 server-b 第二实例，验证跨实例控制面路由
+#
+# 约束（重要）：
+# - 两个 server 实例共用同一个 server-data 卷。SQLite 在 WAL 模式下支持同主机
+#   多进程访问，这是联调手段；生产多实例必须迁移到 PostgreSQL（见
+#   docs/implementation/Next-Gen-M8-Postgres-Assessment.md）。
+# - 不要设置 RB_INSTANCE_ID：各实例必须生成各自的随机 ID，否则 cluster bus 会
+#   把自己的消息当成外部消息忽略掉。
+# - 二进制文件块（relayBinaryToHost）不经过 cluster bus，文件传输仍要求
+#   Host 与 Client 落在同一实例（粘性路由）。这里不修改 Caddy 的负载均衡，
+#   保持默认 staging 可用。
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - 'yes'
+      - --requirepass
+      - ${RB_REDIS_PASSWORD:?set RB_REDIS_PASSWORD}
+    expose:
+      - '6379'
+    volumes:
+      - redis-data:/data
+    networks: [internal]
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a "$${REDIS_PASSWORD}" --no-auth-warning ping | grep -q PONG']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    environment:
+      REDIS_PASSWORD: ${RB_REDIS_PASSWORD:?set RB_REDIS_PASSWORD}
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options:
+        max-size: '5m'
+        max-file: '2'
+
+  server:
+    environment:
+      RB_REDIS_URL: redis://:${RB_REDIS_PASSWORD:?set RB_REDIS_PASSWORD}@redis:6379
+      RB_CLUSTER_CHANNEL: ${RB_CLUSTER_CHANNEL:-rb:cluster}
+      TURN_REGIONS: ${TURN_REGIONS:-}
+      TURN_DEFAULT_REGION: ${TURN_DEFAULT_REGION:-}
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # 第二实例：与 server 共享数据卷，用于验证跨实例控制面路由。
+  server-b:
+    build:
+      context: ../..
+      dockerfile: apps/server/Dockerfile
+    restart: unless-stopped
+    environment:
+      RELAY_PORT: '3001'
+      RELAY_HOST: '0.0.0.0'
+      NODE_ENV: production
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET}
+      ALLOWED_ORIGINS: ${CONNECT_WEB_ORIGIN:-https://connect.staging.localhost}
+      RB_DATA_DIR: /data
+      RB_REDIS_URL: redis://:${RB_REDIS_PASSWORD:?set RB_REDIS_PASSWORD}@redis:6379
+      RB_CLUSTER_CHANNEL: ${RB_CLUSTER_CHANNEL:-rb:cluster}
+      RTC_SIGNALING_ENABLED: ${RTC_SIGNALING_ENABLED:-true}
+      ICE_STUN_URLS: ${ICE_STUN_URLS:-stun:turn.staging.localhost:3478}
+      ICE_TURN_URLS: ${ICE_TURN_URLS:-turn:turn.staging.localhost:3478?transport=udp}
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?set TURN_SHARED_SECRET}
+      TURN_CREDENTIAL_TTL_SECONDS: ${TURN_CREDENTIAL_TTL_SECONDS:-600}
+      TURN_REGIONS: ${TURN_REGIONS:-}
+      TURN_DEFAULT_REGION: ${TURN_DEFAULT_REGION:-}
+      ICE_POLICY: ${ICE_POLICY:-all}
+      CONNECT_MAX_ACTIVE_SESSIONS_PER_HOST: ${CONNECT_MAX_ACTIVE_SESSIONS_PER_HOST:-20}
+      CONNECT_MAX_ACTIVE_SESSIONS_PER_CLIENT: ${CONNECT_MAX_ACTIVE_SESSIONS_PER_CLIENT:-5}
+      RTC_FAILURE_ALERT_PCT: ${RTC_FAILURE_ALERT_PCT:-50}
+      RTC_TURN_DAILY_BYTES_ALERT: ${RTC_TURN_DAILY_BYTES_ALERT:-0}
+    volumes:
+      - server-data:/data
+    expose:
+      - '3001'
+    networks: [internal]
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3001/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '5'
+
+volumes:
+  redis-data:

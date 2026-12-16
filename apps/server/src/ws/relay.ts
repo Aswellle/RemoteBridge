@@ -57,20 +57,31 @@ export function relayToHost(msg: WSMessage, hostId: string, sessionId?: string):
 // 当 Host 侧发送缓冲持续堆积时按上限断开 Client，避免 Relay 内存无限增长。
 const RELAY_UPLOAD_BUFFER_LIMIT = 8 * 1024 * 1024;
 
-export function relayBinaryToHost(buffer: Buffer, clientId: string): boolean {
+/**
+ * 二进制帧转发结果。
+ *
+ * 二进制帧只走本地 socket：多实例部署时 Host 可能落在另一实例，此时不能
+ * 静默丢弃（客户端会一直等到超时），必须把原因回传，让上层给客户端一个
+ * 明确的 RESP_UPLOAD_ERROR。
+ */
+export type BinaryRelayResult =
+  | { ok: true }
+  | { ok: false; reason: 'no-session' | 'host-offline' | 'backpressure' };
+
+export function relayBinaryToHost(buffer: Buffer, clientId: string): BinaryRelayResult {
   const hostId = getClientHost(clientId);
-  if (!hostId) return false;
+  if (!hostId) return { ok: false, reason: 'no-session' };
   const hostWs = getHostSocket(hostId);
   if (hostWs && hostWs.readyState === WebSocket.OPEN) {
     if (hostWs.bufferedAmount > RELAY_UPLOAD_BUFFER_LIMIT) {
       const clientWs = getClientSocket(clientId);
       clientWs?.close(4009, 'Upload backpressure limit exceeded');
-      return false;
+      return { ok: false, reason: 'backpressure' };
     }
     hostWs.send(buffer);
-    return true;
+    return { ok: true };
   }
-  return false;
+  return { ok: false, reason: 'host-offline' };
 }
 
 // ===== 中继消息到 Client =====
