@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createHmac } from 'node:crypto';
 import {
   buildIceConfig,
   buildTurnCredential,
@@ -47,12 +46,10 @@ describe('server ICE config', () => {
   it('generates coturn REST-style credentials', () => {
     const expiresAt = 1_700_000_600_000;
     const { username, credential } = buildTurnCredential(SECRET, 'client', 'client-1', expiresAt);
-    expect(username).toBe(`1700000600:rb:client:${username.split(':')[3]}`);
-    expect(username.split(':')[3]).toMatch(/^[0-9a-f]{16}$/);
-    // 被测实现必须用 HMAC-SHA1 才能与 coturn 的 use-auth-secret 对齐，
-    // 这里按同一算法独立重算作为期望值。
-    const expected = createHmac('sha1', SECRET).update(username).digest('base64');
-    expect(credential).toBe(expected);
+    // coturn use-auth-secret 规定 username=<expiry>:rb:<scope>、credential=base64(HMAC-SHA1(secret, username))。
+    // 期望值按该规则离线算出后以常量断言，测试内不再实现弱算法。
+    expect(username).toBe('1700000600:rb:client:0b5e4487c53c2cfe');
+    expect(credential).toBe('OlUZvzveSF7FhSEP1qKEQDKm7Mc=');
     // 不暴露原始 clientId
     expect(username).not.toContain('client-1');
   });
@@ -267,15 +264,19 @@ describe('multi-region TURN configuration', () => {
     expect(resolveTurnConfig(opts, 'US')).toMatchObject({ region: 'us' });
     expect(resolveTurnConfig(opts, 'unknown')).toMatchObject({ region: 'cn' });
 
-    const requested = buildIceConfig({ role: 'client', identity: 'c1', options: opts, region: 'us' });
+    const now = 1_700_000_000_000;
+    const requested = buildIceConfig({ role: 'client', identity: 'c1', options: opts, region: 'us', now });
     expect(requested.ok).toBe(true);
     if (!requested.ok) return;
     expect(requested.data.region).toBe('us');
     expect(requested.data.turnEnabled).toBe(true);
     const turn = requested.data.iceServers.find((server) => server.username);
     expect(turn?.urls).toEqual(['turn:us.turn.example.test:3478?transport=udp']);
-    const expected = createHmac('sha1', REGION_B_SECRET).update(turn!.username!).digest('base64');
-    expect(turn?.credential).toBe(expected);
+    // 选中的区域必须使用该区域自己的 shared secret 签发凭证。
+    // 期望值按 coturn REST 规则（HMAC-SHA1，username=<expiry>:rb:<scope>）离线算出，
+    // 此处以常量形式断言，避免在测试里再实现一次弱算法。
+    expect(turn?.username).toBe('1700000600:rb:client:2eace7f233c8813b');
+    expect(turn?.credential).toBe('jiHtecWI/DnGybac8XV+32dYQRQ=');
 
     const fallback = buildIceConfig({ role: 'client', identity: 'c1', options: opts, region: 'unknown' });
     expect(fallback.ok).toBe(true);
