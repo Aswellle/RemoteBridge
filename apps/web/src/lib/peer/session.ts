@@ -127,6 +127,9 @@ export class WebPeerSession {
     void this.peer.getDiagnostics().then((diag) => {
       if (this.closed) return;
       const path = diag.path === 'turn' ? 'turn' : diag.path === 'direct' ? 'direct' : 'failed';
+      // 建连耗时来自生命周期状态机：Direct 与 TURN 的协商开销要能比较，
+      // 也是灰度判断「是否退化」的依据。
+      const negotiationMs = this.peer.getPeerState().negotiationMs;
       this.reportStats({
         path,
         selectedLocalType: diag.selectedLocalType,
@@ -135,13 +138,19 @@ export class WebPeerSession {
         ...(diag.rttMs !== undefined ? { rttMs: diag.rttMs } : {}),
         ...(diag.bytesSent !== undefined ? { bytesSent: diag.bytesSent } : {}),
         ...(diag.bytesReceived !== undefined ? { bytesReceived: diag.bytesReceived } : {}),
+        ...(negotiationMs !== undefined ? { handshakeMs: negotiationMs } : {}),
       });
     }).catch(() => {});
   }
 
   private reportStats(payload: Omit<RtcStatsPayload, 'version' | 'role'>): void {
     if (this.closed || !this.options.reportStats) return;
-    const key = `${payload.path}:${payload.selectedLocalType ?? ''}:${payload.selectedRemoteType ?? ''}`;
+    const key = [
+      payload.path,
+      payload.selectedLocalType ?? '',
+      payload.selectedRemoteType ?? '',
+      payload.handshakeMs ?? '',
+    ].join(':');
     if (key === this.lastReportKey) return;
     this.lastReportKey = key;
     this.options.reportStats(payload);

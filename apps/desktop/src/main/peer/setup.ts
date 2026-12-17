@@ -134,10 +134,13 @@ async function initializePeerManager(generation: number): Promise<void> {
         const timer = setTimeout(() => {
           const diag = current.getDiagnostics(sessionId);
           if (!diag) return;
+          // 建连耗时与路径一起上报：Direct 与 TURN 的协商开销要能比较
+          const negotiationMs = current.getPeerState(sessionId)?.negotiationMs;
           recordDesktopTelemetry({
             path: diag.path === 'turn' ? 'turn' : diag.path === 'direct' ? 'direct' : 'failed',
             correlation: { sessionId },
             ...(diag.rttMs !== undefined ? { rttMs: diag.rttMs } : {}),
+            ...(negotiationMs !== undefined ? { handshakeMs: negotiationMs } : {}),
           });
           client.send({
             type: WSMessageType.RTC_STATS,
@@ -151,6 +154,7 @@ async function initializePeerManager(generation: number): Promise<void> {
               ...(diag.rttMs !== undefined ? { rttMs: diag.rttMs } : {}),
               ...(diag.bytesSent !== undefined ? { bytesSent: diag.bytesSent } : {}),
               ...(diag.bytesReceived !== undefined ? { bytesReceived: diag.bytesReceived } : {}),
+              ...(negotiationMs !== undefined ? { handshakeMs: negotiationMs } : {}),
             },
             sessionId,
           });
