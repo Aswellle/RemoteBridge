@@ -184,6 +184,57 @@ describe('download source router', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('reports a unified session snapshot across the fallback', async () => {
+    const sink = new MemorySink();
+    vi.stubGlobal('fetch', vi.fn(async () => httpResponse(206, [4, 5, 6], {
+      'content-range': 'bytes 3-5/6',
+    })));
+    const p2pSource = {
+      download: vi.fn(async ({ write }: { write: (chunk: Uint8Array) => Promise<void> }) => {
+        await write(new Uint8Array([1, 2, 3]));
+        throw new Error('channel lost');
+      }),
+    };
+    const snapshots: Array<Record<string, unknown>> = [];
+
+    await runDownload(baseRequest(sink, {
+      p2p: { handle: 'h-1', source: p2pSource },
+      onSessionUpdate: (snapshot: Record<string, unknown>) => snapshots.push({ ...snapshot }),
+    }) as any);
+
+    expect(snapshots.map((s) => s.state)).toEqual([
+      'accepted',
+      'streaming',
+      'streaming',
+      'completed',
+    ]);
+    const fallbackSnapshot = snapshots[2];
+    expect(fallbackSnapshot).toMatchObject({
+      path: 'http-range',
+      fallbackCount: 1,
+      durableOffset: 3,
+      errorCode: 'channel lost',
+    });
+    expect(snapshots.at(-1)).toMatchObject({
+      state: 'completed',
+      path: 'http-range',
+      receivedOffset: 6,
+      fallbackCount: 1,
+    });
+  });
+
+  it('marks the session failed when the http path also fails', async () => {
+    const sink = new MemorySink();
+    vi.stubGlobal('fetch', vi.fn(async () => httpResponse(500, [])));
+    const snapshots: Array<Record<string, unknown>> = [];
+
+    await expect(runDownload(baseRequest(sink, {
+      onSessionUpdate: (snapshot: Record<string, unknown>) => snapshots.push({ ...snapshot }),
+    }) as any)).rejects.toThrow('HTTP 500');
+
+    expect(snapshots.at(-1)).toMatchObject({ state: 'failed' });
+  });
+
   it('rejects a 206 whose range does not match confirmed bytes', async () => {
     const sink = new MemorySink();
     await sink.write(new Uint8Array([1, 2, 3]));
