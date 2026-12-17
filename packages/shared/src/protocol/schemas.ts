@@ -40,6 +40,7 @@ import type {
   RespFileChunkPayload,
   RespFileErrorPayload,
   RespP2pTransferAcceptedPayload,
+  RespP2pTransferAckPayload,
   RespP2pTransferCompletePayload,
   RespP2pTransferErrorPayload,
   RespP2pTransferProgressPayload,
@@ -891,6 +892,32 @@ function validateRespP2pTransferErrorPayload(payload: unknown): RespP2pTransferE
   };
 }
 
+const TRANSFER_ACK_KINDS_WIRE = ['received', 'written', 'checkpointed', 'committed'] as const;
+
+function validateRespP2pTransferAckPayload(payload: unknown): RespP2pTransferAckPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_P2P_TRANSFER_ACK);
+  const receivedOffset = asNonNegativeInt(p.receivedOffset, 'receivedOffset', Number.MAX_SAFE_INTEGER);
+  const durableOffset = asNonNegativeInt(p.durableOffset, 'durableOffset', Number.MAX_SAFE_INTEGER);
+  if (durableOffset > receivedOffset) {
+    throw new InvalidPayloadError(
+      WSMessageType.RESP_P2P_TRANSFER_ACK,
+      'durableOffset must not exceed receivedOffset',
+    );
+  }
+  return {
+    transferId: asP2pTransferId(p.transferId),
+    attemptId: asP2pTransferId(p.attemptId),
+    peerGeneration: asNonNegativeInt(p.peerGeneration, 'peerGeneration', Number.MAX_SAFE_INTEGER),
+    ackKind: asEnum(p.ackKind, 'ackKind', TRANSFER_ACK_KINDS_WIRE),
+    nextExpectedSeq: asNonNegativeInt(p.nextExpectedSeq, 'nextExpectedSeq', Number.MAX_SAFE_INTEGER),
+    receivedOffset,
+    durableOffset,
+    updatedAt: asNonNegativeInt(p.updatedAt, 'updatedAt', Number.MAX_SAFE_INTEGER),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
 const P2P_UPLOAD_STOP_STATUSES = ['paused', 'completed', 'unknown'] as const;
 
 function validateRespP2pUploadStoppedPayload(payload: unknown): RespP2pUploadStoppedPayload {
@@ -1190,6 +1217,7 @@ const validators = new Map<WSMessageType, ValidatorFn>([
   [WSMessageType.CMD_P2P_UPLOAD_STOP, validateCmdP2pUploadStopPayload],
   [WSMessageType.RESP_P2P_TRANSFER_ACCEPTED, validateRespP2pTransferAcceptedPayload],
   [WSMessageType.RESP_P2P_TRANSFER_PROGRESS, validateRespP2pTransferProgressPayload],
+  [WSMessageType.RESP_P2P_TRANSFER_ACK, validateRespP2pTransferAckPayload],
   [WSMessageType.RESP_P2P_TRANSFER_COMPLETE, validateRespP2pTransferCompletePayload],
   [WSMessageType.RESP_P2P_TRANSFER_ERROR, validateRespP2pTransferErrorPayload],
   [WSMessageType.RESP_P2P_UPLOAD_STOPPED, validateRespP2pUploadStoppedPayload],
@@ -1250,6 +1278,7 @@ export const MESSAGE_DIRECTION: Record<WSMessageType, DirectionPolicy> = {
   [WSMessageType.CMD_P2P_UPLOAD_STOP]: 'client',
   [WSMessageType.RESP_P2P_TRANSFER_ACCEPTED]: 'host',
   [WSMessageType.RESP_P2P_TRANSFER_PROGRESS]: 'host',
+  [WSMessageType.RESP_P2P_TRANSFER_ACK]: 'host',
   [WSMessageType.RESP_P2P_TRANSFER_COMPLETE]: 'host',
   [WSMessageType.RESP_P2P_TRANSFER_ERROR]: 'host',
   [WSMessageType.RESP_P2P_UPLOAD_STOPPED]: 'host',

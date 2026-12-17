@@ -76,6 +76,8 @@ export enum WSMessageType {
   CMD_P2P_UPLOAD_STOP = 'CMD_P2P_UPLOAD_STOP',
   RESP_P2P_TRANSFER_ACCEPTED = 'RESP_P2P_TRANSFER_ACCEPTED',
   RESP_P2P_TRANSFER_PROGRESS = 'RESP_P2P_TRANSFER_PROGRESS',
+  /** 接收端按实际写入/落盘确认的进度（分级 ACK），供发送端窗口与续传使用 */
+  RESP_P2P_TRANSFER_ACK = 'RESP_P2P_TRANSFER_ACK',
   RESP_P2P_TRANSFER_COMPLETE = 'RESP_P2P_TRANSFER_COMPLETE',
   RESP_P2P_TRANSFER_ERROR = 'RESP_P2P_TRANSFER_ERROR',
   RESP_P2P_UPLOAD_STOPPED = 'RESP_P2P_UPLOAD_STOPPED',
@@ -616,6 +618,27 @@ export interface RespP2pTransferErrorPayload extends RelayRoutingFields {
   transferId: string;
   code: string;
   message: string;
+}
+
+/**
+ * 应用层 ACK 类型（与 transfer/identity.ts 的 TransferAckKind 同值）。
+ * 这里内联字面量而不是 import，避免 ws-types ↔ transfer/model 的循环依赖。
+ */
+export type TransferAckKindWire = 'received' | 'written' | 'checkpointed' | 'committed';
+
+/**
+ * 接收端 ACK：告诉发送端“我已经按序收下/写入/落盘到哪个位置”。
+ * 只有 ackKind === 'checkpointed' 的 durableOffset 可作为跨进程续传点。
+ */
+export interface RespP2pTransferAckPayload extends RelayRoutingFields {
+  transferId: string;
+  attemptId: string;
+  peerGeneration: number;
+  ackKind: TransferAckKindWire;
+  nextExpectedSeq: number;
+  receivedOffset: number;
+  durableOffset: number;
+  updatedAt: number;
 }
 
 export type P2pUploadStopStatus = 'paused' | 'completed' | 'unknown';

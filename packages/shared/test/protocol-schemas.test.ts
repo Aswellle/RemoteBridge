@@ -456,6 +456,16 @@ describe('validator registry — every message type validates a sample', () => {
       mode: 'download',
       transferredBytes: 1,
     }],
+    [WSMessageType.RESP_P2P_TRANSFER_ACK, {
+      transferId: 't-1',
+      attemptId: 'a-1',
+      peerGeneration: 1,
+      ackKind: 'checkpointed',
+      nextExpectedSeq: 2,
+      receivedOffset: 512,
+      durableOffset: 512,
+      updatedAt: 1,
+    }],
     [WSMessageType.RESP_P2P_TRANSFER_COMPLETE, {
       transferId: 't-1',
       mode: 'download',
