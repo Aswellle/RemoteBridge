@@ -64,7 +64,7 @@ async function fetchIceConfig(region) {
   }
   const urls = turnServers.flatMap((s) => s.urls).filter((u) => /^turns?:/i.test(u));
   const username = turnServers[0].username;
-  const credential = turnServers[0][PW_KEY];
+  const credential = turnServers[0].credential;
   if (!username || !credential) {
     throw new Error(`ice-config(${region}) 的 TURN 条目缺少凭证`);
   }
