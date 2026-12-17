@@ -610,3 +610,27 @@ describe('PeerManager restart negotiation', () => {
     expect(pcs[0].closed).toBe(false);
   });
 });
+
+describe('PeerManager restartAll', () => {
+  it('asks every session to restart with its own generation', () => {
+    const { manager, sent } = createManager();
+    manager.handleSignal(offerPayload({ sessionId: 's1', clientId: 'c1', peerGeneration: 1, signalSeq: 1 }));
+    manager.handleSignal(offerPayload({ sessionId: 's2', clientId: 'c2', peerGeneration: 4, signalSeq: 1 }));
+    sent.length = 0;
+
+    manager.restartAll('ice config refreshed');
+
+    const restarts = sent.filter((signal) => signal.kind === 'restart');
+    expect(restarts).toHaveLength(2);
+    expect(restarts.map((signal) => signal.sessionId).sort()).toEqual(['s1', 's2']);
+    expect(restarts.find((signal) => signal.sessionId === 's1')?.peerGeneration).toBe(1);
+    expect(restarts.find((signal) => signal.sessionId === 's2')?.peerGeneration).toBe(4);
+    expect(restarts.every((signal) => signal.restart?.reason === 'ice config refreshed')).toBe(true);
+  });
+
+  it('sends nothing when there are no peers', () => {
+    const { manager, sent } = createManager();
+    manager.restartAll('ice config refreshed');
+    expect(sent).toEqual([]);
+  });
+});

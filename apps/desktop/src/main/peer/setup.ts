@@ -195,6 +195,13 @@ async function initializePeerManager(generation: number): Promise<void> {
       if (!isIceConfigUsable(next)) {
         log.warn('刷新后的 ICE 配置不可用，关闭现有 PeerConnection');
         current.closeAll('ice config unusable');
+        return;
+      }
+      // 凭证轮换后旧 Peer 仍持有过期凭证：主动重建一次，避免下一次重启
+      // 或新 offer 用失效凭证协商。
+      if (current.size > 0) {
+        log.info('ICE 凭证已刷新，重建现有 Peer 以应用新凭证', { peers: current.size });
+        current.restartAll('ice config refreshed');
       }
     });
     log.info('RTC PeerManager 已启用', {

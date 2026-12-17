@@ -401,6 +401,28 @@ export class PeerManager {
   }
 
   /**
+   * 要求所有已建立 Peer 重建（ICE 凭证轮换后使用）。
+   *
+   * Host 只能等浏览器重新 offer，因此这里向每个 session 发 restart：
+   * 浏览器收到后用新代数重新协商，新 Peer 会带上刷新后的凭证。
+   */
+  restartAll(reason = 'restart requested'): void {
+    for (const entry of [...this.peers.values()]) {
+      this.sendSignal({
+        version: 1,
+        kind: 'restart',
+        sessionId: entry.sessionId,
+        clientId: entry.clientId,
+        signalId: randomUUID(),
+        peerGeneration: entry.peerGeneration,
+        signalSeq: nextSignalSeq(entry),
+        restart: { reason },
+        sentAt: Date.now(),
+      });
+    }
+  }
+
+  /**
    * 控制面断开：先保留已建立的 Peer，给控制通道留出重连窗口。
    *
    * DataChannel 与 Relay WS 是两条独立链路，控制面抖动不代表数据面失效；
