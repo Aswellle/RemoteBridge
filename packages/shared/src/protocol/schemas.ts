@@ -1098,6 +1098,12 @@ function validateRtcSignalPayload(payload: unknown): RtcSignalPayload {
     sessionId: asNonEmptyString(p.sessionId, 'sessionId'),
     signalId: asNonEmptyString(p.signalId, 'signalId'),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    ...(p.peerGeneration === undefined
+      ? {}
+      : { peerGeneration: asNonNegativeInt(p.peerGeneration, 'peerGeneration', 65535) }),
+    ...(p.signalSeq === undefined
+      ? {}
+      : { signalSeq: asNonNegativeInt(p.signalSeq, 'signalSeq', Number.MAX_SAFE_INTEGER) }),
     description,
     candidate,
     ...(challenge !== undefined ? { challenge } : {}),

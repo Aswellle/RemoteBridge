@@ -511,6 +511,14 @@ export interface RtcSignalPayload extends RelayRoutingFields {
   clientId?: string;
   /** 发送端生成的幂等 ID，Relay 在短窗口内去重 */
   signalId: string;
+  /**
+   * 本次 Peer 实例的代数，两端各自递增并在每次新 offer/answer 时对齐。
+   * 接收端丢弃 generation 小于当前值的迟到信令，避免旧 Peer 的 candidate
+   * 或 answer 混进新协商。旧客户端不携带时按 0 处理（等价于从不重启）。
+   */
+  peerGeneration?: number;
+  /** 同一 generation 内单调递增的信令序号，用于丢弃乱序/重复信令；缺省按 0 处理 */
+  signalSeq?: number;
   description?: RtcSessionDescriptionPayload;
   candidate?: RtcIceCandidatePayload;
   /** 仅 offer：Browser 生成的随机挑战，Host 在 hostIdentity 中签名 */

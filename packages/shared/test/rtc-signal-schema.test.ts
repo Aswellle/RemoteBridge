@@ -235,3 +235,22 @@ describe('RTC_SIGNAL host identity fields', () => {
     ).toThrow(InvalidPayloadError);
   });
 });
+
+describe('RTC_SIGNAL peer generation fields', () => {
+  it('accepts optional peerGeneration and signalSeq and passes them through', () => {
+    const message = validateMessage(envelope(offer({ peerGeneration: 3, signalSeq: 12 })));
+    expect(message.payload).toMatchObject({ peerGeneration: 3, signalSeq: 12 });
+  });
+
+  it('omits the fields when the sender does not provide them', () => {
+    const message = validateMessage(envelope(offer()));
+    expect(message.payload).not.toHaveProperty('peerGeneration');
+    expect(message.payload).not.toHaveProperty('signalSeq');
+  });
+
+  it('rejects out-of-range or non-integer values', () => {
+    expect(() => validateMessage(envelope(offer({ peerGeneration: 65536 })))).toThrow(InvalidPayloadError);
+    expect(() => validateMessage(envelope(offer({ peerGeneration: -1 })))).toThrow(InvalidPayloadError);
+    expect(() => validateMessage(envelope(offer({ signalSeq: 1.5 })))).toThrow(InvalidPayloadError);
+  });
+});
