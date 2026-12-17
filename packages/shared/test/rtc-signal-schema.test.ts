@@ -254,3 +254,48 @@ describe('RTC_SIGNAL peer generation fields', () => {
     expect(() => validateMessage(envelope(offer({ signalSeq: 1.5 })))).toThrow(InvalidPayloadError);
   });
 });
+
+describe('RTC_SIGNAL restart negotiation', () => {
+  const base = { peerGeneration: 2, signalSeq: 1 };
+
+  it('accepts every restart kind with a structured restart payload', () => {
+    const kinds: Array<[string, Record<string, unknown>]> = [
+      ['restart', { reason: 'ice failed', nonce: 'nonce_12345' }],
+      ['restart-accepted', { nextGeneration: 3 }],
+      ['restart-complete', { nextGeneration: 3, selectedPath: 'turn' }],
+      ['restart-failed', { code: 'ICE_FAILED', retryAfterMs: 2000, fallbackAllowed: true }],
+    ];
+    for (const [kind, restart] of kinds) {
+      const message = validateMessage(envelope(offer({ ...base, kind, restart, description: undefined })));
+      expect(message.payload).toMatchObject({ kind, restart });
+    }
+  });
+
+  it('rejects restart payloads on non-restart kinds', () => {
+    expect(() => validateMessage(envelope(offer({ restart: { reason: 'x' } })))).toThrow(InvalidPayloadError);
+    expect(() =>
+      validateMessage(envelope(offer({ kind: 'close', restart: { reason: 'x' }, description: undefined }))),
+    ).toThrow(InvalidPayloadError);
+  });
+
+  it('rejects malformed restart fields', () => {
+    const asKind = (restart: Record<string, unknown>) =>
+      envelope(offer({ ...base, kind: 'restart', restart, description: undefined }));
+    expect(() => validateMessage(asKind({ nonce: 'short' }))).toThrow(InvalidPayloadError);
+    expect(() => validateMessage(asKind({ nextGeneration: -1 }))).toThrow(InvalidPayloadError);
+    expect(() => validateMessage(asKind({ selectedPath: 'relay' }))).toThrow(InvalidPayloadError);
+    expect(() => validateMessage(asKind({ retryAfterMs: 10_000_000 }))).toThrow(InvalidPayloadError);
+    expect(() => validateMessage(asKind({ fallbackAllowed: 'yes' }))).toThrow(InvalidPayloadError);
+  });
+
+  it('sanitizes restart reason text', () => {
+    const message = validateMessage(envelope(offer({
+      ...base,
+      kind: 'restart',
+      restart: { reason: 'ice failed: 10.0.0.7:3478' },
+      description: undefined,
+    })));
+    const reason = (message.payload as { restart?: { reason?: string } }).restart?.reason ?? '';
+    expect(reason).not.toContain('10.0.0.7');
+  });
+});

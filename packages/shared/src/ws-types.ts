@@ -471,7 +471,14 @@ export type RtcSignalKind =
   | 'answer'
   | 'ice-candidate'
   | 'ice-complete'
+  /** 重启请求：携带当前 peerGeneration，对端以 restart-accepted/failed 回应 */
   | 'restart'
+  /** 接受重启：nextGeneration 为本端建议的新代数 */
+  | 'restart-accepted'
+  /** 重启完成：新一代已连接，携带选中的数据路径 */
+  | 'restart-complete'
+  /** 重启失败：附带可重试间隔与是否允许回退 WSS */
+  | 'restart-failed'
   | 'close';
 
 export interface RtcSessionDescriptionPayload {
@@ -525,7 +532,26 @@ export interface RtcSignalPayload extends RelayRoutingFields {
   challenge?: string;
   /** 仅 answer：Host 对 answer SDP 指纹的签名证明 */
   hostIdentity?: RtcHostIdentityProof;
+  /**
+   * 仅 restart-* 消息：
+   * - restart-accepted 的 nextGeneration 为接受方建议的新代数
+   * - restart-complete 的 selectedPath 为新一代选中的数据路径
+   * - restart-failed 的 retryAfterMs/fallbackAllowed 决定重试还是回退 WSS
+   */
+  restart?: RtcRestartInfo;
   sentAt: number;
+}
+
+export interface RtcRestartInfo {
+  /** 重启原因（已脱敏的短文本，不含路径/IP/SDP） */
+  reason?: string;
+  /** 幂等 nonce：同一次重启请求的重复投递据此识别 */
+  nonce?: string;
+  nextGeneration?: number;
+  selectedPath?: 'direct' | 'turn';
+  code?: string;
+  retryAfterMs?: number;
+  fallbackAllowed?: boolean;
 }
 
 // ===== RTC 连接路径与候选统计 =====

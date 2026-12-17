@@ -60,6 +60,7 @@ import type {
   RtcSessionDescriptionPayload,
   RtcIceCandidatePayload,
   RtcHostIdentityProof,
+  RtcRestartInfo,
   SessionRevokedPayload,
   UploadCancelPayload,
   UploadEndPayload,
@@ -970,8 +971,21 @@ const RTC_SIGNAL_KINDS = [
   'ice-candidate',
   'ice-complete',
   'restart',
+  'restart-accepted',
+  'restart-complete',
+  'restart-failed',
   'close',
 ] as const satisfies readonly RtcSignalKind[];
+/** 允许携带 restart 载荷的信令类型 */
+const RTC_RESTART_KINDS = [
+  'restart',
+  'restart-accepted',
+  'restart-complete',
+  'restart-failed',
+] as const satisfies readonly RtcSignalKind[];
+const RTC_RESTART_REASON_MAX = 120;
+const RTC_RESTART_NONCE_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+const RTC_RESTART_CODE_MAX = 48;
 const RTC_MAX_SDP_BYTES = 64 * 1024;
 const RTC_MAX_CANDIDATE_CHARS = 4096;
 const RTC_MAX_SDP_MID_CHARS = 256;
@@ -1046,6 +1060,50 @@ function validateRtcHostIdentity(value: unknown): RtcHostIdentityProof {
   };
 }
 
+/**
+ * restart 载荷校验。
+ *
+ * 只接受结构化字段：reason/code 是已脱敏短文本，nonce 用于幂等，数值字段
+ * 有上限。拒绝未知键，避免把 SDP/candidate 之类的内容塞进重启消息。
+ */
+function validateRtcRestartInfo(value: unknown): RtcRestartInfo {
+  if (!isObject(value)) {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'restart must be an object');
+  }
+  const out: RtcRestartInfo = {};
+  if (value.reason !== undefined) {
+    out.reason = sanitizeTelemetryText(
+      asOptionalString(value.reason, 'restart.reason', RTC_RESTART_REASON_MAX) ?? '',
+    );
+  }
+  if (value.nonce !== undefined) {
+    const nonce = asString(value.nonce, 'restart.nonce', 64);
+    if (!RTC_RESTART_NONCE_PATTERN.test(nonce)) {
+      throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'restart.nonce is invalid');
+    }
+    out.nonce = nonce;
+  }
+  if (value.nextGeneration !== undefined) {
+    out.nextGeneration = asNonNegativeInt(value.nextGeneration, 'restart.nextGeneration', 65535);
+  }
+  if (value.selectedPath !== undefined) {
+    out.selectedPath = asEnum(value.selectedPath, 'restart.selectedPath', ['direct', 'turn'] as const);
+  }
+  if (value.code !== undefined) {
+    out.code = asString(value.code, 'restart.code', RTC_RESTART_CODE_MAX);
+  }
+  if (value.retryAfterMs !== undefined) {
+    out.retryAfterMs = asNonNegativeInt(value.retryAfterMs, 'restart.retryAfterMs', 600_000);
+  }
+  if (value.fallbackAllowed !== undefined) {
+    if (typeof value.fallbackAllowed !== 'boolean') {
+      throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'restart.fallbackAllowed must be boolean');
+    }
+    out.fallbackAllowed = value.fallbackAllowed;
+  }
+  return out;
+}
+
 function validateRtcSignalPayload(payload: unknown): RtcSignalPayload {
   const p = asPayloadObject(payload, WSMessageType.RTC_SIGNAL);
   if (p.version !== 1) {
@@ -1082,6 +1140,14 @@ function validateRtcSignalPayload(payload: unknown): RtcSignalPayload {
   if (p.hostIdentity !== undefined && kind !== 'answer') {
     throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'hostIdentity is only allowed in answer');
   }
+  const restartKinds = RTC_RESTART_KINDS as readonly string[];
+  if (p.restart !== undefined && !restartKinds.includes(kind)) {
+    throw new InvalidPayloadError(
+      WSMessageType.RTC_SIGNAL,
+      'restart is only allowed in restart/restart-accepted/restart-complete/restart-failed',
+    );
+  }
+  const restart = p.restart === undefined ? undefined : validateRtcRestartInfo(p.restart);
   const challenge = p.challenge === undefined
     ? undefined
     : asString(p.challenge, 'challenge', 128);
@@ -1108,6 +1174,7 @@ function validateRtcSignalPayload(payload: unknown): RtcSignalPayload {
     candidate,
     ...(challenge !== undefined ? { challenge } : {}),
     ...(hostIdentity !== undefined ? { hostIdentity } : {}),
+    ...(restart !== undefined ? { restart } : {}),
     sentAt: asNonNegativeInt(p.sentAt, 'sentAt', Number.MAX_SAFE_INTEGER),
   };
 }
