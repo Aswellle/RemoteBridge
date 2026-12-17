@@ -10,11 +10,12 @@
  * 浏览器抛 SecurityError/NotAllowedError，本模块自动退回 BlobSink。
  */
 import { logger } from '../logger';
+import type { StagingHandle } from './opfs-staging';
 
 export const BLOB_SINK_MAX_BYTES = 256 * 1024 * 1024;
 
 export interface DownloadSink {
-  readonly kind: 'file-system' | 'blob';
+  readonly kind: 'file-system' | 'blob' | 'opfs';
   readonly bytesWritten: number;
   write(chunk: Uint8Array): Promise<void>;
   /** 提交文件（关闭 write stream / 触发浏览器保存） */
@@ -123,11 +124,56 @@ class FileSystemDownloadSink implements DownloadSink {
   }
 }
 
+/**
+ * OPFS 暂存 Sink：数据写进 Origin Private File System，页面刷新不丢。
+ *
+ * 与 FileSystemSink 的区别是「写哪里」：这里写的是私有的中间文件，下载完成后
+ * 才由调用方拷到用户可见位置。因此它不需要用户激活，也不会因为用户没点
+ * 保存对话框而失败。
+ */
+class OpfsDownloadSink implements DownloadSink {
+  readonly kind = 'opfs' as const;
+  constructor(private readonly staging: StagingHandle) {}
+
+  get bytesWritten(): number {
+    return this.staging.bytesWritten();
+  }
+
+  async write(chunk: Uint8Array): Promise<void> {
+    await this.staging.write(chunk);
+  }
+
+  async finish(): Promise<void> {
+    // 暂存本身不提交：调用方负责把内容拷到目标位置后再 discard
+    await this.staging.readAll();
+  }
+
+  async abort(reason: string): Promise<void> {
+    void reason;
+    // 保留暂存以便刷新后按 durable offset 续传
+  }
+
+  async reset(): Promise<void> {
+    await this.staging.discard();
+  }
+
+  /** 读取暂存内容用于提交（finish 后调用） */
+  async readAll(): Promise<Uint8Array[]> {
+    return this.staging.readAll();
+  }
+
+  async discard(): Promise<void> {
+    await this.staging.discard();
+  }
+}
+
 export interface CreateDownloadSinkOptions {
   fileName: string;
   /** 是否尝试 File System Access；测试可关闭 */
   allowFileSystem?: boolean;
   blobLimit?: number;
+  /** 已打开的 OPFS 暂存；提供时优先于 File System Access */
+  opfsStaging?: StagingHandle;
 }
 
 export type DownloadSinkFactory = (
@@ -151,6 +197,8 @@ export async function createDownloadSink(
 async function defaultCreateDownloadSink(
   options: CreateDownloadSinkOptions,
 ): Promise<DownloadSink> {
+  if (options.opfsStaging) return new OpfsDownloadSink(options.opfsStaging);
+
   const picker = typeof window !== 'undefined'
     ? (window as unknown as WindowWithPicker).showSaveFilePicker
     : undefined;
