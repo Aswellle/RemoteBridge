@@ -1,0 +1,287 @@
+/**
+ * 下载暂存（OPFS + IndexedDB 元数据）
+ *
+ * BlobSink 把整个文件留在内存里，页面一刷新就全部丢失；File System Access
+ * 只能写用户选定的目标文件，且句柄无法跨刷新恢复。这里用 Origin Private
+ * File System 做中间暂存：
+ *
+ * 1. 数据块顺序写入 `rb-downloads/<downloadId>.part`（OPFS，不占内存）；
+ * 2. 元数据（文件名、大小、ETag、已写字节）存 IndexedDB，刷新后可读；
+ * 3. 下载完成时把暂存内容流式拷到用户可见的保存路径（Blob 或 File System），
+ *    再删除暂存；
+ * 4. 文件身份（ETag/Last-Modified/大小）不一致时丢弃暂存，绝不拼接。
+ *
+ * 身份校验是硬要求：不同版本的同名文件拼接会产出损坏文件，而用户看到的是
+ * 「下载成功」。因此 resume 前必须由调用方比对 identity。
+ */
+import { logger } from '../logger';
+
+export const STAGING_DIR = 'rb-downloads';
+export const STAGING_DB = 'rb-download-staging';
+export const STAGING_STORE = 'staging';
+/** 暂存记录超过该时长未更新即视为放弃，避免占满配额 */
+export const STAGING_TTL_MS = 24 * 60 * 60 * 1000;
+
+export interface StagingIdentity {
+  fileName: string;
+  totalBytes: number;
+  etag?: string;
+  lastModified?: string;
+}
+
+export interface StagingRecord extends StagingIdentity {
+  downloadId: string;
+  bytesWritten: number;
+  updatedAt: number;
+  sessionId?: string;
+}
+
+export interface StagingHandle {
+  record: StagingRecord;
+  /** 追加写入；返回累计字节数 */
+  write(chunk: Uint8Array): Promise<number>;
+  /** 读取全部暂存内容（仅用于提交到最终目标） */
+  readAll(): Promise<Uint8Array[]>;
+  bytesWritten(): number;
+  /** 提交成功后删除暂存 */
+  discard(): Promise<void>;
+}
+
+/** 最小化的 OPFS/IndexedDB 接口，便于测试注入 */
+export interface StagingFileHandle {
+  createWritable(): Promise<StagingWritable>;
+  getFile(): Promise<{ size: number; stream(): ReadableStream<Uint8Array> }>;
+}
+
+export interface StagingWritable {
+  write(data: Uint8Array): Promise<void>;
+  close(): Promise<void>;
+  seek(position: number): Promise<void>;
+  truncate(size: number): Promise<void>;
+}
+
+export interface StagingFileSystem {
+  getFileHandle(name: string, options?: { create?: boolean }): Promise<StagingFileHandle>;
+  removeEntry(name: string): Promise<void>;
+}
+
+export interface StagingStore {
+  get(downloadId: string): Promise<StagingRecord | null>;
+  put(record: StagingRecord): Promise<void>;
+  delete(downloadId: string): Promise<void>;
+  list(): Promise<StagingRecord[]>;
+}
+
+export interface StagingEnv {
+  root: StagingFileSystem;
+  store: StagingStore;
+  now?: () => number;
+}
+
+export function stagingFileName(downloadId: string): string {
+  // downloadId 已在调用方校验为 URL 安全字符；这里再做一次兜底，避免路径穿越
+  return `${downloadId.replace(/[^A-Za-z0-9_-]/g, '_')}.part`;
+}
+
+/** 身份是否一致：文件名、总大小与 ETag/Last-Modified 都必须匹配 */
+export function isSameIdentity(a: StagingIdentity, b: StagingIdentity): boolean {
+  if (a.fileName !== b.fileName) return false;
+  if (a.totalBytes > 0 && b.totalBytes > 0 && a.totalBytes !== b.totalBytes) return false;
+  if (a.etag && b.etag && a.etag !== b.etag) return false;
+  if (a.lastModified && b.lastModified && a.lastModified !== b.lastModified) return false;
+  return true;
+}
+
+export function isStagingExpired(record: StagingRecord, now: number = Date.now()): boolean {
+  return now - record.updatedAt > STAGING_TTL_MS;
+}
+
+/**
+ * 打开（或创建）某个下载的暂存。
+ *
+ * 已有暂存且身份一致时从 `bytesWritten` 继续写；身份不一致或记录已过期时
+ * 丢弃旧数据，从头开始——宁可重下，也不产出拼接错误的文件。
+ */
+export async function openStaging(
+  env: StagingEnv,
+  downloadId: string,
+  identity: StagingIdentity,
+  sessionId?: string,
+): Promise<StagingHandle> {
+  const now = env.now ?? Date.now;
+  const name = stagingFileName(downloadId);
+  const existing = await env.store.get(downloadId);
+
+  let resumeFrom = 0;
+  if (existing) {
+    if (!isSameIdentity(existing, identity) || isStagingExpired(existing, now())) {
+      logger.info('下载暂存与当前文件身份不一致，重新开始', {
+        downloadId,
+        staleEtag: existing.etag,
+        newEtag: identity.etag,
+      });
+      await discardStaging(env, downloadId);
+    } else {
+      resumeFrom = existing.bytesWritten;
+    }
+  }
+
+  const file = await env.root.getFileHandle(name, { create: true });
+  const writable = await file.createWritable();
+  if (resumeFrom > 0) {
+    await writable.seek(resumeFrom);
+  } else {
+    await writable.truncate(0);
+    await writable.seek(0);
+  }
+
+  let bytes = resumeFrom;
+  const record: StagingRecord = {
+    ...identity,
+    downloadId,
+    bytesWritten: resumeFrom,
+    updatedAt: now(),
+    ...(sessionId ? { sessionId } : {}),
+  };
+  await env.store.put(record);
+
+  return {
+    record,
+    async write(chunk: Uint8Array): Promise<number> {
+      await writable.write(chunk);
+      bytes += chunk.byteLength;
+      record.bytesWritten = bytes;
+      record.updatedAt = now();
+      // 每次写都更新元数据：刷新后要能读到真实续传点
+      await env.store.put(record);
+      return bytes;
+    },
+    bytesWritten: () => bytes,
+    async readAll(): Promise<Uint8Array[]> {
+      await writable.close();
+      const staged = await env.root.getFileHandle(name);
+      const stored = await staged.getFile();
+      const reader = stored.stream().getReader();
+      const chunks: Uint8Array[] = [];
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) chunks.push(value);
+      }
+      return chunks;
+    },
+    async discard(): Promise<void> {
+      await discardStaging(env, downloadId);
+    },
+  };
+}
+
+export async function discardStaging(env: StagingEnv, downloadId: string): Promise<void> {
+  try {
+    await env.root.removeEntry(stagingFileName(downloadId));
+  } catch {
+    // 文件不存在视为已清理
+  }
+  await env.store.delete(downloadId);
+}
+
+/** 清理过期暂存；返回清理条数 */
+export async function pruneStaging(
+  env: StagingEnv,
+  now: number = Date.now(),
+): Promise<number> {
+  const records = await env.store.list();
+  let removed = 0;
+  for (const record of records) {
+    if (!isStagingExpired(record, now)) continue;
+    await discardStaging(env, record.downloadId);
+    removed++;
+  }
+  return removed;
+}
+
+// ===== 浏览器默认实现 =====
+
+interface NavigatorWithStorage {
+  storage?: { getDirectory?: () => Promise<unknown> };
+}
+
+function opfsStorage(): NavigatorWithStorage['storage'] {
+  if (typeof navigator === 'undefined') return undefined;
+  return (navigator as unknown as NavigatorWithStorage).storage;
+}
+
+export async function isOpfsAvailable(): Promise<boolean> {
+  return typeof opfsStorage()?.getDirectory === 'function';
+}
+
+export async function getOpfsRoot(): Promise<StagingFileSystem> {
+  const storage = opfsStorage();
+  if (!storage?.getDirectory) throw new Error('OPFS 不可用');
+  const root = await storage.getDirectory();
+  const directory = root as unknown as {
+    getDirectoryHandle: (name: string, options: { create: boolean }) => Promise<StagingFileSystem>;
+  };
+  return directory.getDirectoryHandle(STAGING_DIR, { create: true });
+}
+
+/** IndexedDB 元数据存储；不可用时返回内存实现（仅当前页面有效） */
+export function createMemoryStagingStore(): StagingStore {
+  const records = new Map<string, StagingRecord>();
+  return {
+    async get(downloadId) {
+      const record = records.get(downloadId);
+      return record ? { ...record } : null;
+    },
+    async put(record) {
+      records.set(record.downloadId, { ...record });
+    },
+    async delete(downloadId) {
+      records.delete(downloadId);
+    },
+    async list() {
+      return [...records.values()].map((record) => ({ ...record }));
+    },
+  };
+}
+
+export async function createIndexedDbStagingStore(
+  factory: IDBFactory | undefined = typeof indexedDB !== 'undefined' ? indexedDB : undefined,
+): Promise<StagingStore> {
+  if (!factory) return createMemoryStagingStore();
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = factory.open(STAGING_DB, 1);
+    request.onupgradeneeded = () => {
+      const handle = request.result;
+      if (!handle.objectStoreNames.contains(STAGING_STORE)) {
+        handle.createObjectStore(STAGING_STORE, { keyPath: 'downloadId' });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+
+  const run = <T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(STAGING_STORE, mode);
+      const request = fn(tx.objectStore(STAGING_STORE));
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+
+  return {
+    async get(downloadId) {
+      const value = await run<StagingRecord | undefined>('readonly', (s) => s.get(downloadId));
+      return value ?? null;
+    },
+    async put(record) {
+      await run('readwrite', (s) => s.put(record));
+    },
+    async delete(downloadId) {
+      await run('readwrite', (s) => s.delete(downloadId));
+    },
+    async list() {
+      return (await run<StagingRecord[]>('readonly', (s) => s.getAll())) ?? [];
+    },
+  };
+}
