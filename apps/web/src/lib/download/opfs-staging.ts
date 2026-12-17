@@ -115,6 +115,22 @@ export function isStagingExpired(record: StagingRecord, now: number = Date.now()
 }
 
 /**
+ * 会话归属校验。
+ *
+ * 暂存可能跨会话残留（用户换 PIN 连了另一台 Host）。已记录 sessionId 且与
+ * 当前会话不一致时不允许续传：不同会话的 downloadId 相同只是巧合，拼接
+ * 两份来源不同的数据会得到损坏文件。
+ */
+export function isStagingOwnedBy(
+  record: StagingRecord,
+  sessionId: string | undefined,
+): boolean {
+  if (!record.sessionId) return true;
+  if (!sessionId) return false;
+  return record.sessionId === sessionId;
+}
+
+/**
  * 打开（或创建）某个下载的暂存。
  *
  * 已有暂存且身份一致时从 `bytesWritten` 继续写；身份不一致或记录已过期时
@@ -132,7 +148,11 @@ export async function openStaging(
 
   let resumeFrom = 0;
   if (existing) {
-    if (!isSameIdentity(existing, identity) || isStagingExpired(existing, now())) {
+    if (
+      !isSameIdentity(existing, identity)
+      || isStagingExpired(existing, now())
+      || !isStagingOwnedBy(existing, sessionId)
+    ) {
       logger.info('下载暂存与当前文件身份不一致，重新开始', {
         downloadId,
         staleEtag: existing.etag,

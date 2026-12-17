@@ -103,6 +103,7 @@ async function openStagedSink(
   downloadId: string,
   fileName: string,
   identity: { totalBytes: number; etag?: string; lastModified?: string },
+  sessionId?: string,
 ): Promise<DownloadSink> {
   // 目标句柄优先取本次点击时选好的；没有则尝试刷新前持久化的那份
   const saveTarget = takePendingSaveTarget(downloadId) ?? (await loadSaveTarget(downloadId))?.handle;
@@ -114,12 +115,13 @@ async function openStagedSink(
     }
     const root = await getOpfsRoot();
     const store = await createIndexedDbStagingStore();
+    // sessionId 参与身份校验：跨会话残留的暂存不能续传
     const staging = await openStaging({ root, store }, downloadId, {
       fileName,
       totalBytes: identity.totalBytes,
       ...(identity.etag ? { etag: identity.etag } : {}),
       ...(identity.lastModified ? { lastModified: identity.lastModified } : {}),
-    });
+    }, sessionId);
     return createDownloadSink({
       fileName,
       opfsStaging: staging,
@@ -271,7 +273,7 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
         totalBytes: payload.fileSize || 0,
         ...(payload.etag ? { etag: payload.etag } : {}),
         ...(payload.lastModified ? { lastModified: payload.lastModified } : {}),
-      });
+      }, useAppStore.getState().sessionId ?? undefined);
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
         // 用户在保存对话框中取消

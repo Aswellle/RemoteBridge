@@ -161,6 +161,38 @@ describe('OPFS download staging', () => {
     expect(second.bytesWritten()).toBe(0);
   });
 
+  it('discards staging owned by another session', async () => {
+    const e = env();
+    const first = await openStaging(e, 'dl-1', identity, 'session-a');
+    await first.write(new Uint8Array([1, 2, 3]));
+    await first.readAll();
+
+    // 换会话后同 downloadId 只是巧合，不能拼接另一会话的数据
+    const second = await openStaging(e, 'dl-1', identity, 'session-b');
+    expect(second.bytesWritten()).toBe(0);
+    expect(await e.store.get('dl-1')).toMatchObject({ sessionId: 'session-b' });
+  });
+
+  it('keeps resuming when the session matches', async () => {
+    const e = env();
+    const first = await openStaging(e, 'dl-1', identity, 'session-a');
+    await first.write(new Uint8Array([1, 2]));
+    await first.readAll();
+
+    const second = await openStaging(e, 'dl-1', identity, 'session-a');
+    expect(second.bytesWritten()).toBe(2);
+  });
+
+  it('discards a session-bound record when no session is supplied', async () => {
+    const e = env();
+    const first = await openStaging(e, 'dl-1', identity, 'session-a');
+    await first.write(new Uint8Array([1]));
+    await first.readAll();
+
+    const second = await openStaging(e, 'dl-1', identity);
+    expect(second.bytesWritten()).toBe(0);
+  });
+
   it('discards expired staging records', async () => {
     let now = 1000;
     const e = env(() => now);
