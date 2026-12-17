@@ -1,6 +1,6 @@
 import { createHash, randomUUID, type Hash } from 'node:crypto';
 import { createReadStream, createWriteStream, type WriteStream } from 'node:fs';
-import { open as fsOpen, copyFile, mkdir, rename, unlink, readdir, stat, writeFile, readFile } from 'node:fs/promises';
+import { open as fsOpen, copyFile, mkdir, rename, truncate, unlink, readdir, stat, writeFile, readFile } from 'node:fs/promises';
 import { WSMessageType, TransferState, decodeUploadChunkFrame, MAX_UPLOAD_FILE_BYTES } from '@remotebridge/shared';
 import type {
   ClientJoinedPayload,
@@ -357,8 +357,44 @@ function parseUploadSidecar(raw: unknown, dir: string): { meta: UploadSidecarMet
 }
 
 /**
+ * 读取 Journal 中该上传的持久化恢复点（字节数），无可用恢复点时返回 null。
+ *
+ * Journal 记录的是「已 fsync 且事务已提交」的字节；临时文件末尾可能有进程
+ * 崩溃前写进内核缓冲、但从未落盘的数据。续传点只能取两者中更小的那个，
+ * 否则客户端会从一段不可信的数据之后继续写，摘要也对不上。
+ */
+function resolveDurableResumePoint(
+  uploadId: string,
+  tempPath: string,
+  fileSize: number,
+  totalSize: number,
+): number | null {
+  const journal = getTransferJournal();
+  if (!journal) return null;
+  let record;
+  try {
+    record = journal.get(uploadId);
+  } catch (err) {
+    log.warn(`读取 Journal 恢复点失败 uploadId=${uploadId}`, err);
+    return null;
+  }
+  if (!record) return null;
+  if (record.tempPath && record.tempPath !== tempPath) {
+    log.warn(`Journal 临时文件路径与 sidecar 不一致，忽略 Journal 恢复点 uploadId=${uploadId}`);
+    return null;
+  }
+  // durableOffset 为 0 表示从未成功检查点：此时 Journal 不比磁盘信息更多，
+  // 按文件大小续传（旧行为），避免把整份已写入的数据当成不可信而丢弃。
+  if (record.durableOffset <= 0) return null;
+  return Math.min(record.durableOffset, fileSize, totalSize);
+}
+
+/**
  * 进程启动时扫描上传目录里的 sidecar，恢复仍在 TTL 内的暂停上传。
- * 实际字节以临时文件大小为准；seq 重置为 0，续传时由 Host 重新告知客户端。
+ *
+ * 续传点优先取 Journal 的 `durableOffset`（已 fsync 的字节），并把临时文件
+ * 截断到该长度，丢弃崩溃前未落盘的尾部；Journal 缺失时回退到 sidecar +
+ * 文件大小的旧行为。无论哪条路径，seq 都由 Host 在续传响应里重新告知客户端。
  */
 export async function restorePausedUploadsFromDisk(): Promise<number> {
   let restored = 0;
@@ -418,6 +454,30 @@ export async function restorePausedUploadsFromDisk(): Promise<number> {
         continue;
       }
 
+      const resumePoint = resolveDurableResumePoint(
+        meta.uploadId,
+        tempPath,
+        info.size,
+        meta.totalSize,
+      );
+      let resumeBytes = resumePoint ?? info.size;
+      if (!Number.isSafeInteger(resumeBytes) || resumeBytes < 0 || resumeBytes > meta.totalSize) {
+        resumeBytes = 0;
+      }
+      if (resumeBytes !== info.size) {
+        try {
+          await truncate(tempPath, resumeBytes);
+        } catch (err) {
+          log.warn(`按 Journal 恢复点截断临时文件失败，丢弃恢复点 uploadId=${meta.uploadId}`, err);
+          await unlink(tempPath).catch(() => {});
+          await removeUploadSidecar(sidecarPath);
+          continue;
+        }
+        log.info(
+          `按 Journal 恢复点截断临时文件 uploadId=${meta.uploadId}: ${info.size} -> ${resumeBytes}`,
+        );
+      }
+
       const timer = setTimeout(() => {
         void discardPausedUpload(meta.uploadId);
       }, Math.max(1000, UPLOAD_RESUME_TTL_MS - Math.max(0, age)));
@@ -433,7 +493,8 @@ export async function restorePausedUploadsFromDisk(): Promise<number> {
         targetCategory: meta.targetCategory,
         conflictPolicy: meta.conflictPolicy,
         totalSize: meta.totalSize,
-        actualBytes: info.size,
+        actualBytes: resumeBytes,
+        // seq 由 Host 在 RESP_UPLOAD_RESUME 里重新告知客户端，重启恢复一律从 0 起
         seq: 0,
         integrityDigest: meta.integrityDigest,
         sidecarPath,
