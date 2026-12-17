@@ -12,6 +12,7 @@ import {
   type RtcSignalPayload,
   type SessionRevokedPayload,
 } from '@remotebridge/shared';
+import { recordDesktopTelemetry } from '../diagnostics';
 import { config } from '../config/store';
 import { getRelayClient } from '../ws-client/client';
 import log from '../logger';
@@ -128,6 +129,11 @@ async function initializePeerManager(generation: number): Promise<void> {
         const timer = setTimeout(() => {
           const diag = current.getDiagnostics(sessionId);
           if (!diag) return;
+          recordDesktopTelemetry({
+            path: diag.path === 'turn' ? 'turn' : diag.path === 'direct' ? 'direct' : 'failed',
+            correlation: { sessionId },
+            ...(diag.rttMs !== undefined ? { rttMs: diag.rttMs } : {}),
+          });
           client.send({
             type: WSMessageType.RTC_STATS,
             payload: {

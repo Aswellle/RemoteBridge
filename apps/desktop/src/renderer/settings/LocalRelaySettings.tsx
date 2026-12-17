@@ -48,6 +48,7 @@ export function LocalRelaySettings({
   onStop,
 }: LocalRelaySettingsProps) {
   const [logsExpanded, setLogsExpanded] = useState(false);
+  const [diagCopied, setDiagCopied] = useState<'idle' | 'ok' | 'fail'>('idle');
 
   const dotStatus = status === 'running' ? 'online' : status === 'error' ? 'error' : status === 'starting' ? 'connecting' : 'offline';
 
@@ -117,6 +118,20 @@ export function LocalRelaySettings({
 
       {/* 诊断日志 —— 折叠 */}
       <Section title="诊断">
+        <div className="flex items-center justify-between gap-2 pb-2">
+          <span className="text-xs text-muted-foreground">复制不含密钥/路径的脱敏诊断摘要，便于反馈问题</span>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              void window.electronAPI.copyDiagnostics?.()
+                .then((res) => setDiagCopied(res?.success ? 'ok' : 'fail'))
+                .catch(() => setDiagCopied('fail'));
+            }}
+          >
+            {diagCopied === 'ok' ? '已复制' : diagCopied === 'fail' ? '复制失败' : '复制诊断信息'}
+          </Button>
+        </div>
         <button
           onClick={() => setLogsExpanded((v) => !v)}
           className="flex w-full items-center justify-between rounded-sm px-1 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"

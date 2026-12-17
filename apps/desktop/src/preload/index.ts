@@ -21,6 +21,7 @@ function subscribeChannel(channel: string, handler: (data: any) => void): () => 
 contextBridge.exposeInMainWorld('electronAPI', {
   // === 系统信息 ===
   getSystemInfo: () => ipcRenderer.invoke('system:info'),
+  copyDiagnostics: () => ipcRenderer.invoke('system:copy-diagnostics'),
   getAppIcon: () => ipcRenderer.invoke('system:icon'),
 
   // === 目录管理 ===
@@ -196,6 +197,7 @@ export interface RelayTlsVerifyResult {
 }
 
 export interface ElectronAPI {
+  copyDiagnostics: () => Promise<{ success: boolean; summary?: string; error?: string }>;
   getSystemInfo: () => Promise<{
     hostname: string;
     platform: string;
