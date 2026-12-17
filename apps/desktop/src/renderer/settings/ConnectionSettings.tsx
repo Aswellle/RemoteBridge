@@ -28,6 +28,8 @@ export interface ConnectionSettingsProps {
   onOpenPrivacy: () => void;
   lrStatus: LocalRelayState;
   lrPort: number;
+  /** 当前构建是否包含本地 Relay 运行时（可选高级能力） */
+  localRelayAvailable: boolean;
   configUrlPointsToLocal: boolean;
   saveStatus: 'idle' | 'success' | 'error';
   statusMessage: string;
@@ -42,7 +44,7 @@ const STATUS_LABEL: Record<LocalRelayState, string> = {
 };
 
 const MODES: Array<{ key: ConnectionMode; label: string; description: string }> = [
-  { key: 'local', label: '本机', description: '使用内置 Relay（127.0.0.1）' },
+  { key: 'local', label: '本机', description: '使用本机 Relay（可选高级功能，需在「高级 → 本地 Relay」启用）' },
   { key: 'connect', label: 'RemoteBridge Connect', description: '零部署官方入口（需服务已启用）' },
   { key: 'custom', label: '自托管', description: '连接你自己的 Relay 服务' },
 ];
@@ -67,6 +69,7 @@ export function ConnectionSettings({
   onOpenPrivacy,
   lrStatus,
   lrPort,
+  localRelayAvailable,
   configUrlPointsToLocal,
   saveStatus,
   statusMessage,
@@ -138,7 +141,7 @@ export function ConnectionSettings({
             <p className="text-xs text-muted-foreground">
               {connectionMode === 'connect'
                 ? '地址由 RemoteBridge Connect 服务固定，切换回“自托管”后可编辑。'
-                : '本机模式使用内置 Relay 地址；切换回“自托管”后可编辑。'}
+                : '本机模式使用本地 Relay 地址；切换回“自托管”后可编辑。'}
             </p>
           )}
         </div>
@@ -177,14 +180,21 @@ export function ConnectionSettings({
         </div>
       </Section>
 
-      <Section title="连接状态">
-        <div className="flex items-center gap-2">
-          <StatusDot status={lrStatus === 'running' ? 'online' : lrStatus === 'error' ? 'error' : 'offline'} />
-          <span className="text-sm">{STATUS_LABEL[lrStatus]}</span>
-          {lrStatus === 'running' && (
-            <span className="font-mono text-xs text-muted-foreground">:{lrPort}</span>
-          )}
-        </div>
+      <Section title="本地 Relay 状态">
+        {(localRelayAvailable || lrStatus !== 'stopped') && (
+          <div className="flex items-center gap-2">
+            <StatusDot status={lrStatus === 'running' ? 'online' : lrStatus === 'error' ? 'error' : 'offline'} />
+            <span className="text-sm">{STATUS_LABEL[lrStatus]}</span>
+            {lrStatus === 'running' && (
+              <span className="font-mono text-xs text-muted-foreground">:{lrPort}</span>
+            )}
+          </div>
+        )}
+        {!localRelayAvailable && lrStatus === 'stopped' && (
+          <p className="text-xs text-muted-foreground">
+            本地 Relay 属于可选高级功能，当前构建未内置；如需在本机运行，请使用包含本地 Relay 的构建并在「高级 → 本地 Relay」启用。
+          </p>
+        )}
       </Section>
 
       {/* 自托管 Relay 的私有 CA：导入根证书后校验照常执行，无需关闭 TLS 校验 */}
@@ -194,13 +204,17 @@ export function ConnectionSettings({
         <div className="mt-3 flex items-start gap-2 rounded-sm bg-surface-warning/10 px-3 py-2 text-xs text-warning">
           <Plug className="mt-0.5 size-3.5 shrink-0" />
           <span>
-            上方 Relay 地址指向本机 :{lrPort}，但本地 Relay 尚未启动。
-            <button
-              onClick={onFillLocal}
-              className="ml-1 inline-flex items-center gap-0.5 font-medium text-accent-text underline-offset-2 hover:underline"
-            >
-              填充本地地址 <ArrowRight className="size-3" />
-            </button>
+            {localRelayAvailable
+              ? `上方 Relay 地址指向本机 :${lrPort}，但本地 Relay 尚未启动。`
+              : `上方 Relay 地址指向本机 :${lrPort}，当前构建未内置本地 Relay（可选高级功能）；请改为自托管 Relay 地址。`}
+            {localRelayAvailable && (
+              <button
+                onClick={onFillLocal}
+                className="ml-1 inline-flex items-center gap-0.5 font-medium text-accent-text underline-offset-2 hover:underline"
+              >
+                填充本地地址 <ArrowRight className="size-3" />
+              </button>
+            )}
           </span>
         </div>
       )}

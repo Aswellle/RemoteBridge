@@ -13,6 +13,8 @@ import { Play, Square, AlertCircle, Loader2, ChevronDown, ChevronUp } from 'luci
 import type { LocalRelayState } from './types';
 export interface LocalRelaySettingsProps {
   status: LocalRelayState;
+  /** 当前构建是否包含本地 Relay 运行时（默认安装包不内置） */
+  available: boolean;
   port: number;
   autoStart: boolean;
   error: string;
@@ -35,6 +37,7 @@ const STATUS_LABEL: Record<LocalRelayState, string> = {
 
 export function LocalRelaySettings({
   status,
+  available,
   port,
   autoStart,
   error,
@@ -56,8 +59,17 @@ export function LocalRelaySettings({
     <div>
       <header className="mb-6">
         <h2 className="text-2xl font-semibold text-foreground">本地 Relay</h2>
-        <p className="mt-1 text-sm text-muted-foreground">在此机器上直接运行内置 Relay，无需另开终端</p>
+        <p className="mt-1 text-sm text-muted-foreground">可选高级功能：在此机器上直接运行 Relay，无需另开终端</p>
       </header>
+
+      {!available && (
+        <div className="mb-4 flex items-start gap-2 rounded-sm bg-surface-warning/10 px-3 py-2 text-xs text-warning">
+          <AlertCircle className="mt-0.5 size-4 shrink-0" />
+          <span>
+            当前构建未内置本地 Relay 运行时（默认安装包不包含）。请使用自托管 Relay 地址；如需本地 Relay，请使用包含本地 Relay 的构建（package:*:local-relay），开发模式下需先构建 apps/server。
+          </span>
+        </div>
+      )}
 
       {/* 状态块 */}
       <div className="mb-4 rounded-sm bg-surface-raised p-4">
@@ -70,7 +82,7 @@ export function LocalRelaySettings({
             )}
           </div>
           {(status === 'stopped' || status === 'error') ? (
-            <Button variant="primary" onClick={onStart} disabled={loading}>
+            <Button variant="primary" onClick={onStart} disabled={loading || !available}>
               {loading ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
               启动
             </Button>
@@ -101,9 +113,10 @@ export function LocalRelaySettings({
               min={1024}
               max={65535}
               value={port}
+              disabled={!available}
               onChange={(e) => onPortChange(Number(e.target.value))}
               onBlur={onPortSave}
-              className="h-9 w-24 rounded-sm border border-transparent bg-surface-subtle px-3 font-mono text-sm focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
+              className="h-9 w-24 rounded-sm border border-transparent bg-surface-subtle px-3 font-mono text-sm focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring disabled:cursor-not-allowed disabled:opacity-60"
             />
             <span className="text-xs text-muted-foreground">修改后重启生效</span>
           </div>
@@ -111,7 +124,7 @@ export function LocalRelaySettings({
           <SettingRow
             title="随应用启动"
             description="打开应用时自动启动本地 Relay"
-            control={<Switch checked={autoStart} onChange={onAutoStart} />}
+            control={<Switch checked={autoStart} onChange={onAutoStart} disabled={!available} />}
           />
         </div>
       </Section>

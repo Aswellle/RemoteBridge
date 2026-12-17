@@ -66,8 +66,9 @@ export default function SettingsShell() {
   // === 系统信息 ===
   const [sysInfo, setSysInfo] = useState<SysInfo | null>(null);
 
-  // === 本地 Relay ===
+  // === 本地 Relay（可选高级能力） ===
   const [lrStatus, setLrStatus] = useState<LocalRelayState>('stopped');
+  const [lrAvailable, setLrAvailable] = useState(false);
   const [lrPort, setLrPort] = useState(3002);
   const [lrAutoStart, setLrAutoStart] = useState(false);
   const [lrError, setLrError] = useState('');
@@ -120,6 +121,7 @@ export default function SettingsShell() {
       window.electronAPI.localRelayGetConfig(),
     ]).then(([state, cfg]) => {
       setLrStatus(state.status as LocalRelayState);
+      setLrAvailable(!!state.available);
       setLrError(state.error || '');
       setLrLogs(state.logs);
       setLrPort(cfg.port);
@@ -386,6 +388,7 @@ export default function SettingsShell() {
               }}
               lrStatus={lrStatus}
               lrPort={lrPort}
+              localRelayAvailable={lrAvailable}
               configUrlPointsToLocal={configUrlPointsToLocal}
               saveStatus={saveStatus}
               statusMessage={statusMessage}
@@ -396,6 +399,7 @@ export default function SettingsShell() {
           {activeSection === 'localRelay' && (
             <LocalRelaySettings
               status={lrStatus}
+              available={lrAvailable}
               port={lrPort}
               autoStart={lrAutoStart}
               error={lrError}

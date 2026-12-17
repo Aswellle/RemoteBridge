@@ -17,7 +17,6 @@ import {
   AlertCircle,
   Download,
   X,
-  Loader2,
 } from 'lucide-react';
 import { ElectronAPI, SettingsData, UpdateStatus } from '../preload/index';
 import { applyTheme } from './theme';
@@ -734,33 +733,30 @@ export default function App() {
                           ) : undefined
                         }
                       />
-                      <DataRow
-                        label="内置中继"
-                        value={
-                          <StatusDot
-                            status={
-                              lrStatus === 'running'
-                                ? 'online'
-                                : lrStatus === 'starting'
-                                  ? 'connecting'
-                                  : lrStatus === 'error'
-                                    ? 'error'
-                                    : 'offline'
-                            }
-                            label={
-                              lrStatus === 'running'
-                                ? '运行中'
-                                : lrStatus === 'starting'
-                                  ? '启动中'
-                                  : lrStatus === 'error'
-                                    ? '异常'
-                                    : connectionStatus === 'connected'
-                                      ? '未使用'
-                                      : '未运行'
-                            }
-                          />
-                        }
-                      />
+                      {/* 本地 Relay 是可选高级功能：仅在用户显式启用/运行时显示其内部状态 */}
+                      {lrStatus !== 'stopped' && (
+                        <DataRow
+                          label="本地 Relay"
+                          value={
+                            <StatusDot
+                              status={
+                                lrStatus === 'running'
+                                  ? 'online'
+                                  : lrStatus === 'starting'
+                                    ? 'connecting'
+                                    : 'error'
+                              }
+                              label={
+                                lrStatus === 'running'
+                                  ? '运行中'
+                                  : lrStatus === 'starting'
+                                    ? '启动中'
+                                    : '异常'
+                              }
+                            />
+                          }
+                        />
+                      )}
                     </DataList>
                   </section>
 
@@ -1125,62 +1121,30 @@ export default function App() {
           >
             <h2 id="first-launch-title" className="text-xl font-bold mb-1">欢迎使用 RemoteBridge</h2>
             <p className="text-sm text-muted-foreground mb-6">
-              正在为您自动启动本地中继服务器，完成后即可生成连接码供网页端使用。
+              桌面端 Host Agent 已就绪。请先连接一个 Relay 服务器（自托管或他人提供的地址），随后即可生成连接码供网页端使用。
             </p>
 
-            {/* 启动状态 */}
-            <div className="flex items-center gap-3 p-4 bg-secondary/60 rounded-xl mb-5">
-              {(lrStatus === 'stopped' || lrStatus === 'starting') && (
-                <>
-                  <Loader2 className="w-5 h-5 text-primary animate-spin shrink-0" />
-                  <span className="text-sm">正在启动本地中继服务器…</span>
-                </>
-              )}
-              {lrStatus === 'running' && (
-                <>
-                  <div className="w-5 h-5 rounded-full bg-success flex items-center justify-center shrink-0">
-                    <Check className="w-3 h-3 text-white" />
-                  </div>
-                  <span className="text-sm text-success font-medium">本地中继服务器已就绪</span>
-                </>
-              )}
-              {lrStatus === 'error' && (
-                <>
-                  <AlertCircle className="w-5 h-5 text-danger-text shrink-0" />
-                  <span className="text-sm text-danger-text">启动遇到问题，可在设置中手动启动</span>
-                </>
-              )}
+            {/* 连接引导：默认安装包不内置本地 Relay */}
+            <div className="bg-secondary/60 rounded-xl p-4 mb-6">
+              <p className="text-sm font-medium mb-1">连接 Relay 后即可生成连接码</p>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                在「设置 → 连接」中填写 Relay 地址。本地 Relay 属于可选高级能力，默认不随安装包内置或自动启动。
+              </p>
             </div>
-
-            {/* 引导提示（就绪或出错后显示） */}
-            {(lrStatus === 'running' || lrStatus === 'error') && (
-              <div className="bg-primary/10 border border-primary/20 rounded-xl p-4 mb-6">
-                <p className="text-sm font-medium mb-1">建议开启自动启动</p>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  前往「设置」→「本地中继服务器」，开启「随桌面端启动」，以后打开 RemoteBridge 时无需手动操作。
-                </p>
-              </div>
-            )}
 
             {/* 按钮区 */}
             <div className="flex gap-3">
-              {(lrStatus === 'running' || lrStatus === 'error') && (
-                <button
-                  onClick={() => handleCloseFirstLaunchModal(true)}
-                  className="flex-1 py-2.5 bg-primary hover:bg-primary/90 rounded-lg text-sm font-medium transition-colors"
-                >
-                  去设置开启自动启动
-                </button>
-              )}
+              <button
+                onClick={() => handleCloseFirstLaunchModal(true)}
+                className="flex-1 py-2.5 bg-primary hover:bg-primary/90 rounded-lg text-sm font-medium transition-colors"
+              >
+                去设置配置连接
+              </button>
               <button
                 onClick={() => handleCloseFirstLaunchModal(false)}
-                className={`py-2.5 rounded-lg text-sm transition-colors ${
-                  lrStatus === 'running' || lrStatus === 'error'
-                    ? 'px-5 bg-secondary hover:bg-secondary/80 text-muted-foreground'
-                    : 'flex-1 bg-secondary hover:bg-secondary/80 text-muted-foreground'
-                }`}
+                className="px-5 py-2.5 bg-secondary hover:bg-secondary/80 rounded-lg text-sm text-muted-foreground transition-colors"
               >
-                {lrStatus === 'stopped' || lrStatus === 'starting' ? '稍后' : '关闭'}
+                稍后
               </button>
             </div>
           </div>
