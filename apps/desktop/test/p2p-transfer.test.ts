@@ -126,6 +126,36 @@ describe('P2pTransferManager', () => {
     return { manager, controls, processed, cancelled, paused, openedTokens };
   }
 
+  it('rejects new transfers while the control plane is degraded', async () => {
+    const { manager, controls, openedTokens } = createManager();
+    const dc = new FakeDataChannel();
+    manager.attachChannel('session-1', dc);
+
+    manager.handleControlClosed('test degraded');
+    manager.handleStart(downloadStart());
+    expect(openedTokens).toEqual([]);
+    const error = controls.find((m) => m.type === WSMessageType.RESP_P2P_TRANSFER_ERROR);
+    expect(error?.payload.code).toBe('P2P_CONTROL_DEGRADED');
+
+    manager.handleControlOpened();
+    manager.handleStart(downloadStart());
+    await vi.waitFor(() => {
+      expect(openedTokens).toEqual(['tok']);
+    }, { timeout: 5000 });
+  });
+
+  it('keeps an in-flight download running while the control plane is degraded', async () => {
+    const { manager, controls } = createManager();
+    const dc = new FakeDataChannel();
+    manager.attachChannel('session-1', dc);
+
+    manager.handleStart(downloadStart({ transferId: 't-degraded' }));
+    manager.handleControlClosed('test degraded');
+    await vi.waitFor(() => {
+      expect(controls.some((m) => m.type === WSMessageType.RESP_P2P_TRANSFER_COMPLETE)).toBe(true);
+    }, { timeout: 5000 });
+  });
+
   it('streams an authorized download over the DataChannel', async () => {
     const { manager, controls } = createManager();
     const dc = new FakeDataChannel();

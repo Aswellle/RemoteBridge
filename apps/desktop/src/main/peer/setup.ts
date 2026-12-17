@@ -170,9 +170,15 @@ async function initializePeerManager(generation: number): Promise<void> {
       current.closePeer(payload.sessionId, 'session revoked');
       p2p.detachChannel(payload.sessionId, 'session revoked');
     });
+    // 控制面断开时先保留 P2P 通道：DataChannel 是独立链路，短暂抖动不应
+    // 打断正在传输的文件。宽限期结束仍未恢复才清理。
     client.onConnectionClose(() => {
-      current.closeAll('control connection closed');
-      p2p.dispose('control connection closed');
+      current.handleControlClosed('control connection closed');
+      p2p.handleControlClosed('control connection closed');
+    });
+    client.onConnectionOpen(() => {
+      current.handleControlOpened();
+      p2p.handleControlOpened();
     });
 
     manager = current;

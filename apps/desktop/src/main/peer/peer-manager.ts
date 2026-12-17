@@ -143,6 +143,11 @@ export interface PeerManagerOptions {
   maxPeers?: number;
   dataChannelLabel?: string;
   disconnectedGraceMs?: number;
+  /**
+   * 控制面断开后保留已建立 Peer 的宽限期。控制通道短暂抖动时 DataChannel
+   * 往往仍然可用，立即关闭会把正在传输的文件打断。
+   */
+  controlGraceMs?: number;
   /** Host 设备身份签名器：在 answer 中附带 DTLS 指纹签名（M8 TOFU） */
   hostIdentity?: HostIdentitySigner;
   onDataChannel?: (sessionId: string, dc: NativeDataChannel) => void;
@@ -176,6 +181,7 @@ interface PeerEntry {
 
 const DEFAULT_MAX_PEERS = 16;
 const DEFAULT_DISCONNECT_GRACE_MS = 10_000;
+const DEFAULT_CONTROL_GRACE_MS = 15_000;
 const DATA_CHANNEL_LABEL = 'rb-file-v1';
 
 let cachedNativeModule: any = null;
@@ -200,6 +206,9 @@ export class PeerManager {
   private readonly maxPeers: number;
   private readonly dataChannelLabel: string;
   private readonly disconnectedGraceMs: number;
+  private readonly controlGraceMs: number;
+  /** 控制面断开后关闭剩余 Peer 的定时器；重连成功会取消 */
+  private controlGraceTimer: NodeJS.Timeout | null = null;
   private disposed = false;
 
   constructor(options: PeerManagerOptions) {
@@ -207,6 +216,7 @@ export class PeerManager {
     this.maxPeers = options.maxPeers ?? DEFAULT_MAX_PEERS;
     this.dataChannelLabel = options.dataChannelLabel ?? DATA_CHANNEL_LABEL;
     this.disconnectedGraceMs = options.disconnectedGraceMs ?? DEFAULT_DISCONNECT_GRACE_MS;
+    this.controlGraceMs = options.controlGraceMs ?? DEFAULT_CONTROL_GRACE_MS;
   }
 
   handleSignal(payload: RtcSignalPayload): void {
@@ -323,8 +333,40 @@ export class PeerManager {
     }
   }
 
+  /**
+   * 控制面断开：先保留已建立的 Peer，给控制通道留出重连窗口。
+   *
+   * DataChannel 与 Relay WS 是两条独立链路，控制面抖动不代表数据面失效；
+   * 立即关闭会把正在传输的文件打断。宽限期到期仍未恢复才真正清理。
+   */
+  handleControlClosed(reason = 'control connection closed'): void {
+    if (this.disposed || this.controlGraceTimer || this.peers.size === 0) return;
+    this.options.logger?.warn('控制面断开，保留 P2P 通道等待重连', {
+      graceMs: this.controlGraceMs,
+      peers: this.peers.size,
+    });
+    this.controlGraceTimer = setTimeout(() => {
+      this.controlGraceTimer = null;
+      if (this.disposed) return;
+      this.closeAll(reason);
+    }, this.controlGraceMs);
+    this.controlGraceTimer.unref?.();
+  }
+
+  /** 控制面恢复：取消宽限期，已建立的 Peer 继续使用 */
+  handleControlOpened(): void {
+    if (!this.controlGraceTimer) return;
+    clearTimeout(this.controlGraceTimer);
+    this.controlGraceTimer = null;
+    this.options.logger?.info('控制面已恢复，保留现有 P2P 通道', { peers: this.peers.size });
+  }
+
   dispose(reason = 'manager disposed'): void {
     this.disposed = true;
+    if (this.controlGraceTimer) {
+      clearTimeout(this.controlGraceTimer);
+      this.controlGraceTimer = null;
+    }
     this.closeAll(reason);
   }
 

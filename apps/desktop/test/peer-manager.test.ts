@@ -414,6 +414,58 @@ describe('PeerManager', () => {
     });
   });
 
+  it('keeps established peers during the control-plane grace period', () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, pcs } = createManager({ controlGraceMs: 5000 });
+      manager.handleSignal(offerPayload({ sessionId: 's1' }));
+      expect(manager.size).toBe(1);
+
+      manager.handleControlClosed('control closed');
+      expect(manager.size).toBe(1);
+      expect(pcs[0].closed).toBe(false);
+
+      // 控制面在宽限期内恢复：Peer 与通道保持原样
+      vi.advanceTimersByTime(2000);
+      manager.handleControlOpened();
+      vi.advanceTimersByTime(10_000);
+      expect(manager.size).toBe(1);
+      expect(pcs[0].closed).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('closes peers when the control plane stays down past the grace period', () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, pcs } = createManager({ controlGraceMs: 5000 });
+      manager.handleSignal(offerPayload({ sessionId: 's1' }));
+      manager.handleControlClosed('control closed');
+
+      vi.advanceTimersByTime(4999);
+      expect(manager.size).toBe(1);
+
+      vi.advanceTimersByTime(1);
+      expect(manager.size).toBe(0);
+      expect(pcs[0].closed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not start a grace timer when there is no peer to keep', () => {
+    vi.useFakeTimers();
+    try {
+      const { manager } = createManager({ controlGraceMs: 1000 });
+      manager.handleControlClosed('control closed');
+      vi.advanceTimersByTime(5000);
+      expect(manager.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('closeAll and dispose are idempotent', () => {
     const { manager, pcs } = createManager();
     manager.handleSignal(offerPayload({ sessionId: 's1' }));

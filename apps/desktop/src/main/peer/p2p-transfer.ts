@@ -110,6 +110,8 @@ export class P2pTransferManager {
   private readonly uploadFinalizing = new Set<string>();
   private readonly lastProgressAt = new Map<string, number>();
   private disposed = false;
+  /** 控制面断开期间为 true：已有传输继续，新传输请求一律拒绝 */
+  private controlDegraded = false;
 
   constructor(options: P2pTransferManagerOptions) {
     this.options = options;
@@ -161,6 +163,16 @@ export class P2pTransferManager {
 
   handleStart(payload: CmdP2pTransferStartPayload): void {
     if (this.disposed) return;
+    if (this.controlDegraded) {
+      this.sendError(
+        payload.transferId,
+        'P2P_CONTROL_DEGRADED',
+        '控制面未恢复，暂不受理新的 P2P 传输',
+        payload.sessionId,
+        payload.clientId,
+      );
+      return;
+    }
     if (payload.mode === 'download') {
       void this.startDownload(payload);
     } else {
@@ -231,8 +243,35 @@ export class P2pTransferManager {
     });
   }
 
+  /**
+   * 控制面断开：进入降级状态，但保留已建立的 DataChannel。
+   *
+   * 已在传输中的下载/上传继续走数据面，不再接受新的 P2P 传输请求——
+   * 新传输需要控制消息授权，控制面不可用时也无从发起。宽限期由
+   * PeerManager 负责，到期关闭 PeerConnection 会自然触发 detachChannel。
+   */
+  handleControlClosed(reason = 'control connection closed'): void {
+    if (this.disposed) return;
+    this.controlDegraded = true;
+    this.options.logger?.warn('控制面断开，P2P 传输进入降级状态', {
+      reason,
+      channels: this.channels.size,
+      downloads: this.downloads.size,
+      uploads: this.uploads.size,
+    });
+  }
+
+  handleControlOpened(): void {
+    if (!this.controlDegraded) return;
+    this.controlDegraded = false;
+    this.options.logger?.info('控制面已恢复，P2P 传输恢复受理', {
+      channels: this.channels.size,
+    });
+  }
+
   dispose(reason = 'disposed'): void {
     this.disposed = true;
+    this.controlDegraded = false;
     for (const sessionId of [...this.channels.keys()]) {
       this.detachChannel(sessionId, reason);
     }
