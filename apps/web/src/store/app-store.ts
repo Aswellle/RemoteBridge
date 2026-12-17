@@ -24,6 +24,10 @@ import { getUploadAckTracker, releaseUploadAckTracker } from '@/lib/upload-ack';
 import { getWebPeerSession } from '@/lib/peer/session';
 import { clearRetryableUploads, rememberRetryableUpload, takeRetryableUpload } from '@/lib/upload-retry';
 import {
+  loadPersistedDownloads,
+  removePersistedDownload,
+} from '@/lib/download/download-resume-store';
+import {
   clearPersistedUploads,
   loadPersistedUploads,
   matchesPersistedUpload,
@@ -213,6 +217,8 @@ export interface AppState {
   requestDownload: (filePath: string) => void;
   /** 以原 downloadId 作为 requestId 重新申请下载授权，用于断点续传 */
   requestDownloadResume: (downloadId: string) => boolean;
+  /** 页面刷新后把未完成的下载放回列表并重新申请授权 */
+  restorePersistedDownloads: () => number;
   loadMessageHistory: (sessionId: string, page?: number) => Promise<void>;
 }
 
@@ -1266,6 +1272,45 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     wsInstance.send(JSON.stringify(message));
     return true;
+  },
+
+  /**
+   * 页面刷新后恢复未完成的下载。
+   *
+   * 数据仍在 OPFS 暂存里，这里只把下载条目放回列表并用原 downloadId
+   * 重新申请授权；Host 按 Range 从暂存已写入的位置继续。
+   * 返回恢复的条数。
+   */
+  restorePersistedDownloads: () => {
+    const { sessionId, wsInstance, activeDownloads } = get();
+    if (!sessionId) return 0;
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return 0;
+
+    const known = new Set(activeDownloads.map((d) => d.id));
+    let restored = 0;
+    for (const record of loadPersistedDownloads(sessionId)) {
+      if (known.has(record.downloadId)) continue;
+      get().addDownload({
+        id: record.downloadId,
+        fileName: record.fileName,
+        filePath: record.filePath,
+        fileSize: record.fileSize,
+        progress: 0,
+        status: 'pending',
+        startedAt: Date.now(),
+      });
+      if (get().requestDownloadResume(record.downloadId)) {
+        restored++;
+      } else {
+        // 无法重新申请授权：标记失败并清掉记录，避免每次刷新都重试
+        removePersistedDownload(record.downloadId);
+        get().updateDownload(record.downloadId, {
+          status: 'error',
+          error: '刷新后无法恢复下载，请重新下载',
+        });
+      }
+    }
+    return restored;
   },
 
 
