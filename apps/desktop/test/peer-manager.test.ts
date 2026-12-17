@@ -466,6 +466,86 @@ describe('PeerManager', () => {
     }
   });
 
+  it('tracks the peer lifecycle from negotiating to connected', () => {
+    const { manager, pcs } = createManager();
+    manager.handleSignal(offerPayload({ peerGeneration: 2, signalSeq: 1 }));
+    // 收到 offer 并应用远端描述后即进入 checking（等待 ICE 连通）
+    expect(manager.getPeerState('session-1')).toMatchObject({
+      state: 'checking',
+      peerGeneration: 2,
+      dataChannelState: 'none',
+    });
+
+    pcs[0].pair = { local: { type: 'host' }, remote: { type: 'srflx' } };
+    pcs[0].triggerState('connected');
+    expect(manager.getPeerState('session-1')).toMatchObject({
+      state: 'connected',
+      selectedPath: 'direct',
+    });
+
+    const dc = new FakeDataChannel('rb-file-v1');
+    pcs[0].triggerDataChannel(dc);
+    expect(manager.getPeerState('session-1')?.dataChannelState).toBe('open');
+  });
+
+  it('marks the peer degraded while disconnected and recovers on reconnect', () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, pcs } = createManager({ disconnectedGraceMs: 5000 });
+      manager.handleSignal(offerPayload());
+      pcs[0].triggerState('connected');
+
+      pcs[0].triggerState('disconnected');
+      expect(manager.getPeerState('session-1')?.state).toBe('degraded');
+
+      pcs[0].triggerState('connected');
+      expect(manager.getPeerState('session-1')?.state).toBe('connected');
+
+      // 宽限期内恢复后定时器已清除，不会再关闭 Peer
+      vi.advanceTimersByTime(10_000);
+      expect(manager.size).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('records ICE_FAILED when the peer never recovers', () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, pcs } = createManager({ disconnectedGraceMs: 5000 });
+      manager.handleSignal(offerPayload());
+      pcs[0].triggerState('connected');
+      pcs[0].triggerState('disconnected');
+      manager.noteFailure('ICE_FAILED');
+
+      vi.advanceTimersByTime(5000);
+      expect(manager.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('marks peers degraded while the control plane is down', () => {
+    const { manager, pcs } = createManager({ controlGraceMs: 5000 });
+    manager.handleSignal(offerPayload());
+    pcs[0].triggerState('connected');
+
+    manager.handleControlClosed('control closed');
+    expect(manager.getPeerState('session-1')).toMatchObject({
+      state: 'degraded',
+      lastFailureCode: 'CONTROL_DEGRADED',
+    });
+
+    manager.handleControlOpened();
+    expect(manager.getPeerState('session-1')).toMatchObject({ state: 'connected' });
+    expect(manager.getPeerState('session-1')?.lastFailureCode).toBeUndefined();
+  });
+
+  it('returns null lifecycle for unknown sessions', () => {
+    const { manager } = createManager();
+    expect(manager.getPeerState('missing')).toBeNull();
+  });
+
   it('closeAll and dispose are idempotent', () => {
     const { manager, pcs } = createManager();
     manager.handleSignal(offerPayload({ sessionId: 's1' }));
