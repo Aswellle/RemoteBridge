@@ -129,13 +129,20 @@ export function classifyBrowserIceFailure(
   return classifyIceFailure({ relayPolicy, hasTurn });
 }
 
+/** 服务端灰度结论：false 时客户端直接留在 Legacy WSS */
+export function isP2pAllowedByRollout(data: IceConfigData | undefined): boolean {
+  if (!data) return true;
+  return data.p2pEnabled !== false;
+}
+
 interface CacheEntry {
   config: BrowserIceConfigResult;
   refreshAt: number;
+  p2pAllowed: boolean;
 }
 
 let cached: CacheEntry | null = null;
-let inflight: Promise<BrowserIceConfigResult> | null = null;
+let inflight: Promise<{ config: BrowserIceConfigResult; p2pAllowed: boolean }> | null = null;
 
 export interface IceConfigFetchResponse {
   success?: boolean;
@@ -145,7 +152,7 @@ export interface IceConfigFetchResponse {
 export async function fetchBrowserIceConfig(
   apiBase: string = RELAY_API_URL,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ config: BrowserIceConfigResult; refreshAt: number }> {
+): Promise<{ config: BrowserIceConfigResult; refreshAt: number; p2pAllowed: boolean }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -168,28 +175,41 @@ export async function fetchBrowserIceConfig(
     const refreshAt = expiresAt > 0
       ? Math.max(Date.now() + 30_000, expiresAt - REFRESH_MARGIN_MS)
       : Date.now() + NO_TURN_CACHE_MS;
-    return { config, refreshAt };
+    return { config, refreshAt, p2pAllowed: isP2pAllowedByRollout(body.data) };
   } finally {
     clearTimeout(timer);
   }
 }
 
 /**
- * 返回浏览器当前可用 ICE 配置；Server 失败时退回构建期 STUN 配置。
+ * 返回浏览器当前可用 ICE 配置与灰度结论；Server 失败时退回构建期 STUN 配置。
+ *
+ * 灰度关闭时仍然返回配置（调用方据此决定是否启动 P2P），而不是返回空配置：
+ * 「服务端不允许 P2P」与「拿不到 ICE 配置」是两种不同的回退原因。
  */
-export async function getBrowserIceConfigAsync(force = false): Promise<BrowserIceConfigResult> {
+export async function getBrowserIceConfigAsync(force = false): Promise<{
+  config: BrowserIceConfigResult;
+  p2pAllowed: boolean;
+}> {
   const now = Date.now();
-  if (!force && cached && cached.refreshAt > now) return cached.config;
+  if (!force && cached && cached.refreshAt > now) {
+    return { config: cached.config, p2pAllowed: cached.p2pAllowed };
+  }
   if (inflight) return inflight;
 
   inflight = (async () => {
     try {
       const result = await fetchBrowserIceConfig();
-      cached = { config: result.config, refreshAt: result.refreshAt };
-      return result.config;
+      cached = {
+        config: result.config,
+        refreshAt: result.refreshAt,
+        p2pAllowed: result.p2pAllowed,
+      };
+      return { config: result.config, p2pAllowed: result.p2pAllowed };
     } catch (err) {
       logger.warn('获取 Server ICE 配置失败，使用构建期 STUN 配置:', err);
-      return getBrowserIceConfig();
+      // 拿不到服务端结论时不阻止 P2P：ICE 配置本身仍受 relay policy 约束
+      return { config: getBrowserIceConfig(), p2pAllowed: true };
     }
   })().finally(() => {
     inflight = null;

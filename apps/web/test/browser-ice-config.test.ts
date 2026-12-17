@@ -145,3 +145,53 @@ describe('classifyBrowserIceFailure', () => {
     expect(classifyBrowserIceFailure({ iceServers: [] })).toBe('TURN_UNAVAILABLE');
   });
 });
+
+describe('getBrowserIceConfigAsync rollout', () => {
+  it('reports p2pAllowed from the server response', async () => {
+    vi.resetModules();
+    const fetchMock = vi.fn(async () => response({
+      success: true,
+      data: {
+        iceServers: [],
+        expiresAt: 0,
+        policy: 'all',
+        turnEnabled: false,
+        ttlSeconds: 0,
+        p2pEnabled: false,
+      },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const mod = await import('../src/lib/peer/ice-config');
+      const result = await mod.getBrowserIceConfigAsync();
+      expect(result.p2pAllowed).toBe(false);
+      expect(result.config.iceServers).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it('treats a missing p2pEnabled field as allowed', async () => {
+    vi.resetModules();
+    const fetchMock = vi.fn(async () => response({
+      success: true,
+      data: {
+        iceServers: [],
+        expiresAt: 0,
+        policy: 'all',
+        turnEnabled: false,
+        ttlSeconds: 0,
+      },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const mod = await import('../src/lib/peer/ice-config');
+      const result = await mod.getBrowserIceConfigAsync();
+      expect(result.p2pAllowed).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+});

@@ -185,4 +185,11 @@ export interface IceConfigData {
   ttlSeconds: number;
   /** 多地区 TURN 选中的区域 id（仅配置 TURN_REGIONS 时返回） */
   region?: string;
+  /**
+   * 服务端灰度结论：false 表示本会话不应启用 P2P，客户端应直接留在
+   * Legacy WSS。缺省（未配置灰度）视为允许，保持旧客户端行为不变。
+   */
+  p2pEnabled?: boolean;
+  /** 灰度命中时的 cohort 标签，用于日志与指标聚合 */
+  cohort?: string;
 }

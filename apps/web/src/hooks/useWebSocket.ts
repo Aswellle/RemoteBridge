@@ -143,9 +143,13 @@ export class WebSocketManager {
           resumeWebPeerSession();
         } else if (sessionId) {
           void (async () => {
-            // Server 下发短时 TURN 凭证；失败时退回构建期 STUN 配置。
-            const iceConfig = await getBrowserIceConfigAsync();
+            // Server 下发短时 TURN 凭证与灰度结论；失败时退回构建期 STUN 配置。
+            const { config: iceConfig, p2pAllowed } = await getBrowserIceConfigAsync();
             if (this.ws?.readyState !== WebSocket.OPEN) return;
+            if (!p2pAllowed) {
+              logger.info('服务端灰度未启用 P2P，本次会话使用 Legacy WSS');
+              return;
+            }
             if (!isBrowserIceConfigUsable(iceConfig)) {
               // 明确失败原因：relay-only 缺 TURN 与「完全没有 TURN」要区分，
               // 否则运维只能看到笼统的「P2P 不可用」。

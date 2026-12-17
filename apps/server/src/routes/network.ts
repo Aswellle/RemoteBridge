@@ -21,6 +21,7 @@ import {
 } from '../rtc/ice-config';
 import { checkTurnCredentialQuota } from '../rtc/credential-quota';
 import { recordIceConfig, recordTurnCredential } from '../rtc/metrics';
+import { resolveRollout } from '../rtc/rollout';
 
 export async function networkRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.get('/network/ice-config', {
@@ -76,6 +77,8 @@ export async function networkRoutes(fastify: FastifyInstance): Promise<void> {
     const query = request.query as { policy?: string; region?: string } | undefined;
     const policyOverride = query?.policy;
     const requestedRegion = typeof query?.region === 'string' ? query.region : undefined;
+    // 灰度按身份稳定分桶：同一会话每次拿到同样的结论，不会来回抖动。
+    const rollout = resolveRollout(`${role}:${identity}`);
 
     // 只有会签发 TURN 凭证的请求才消耗配额；STUN-only 请求不占额度
     if (isTurnConfigured(options, requestedRegion)) {
@@ -95,7 +98,14 @@ export async function networkRoutes(fastify: FastifyInstance): Promise<void> {
       }
     }
 
-    const result = buildIceConfig({ role, identity, options, policyOverride, region: requestedRegion });
+    const result = buildIceConfig({
+      role,
+      identity,
+      options,
+      policyOverride,
+      region: requestedRegion,
+      rollout,
+    });
     if (!result.ok) {
       recordIceConfig('unavailable');
       return reply.code(503).send({
