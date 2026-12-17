@@ -74,11 +74,12 @@
 
 ### 🚀 我只是用户（下载安装）
 
-从 [Releases](https://github.com/Aswellle/RemoteBridge/releases) 下载对应平台的安装包，在你的电脑上安装并登录 Host。三种连接方式任选：
+从 [Releases](https://github.com/Aswellle/RemoteBridge/releases) 下载对应平台的安装包，在你的电脑上安装并登录 Host。两种接入方式任选：
 
-1. **内置本地 Relay**：打开「设置 → 本地中继服务器」点「启动」，无需部署任何云服务。
-2. **自托管 Relay**：把 Relay 地址填到设置里（详见下方部署）。
-3. **使用别人搭建的 Relay**：直接填入对方提供的地址。
+1. **自托管 Relay**：把 Relay 地址填到设置里（详见下方部署）。
+2. **使用别人搭建的 Relay**：直接填入对方提供的地址。
+
+> **本地 Relay（可选高级功能）**：默认安装包不再内置本地 Relay，也不会随启动自动运行。需要在本机直接运行 Relay 时，请使用包含本地 Relay 的构建（`pnpm --filter @remotebridge/desktop package:win:local-relay`，或开发模式下先构建 `apps/server`），然后在「设置 → 高级 → 本地 Relay」手动启用。旧版本中使用本机 Relay 的配置会在升级时一次性迁移「随应用启动」设置，并保持原 Relay 地址不变。
 
 ### ☁️ 我要自托管（Docker Compose）
 
@@ -173,7 +174,7 @@ flowchart LR
 |------|------|
 | 🔌 **零配置连接** | Host 仅发起出站连接，无需端口转发、VPN、动态 DNS；NAT/防火墙天然穿透 |
 | 🔑 **PIN 码配对** | 8 位短效 PIN（默认 5 分钟，可配置至 24 小时），浏览器输入即连；HMAC 索引 O(1) 认证 |
-| 🖥️ **内置本地 Relay** | 桌面端一键启动/停止本地 Relay，无需单独部署 |
+| 🖥️ **可选本地 Relay** | 高级功能：使用包含本地 Relay 的桌面构建时，可在「设置 → 高级 → 本地 Relay」手动启动/停止；默认安装包不内置 |
 | 🔁 **断线自愈** | 两端无限重连（指数退避），Host 重连后自动重建会话房间 |
 
 ### 文件传输

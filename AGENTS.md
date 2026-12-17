@@ -17,7 +17,7 @@ All four packages share protocol types from `@remotebridge/shared`.
 
 |`shared`|`packages/shared`|WS message types, REST API types, path-security utils, file-tunnel codec, JWT/rate-limit config constants, **protocol validators (V2)**, **range validation helpers (V2)**, **transfer engine model + base manager**|
 |`server`|`apps/server`|Fastify relay — auth, routing, file proxy/tunnel, SQLite (Drizzle), security logs, **Transfer Engine registry (V2)**|
-|`desktop`|`apps/desktop`|Electron 45 host — WS client to relay, local Fastify file server, auto-updater, embedded local relay, **per-transfer AbortController (V2)**|
+|`desktop`|`apps/desktop`|Electron 45 host — WS client to relay, local Fastify file server, auto-updater, optional local relay (opt-in, not packaged by default), **per-transfer AbortController (V2)**|
 |`web`|`apps/web`|Next.js 16 App Router client — Zustand store, WS manager, file browser/download UI, **active content isolation (V2)**|
 
 ### Connection flow
@@ -179,7 +179,7 @@ M8 hardening — Host identity signing (M8.1): the Host persists an ECDSA P-256 
   main/security/          path-guard.ts (symlink resolution, blacklist→whitelist, recursive permission), audit-logger.ts
   main/db/                better-sqlite3 client (allowed_directories, connected_clients, download_tokens, local_messages, access_logs)
   main/config/            electron-store configuration (safeStorage-encrypted secrets)
-  main/local-relay.ts     embedded relay runner (utilityProcess.fork / spawn node)
+  main/local-relay.ts     optional local relay runner (opt-in only; utilityProcess.fork / spawn node; runtime probe)
   main/transfer/          transport-neutral Host disk I/O: file-stream (Range read loop), upload-writer,
                           open-download (DownloadToken/PathGuard/TOCTOU), p2p-download-auth (one-time handles)
   main/peer/              node-datachannel PeerManager (rb-file-v1, signaling wiring, ICE config,
@@ -324,7 +324,7 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 - IPC invoke channels namespaced `domain:action` (auth:, dirs:, clients:, messages:, settings:, relay-local:, updater:, system:, host:, upload:, logs:, notification:, relay:).
 - Push channels `event:*` (client-joined/left, connection-status, new-message, session-revoked, file-received, update-status, local-relay-status/log). Preload auto-cleans listeners before re-subscribing.
 - Auto-updater: `electron-updater` against GitHub Releases (`main/updater.ts`).
-- Local relay: bundled via `apps/desktop/scripts/bundle-relay.mjs` (esbuild → single CJS under `resources/relay`), managed from Settings UI.
+- Local relay (optional, advanced): not included in default desktop packages or the default release flow. Only `package:*:local-relay` runs `apps/desktop/scripts/bundle-relay.mjs` (esbuild → single CJS under `resources/relay`, overridable with `RB_RELAY_BUNDLE_OUT`) and electron-builder's opt-in `electron-builder.local-relay.config.js`. `local-relay.ts` is auto-started only when `localRelayAutoStart` is true (explicit opt-in) and the runtime is present; `getLocalRelayState().available` reports runtime presence, and `scripts/assert-package-excludes-relay.mjs` (CI `relay-packaging-assert`) guards that the default package omits relay artifacts. Legacy local-mode configs are migrated once to `localRelayAutoStart = true` (`config/local-relay-migration.ts`).
 
 ### Cross-cutting
 
@@ -363,7 +363,7 @@ A local 50-cycle run grew relay RSS from 83.4 MB to 118.2 MB (bounded, not 8 MB 
 |`apps/web/src/store/app-store.ts`|Central client state machine (monolith)|
 |`apps/web/src/hooks/useWebSocket.ts`|WS connection manager (reconnect, revoke, backoff, ticket auth)|
 |`apps/desktop/src/main/index.ts`|Electron bootstrap + IPC registration|
-|`apps/desktop/src/main/local-relay.ts`|Embedded relay lifecycle (utilityProcess.fork / spawn)|
+|`apps/desktop/src/main/local-relay.ts`|Optional local relay lifecycle (utilityProcess.fork / spawn; opt-in, runtime probe)|
 |`apps/desktop/src/preload/index.ts`|contextBridge IPC (~40 invoke + 9 event channels)|
 |`apps/desktop/electron.vite.config.ts`|Build config (native module externals, CJS interop, pre-bundle shared)|
 |`apps/web/next.config.mjs`|Security headers (CSP, X-Frame-Options, etc.), standalone output, webpack fallbacks|
@@ -415,7 +415,7 @@ The earlier design docs (httpOnly cookie tokens, observability/logging, room-sta
 |---|---|
 |**Docker Compose** (recommended)|`docker compose up -d` — server + web + Caddy (set `DOMAIN` for Let's Encrypt). ADR-005 `replicas:1` guard on server.|
 |**Bare metal**|`bash scripts/deploy-server.sh` → `tsc` → systemd (`deploy/systemd/remotebridge-server.service`, `Restart=on-failure`)|
-|**Desktop installers**|`pnpm --filter @remotebridge/desktop package:win` (also `:mac`, `:linux`) — bundles relay via `bundle-relay.mjs` first|
+|**Desktop installers**|`pnpm --filter @remotebridge/desktop package:win` (also `:mac`, `:linux`) — default build has no local relay; `package:*:local-relay` bundles relay via `bundle-relay.mjs` and `electron-builder.local-relay.config.js` (opt-in)|
 
 Health check: `GET /health` returns relay status, DB writability probe, per-table row counts, `instance_id`.
 

@@ -6,6 +6,22 @@ All notable changes to RemoteBridge are documented here. The desktop package
 This file starts tracking changes from the 2026-06 comprehensive code review
 (`.full-review/05-final-report.md`) onward.
 
+## [Unreleased]
+
+### Changed
+
+- **桌面端默认不再内置本地 Relay**：默认安装包与发布流程不再复制 Relay server
+  bundle 与 `@node-rs/bcrypt` 原生依赖；`bundle-relay.mjs` 仅在显式 opt-in 的
+  `package:*:local-relay` 构建（`electron-builder.local-relay.config.js`）中执行。
+  本地 Relay 改为可选高级功能，位于「设置 → 高级 → 本地 Relay」，仅在用户开启
+  「随应用启动」或手动点击启动且运行时可用时运行；运行时缺失时给出说明而不进入
+  错误态。CI 与发布流程新增 `relay-packaging-assert` 检查默认打包配置与产物不含 Relay。
+- **本地 Relay 配置兼容迁移**：旧版本每次启动都会自动拉起本地 Relay。升级时对已完成
+  首次启动且仍连接回环地址的用户一次性写入 `localRelayAutoStart = true`，保持原有
+  连接行为与 Relay 地址不变；全新安装与自托管用户不受影响。
+- **首启引导与设置页**：欢迎弹窗改为引导在「设置 → 连接」配置 Relay，不再假设自动
+  启动本地 Relay；总览仅在本地 Relay 正在运行/启动/异常时显示其状态。
+
 ## [3.0.0] - 2026-12-02
 
 桌面端 3.0.0 | 服务端 1.2.0 | Web 1.1.0 | Shared 1.1.0
