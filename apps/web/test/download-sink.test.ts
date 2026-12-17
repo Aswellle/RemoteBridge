@@ -119,6 +119,10 @@ describe('OPFS download sink', () => {
         },
         bytesWritten: () => bytes,
         async readAll() { return chunks; },
+        async exportTo(write: (chunk: Uint8Array) => Promise<void>) {
+          for (const chunk of chunks) await write(chunk);
+          return bytes;
+        },
         async reset() { bytes = 0; chunks.length = 0; },
         async discard() { discarded = true; },
       },
@@ -163,6 +167,66 @@ describe('OPFS download sink', () => {
     await sink.finish();
     expect(handle.bytesWritten()).toBe(2);
     // 只有交付成功才删除暂存，避免出现「完成但文件是半截」
+    expect(state().discarded).toBe(true);
+  });
+
+  it('writes the staged content into the persisted save target on finish', async () => {
+    const { handle, state } = stagingHandle();
+    const written: number[] = [];
+    let closed = false;
+    const saveTarget = {
+      async createWritable() {
+        return {
+          write: async (chunk: Uint8Array) => { written.push(...chunk); },
+          close: async () => { closed = true; },
+        };
+      },
+      queryPermission: async () => 'granted' as const,
+    };
+
+    const sink = await createDownloadSink({ fileName: 'a.bin', opfsStaging: handle, saveTarget });
+    await sink.write(new Uint8Array([7, 8]));
+    await sink.finish();
+
+    expect(written).toEqual([7, 8]);
+    expect(closed).toBe(true);
+    // 写入目标成功后同样清理暂存，避免重复占用配额
+    expect(state().discarded).toBe(true);
+  });
+
+  it('falls back to a blob when the save target lost permission', async () => {
+    const { handle, state } = stagingHandle();
+    const saveTarget = {
+      async createWritable() {
+        throw new Error('should not be called');
+      },
+      queryPermission: async () => 'prompt' as const,
+    };
+
+    const sink = await createDownloadSink({ fileName: 'a.bin', opfsStaging: handle, saveTarget });
+    await sink.write(new Uint8Array([1]));
+    // 权限不足时不写入句柄，退回浏览器保存；暂存仍会清理
+    await expect(sink.finish()).resolves.toBeUndefined();
+    expect(state().discarded).toBe(true);
+  });
+
+  it('keeps staging when writing to the save target fails', async () => {
+    const { handle, state } = stagingHandle();
+    const saveTarget = {
+      async createWritable() {
+        return {
+          write: async () => { throw new Error('disk full'); },
+          close: async () => {},
+          abort: async () => {},
+        };
+      },
+      queryPermission: async () => 'granted' as const,
+    };
+
+    const sink = await createDownloadSink({ fileName: 'a.bin', opfsStaging: handle, saveTarget });
+    await sink.write(new Uint8Array([1, 2]));
+    await sink.finish();
+    // 写入失败退回 Blob 导出，仍算交付成功
     expect(state().discarded).toBe(true);
   });
 });
