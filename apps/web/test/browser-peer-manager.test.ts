@@ -300,6 +300,87 @@ describe('BrowserPeerManager', () => {
   });
 });
 
+describe('BrowserPeerManager lifecycle', () => {
+  it('reports negotiating → connected and records the selected path', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    expect(manager.getPeerState()).toMatchObject({
+      sessionId: 'session-1',
+      state: 'negotiating',
+      dataChannelState: 'connecting',
+    });
+
+    const pc = getPc();
+    pc.stats = new Map<string, any>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'pair' }],
+      ['pair', {
+        type: 'candidate-pair',
+        selected: true,
+        state: 'succeeded',
+        localCandidateId: 'local',
+        remoteCandidateId: 'remote',
+      }],
+      ['local', { type: 'local-candidate', candidateType: 'host' }],
+      ['remote', { type: 'remote-candidate', candidateType: 'srflx' }],
+    ]);
+    pc.triggerConnectionState('connected');
+
+    await vi.waitFor(() => expect(manager.getPath()).toBe('direct'));
+    expect(manager.getPeerState()).toMatchObject({
+      state: 'connected',
+      selectedPath: 'direct',
+    });
+  });
+
+  it('marks disconnected peers degraded and recovers on reconnect', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    const pc = getPc();
+    pc.triggerConnectionState('connected');
+    expect(manager.getPeerState().state).toBe('connected');
+
+    pc.triggerConnectionState('disconnected');
+    expect(manager.getPeerState().state).toBe('degraded');
+
+    pc.triggerConnectionState('connected');
+    expect(manager.getPeerState().state).toBe('connected');
+  });
+
+  it('records ICE_FAILED and closes on a failed connection', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    const pc = getPc();
+    pc.triggerConnectionState('failed');
+
+    await vi.waitFor(() => expect(manager.isClosed()).toBe(true));
+    expect(manager.getPeerState().lastFailureCode).toBe('ICE_FAILED');
+  });
+
+  it('increments the generation and restart count when restarting locally', async () => {
+    const { manager } = createManager();
+    await manager.connect();
+    expect(manager.getPeerState().peerGeneration).toBe(0);
+
+    await manager.restart('manual');
+    expect(manager.getPeerState()).toMatchObject({
+      peerGeneration: 1,
+      restartAttempts: 1,
+      state: 'negotiating',
+    });
+  });
+
+  it('clears the path and data channel state when the peer is rebuilt', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    getPc().triggerConnectionState('connected');
+    await manager.restart('manual');
+
+    const state = manager.getPeerState();
+    expect(state.selectedPath).toBeNull();
+    expect(state.dataChannelState).not.toBe('open');
+  });
+});
+
 describe('getSelectedPath', () => {
   it('returns null without a selected pair', async () => {
     const pc = new FakePeerConnection();

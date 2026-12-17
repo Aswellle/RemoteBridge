@@ -10,6 +10,7 @@
  * - selected candidate pair 为 relay 时报告 turn，否则 direct；
  * - restart 使用 RTCPeerConnection.restartIce() + 新 offer。
  */
+import { PeerLifecycle, type PeerSessionSnapshot } from '@remotebridge/shared';
 import type { RtcSignalPayload } from '@remotebridge/shared';
 import {
   generateIdentityChallenge,
@@ -114,10 +115,13 @@ export class BrowserPeerManager {
   private lastSignalSeq = 0;
   /** 本端发出的信令序号，同代内单调递增 */
   private outSignalSeq = 0;
+  /** 与 Host 同构的生命周期：状态、失败码、重启次数 */
+  private readonly lifecycle: PeerLifecycle;
 
   constructor(options: BrowserPeerManagerOptions) {
     this.options = options;
     this.label = options.dataChannelLabel ?? DEFAULT_LABEL;
+    this.lifecycle = new PeerLifecycle({ sessionId: options.sessionId });
   }
 
   getDataChannel(): RTCDataChannel | null {
@@ -126,6 +130,11 @@ export class BrowserPeerManager {
 
   getPath(): PeerPath | null {
     return this.path;
+  }
+
+  /** 与 Host 同构的 Peer 生命周期快照 */
+  getPeerState(): PeerSessionSnapshot {
+    return this.lifecycle.snapshot();
   }
 
   /**
@@ -207,9 +216,11 @@ export class BrowserPeerManager {
     });
     this.pc = pc;
     this.attachPeer(pc);
+    this.lifecycle.transition('negotiating');
 
     // 浏览器创建 DataChannel → 触发 negotiationneeded；显式 createOffer 保证时序可控
     const dc = pc.createDataChannel(this.label, { ordered: true });
+    this.lifecycle.setDataChannelState('connecting');
     this.attachChannel(dc);
 
     const offer = await pc.createOffer();
@@ -271,6 +282,8 @@ export class BrowserPeerManager {
   async close(reason = 'closed'): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.lifecycle.transition('closed');
+    this.lifecycle.setDataChannelState('closed');
     this.pendingCandidates = [];
     this.remoteDescriptionSet = false;
     try {
@@ -329,6 +342,7 @@ export class BrowserPeerManager {
     const pc = this.pc!;
     await pc.setRemoteDescription({ type: 'offer', sdp });
     this.remoteDescriptionSet = true;
+    this.lifecycle.transition('checking');
     await this.flushCandidates();
 
     const answer = await pc.createAnswer();
@@ -406,6 +420,7 @@ export class BrowserPeerManager {
   async restart(reason = 'restart requested'): Promise<void> {
     if (this.closed) return;
     void reason;
+    this.lifecycle.beginRestart();
     await this.rebuildPeer(this.peerGeneration + 1);
   }
 
@@ -432,6 +447,9 @@ export class BrowserPeerManager {
     this.remoteDescriptionSet = false;
     this.path = null;
     this.challenge = null;
+    this.lifecycle.adoptGeneration(generation);
+    this.lifecycle.setPath(null);
+    this.lifecycle.setDataChannelState('none');
     try {
       this.dc?.close();
     } catch {
@@ -469,9 +487,12 @@ export class BrowserPeerManager {
       const state = pc.connectionState;
       this.options.onStateChange?.(state);
       if (state === 'connected') {
+        this.lifecycle.transition('connected');
         void this.refreshPath();
-      }
-      if (state === 'failed' || state === 'closed') {
+      } else if (state === 'disconnected') {
+        this.lifecycle.transition('degraded');
+      } else if (state === 'failed' || state === 'closed') {
+        this.lifecycle.fail('ICE_FAILED');
         void this.close(`peer state ${state}`);
       }
     };
@@ -493,6 +514,9 @@ export class BrowserPeerManager {
 
   private attachChannel(dc: RTCDataChannel): void {
     this.dc = dc;
+    this.lifecycle.setDataChannelState(dc.readyState === 'open' ? 'open' : 'connecting');
+    dc.addEventListener?.('open', () => this.lifecycle.setDataChannelState('open'));
+    dc.addEventListener?.('close', () => this.lifecycle.setDataChannelState('closed'));
     this.options.onDataChannel?.(dc);
   }
 
@@ -502,6 +526,7 @@ export class BrowserPeerManager {
       const path = await getSelectedPath(this.pc);
       if (path && path !== this.path) {
         this.path = path;
+        this.lifecycle.setPath(path);
         this.options.onPathChange?.(path);
       }
     } catch (err) {
