@@ -301,7 +301,7 @@ export class BrowserPeerManager {
         await this.handleCandidate(payload);
         break;
       case 'restart':
-        await this.handleRestart();
+        await this.handleRestart(payload);
         break;
       case 'close':
         await this.close('remote close');
@@ -395,34 +395,65 @@ export class BrowserPeerManager {
     }
   }
 
-  private async handleRestart(): Promise<void> {
-    const pc = this.pc;
-    if (!pc) return;
-    // 每次重启开启新一代：上一代遗留的 candidate/answer 到达时必须被丢弃，
-    // 否则会灌进已经重新协商过的 PeerConnection。
-    this.peerGeneration += 1;
+  /**
+   * 统一 restart：重建 Peer 并重新协商。
+   *
+   * Host 的 libdatachannel 不支持 ICE restart，只能在内部重建 PeerConnection；
+   * 为了让两端对外协议一致，浏览器也走同一条路径——递增 generation、丢弃旧
+   * PeerConnection/DataChannel、重新发 offer。旧代的迟到信令由 acceptSignal
+   * 按 generation 丢弃，不需要对端猜测本端是否已经重建。
+   */
+  async restart(reason = 'restart requested'): Promise<void> {
+    if (this.closed) return;
+    void reason;
+    await this.rebuildPeer(this.peerGeneration + 1);
+  }
+
+  /**
+   * 对端请求重启：沿用对端代数，只有对端未携带代数时才自增。
+   *
+   * 对端（Host）重建 Peer 后会用新一代发 offer，本端若再加 1，双方对同一次
+   * 重启的代数值就不一致，后续信令会被对方的代际过滤误判。
+   */
+  private async handleRestart(payload?: RtcSignalPayload): Promise<void> {
+    if (this.closed) return;
+    const remote = payload?.peerGeneration;
+    const generation = remote === undefined
+      ? this.peerGeneration + 1
+      : Math.max(this.peerGeneration, remote);
+    await this.rebuildPeer(generation);
+  }
+
+  private async rebuildPeer(generation: number): Promise<void> {
+    this.peerGeneration = generation;
     this.lastSignalSeq = 0;
-    // 支持 ICE restart 的浏览器：同一 PeerConnection 重新协商
-    const restartable = pc as RTCPeerConnection & { restartIce?: () => void };
-    if (typeof restartable.restartIce === 'function') {
-      restartable.restartIce();
-      const offer = await pc.createOffer({ iceRestart: true });
-      await pc.setLocalDescription(offer);
-      this.challenge = generateIdentityChallenge();
-      this.sendSignal('offer', {
-        description: { type: 'offer', sdp: offer.sdp ?? '' },
-        challenge: this.challenge,
-      });
-      return;
+    this.outSignalSeq = 0;
+    this.pendingCandidates = [];
+    this.remoteDescriptionSet = false;
+    this.path = null;
+    this.challenge = null;
+    try {
+      this.dc?.close();
+    } catch {
+      // ignore
     }
-    // 不支持时关闭，等待对端重新发起
-    await this.close('restart unsupported');
+    this.dc = null;
+    try {
+      this.pc?.close();
+    } catch {
+      // ignore
+    }
+    this.pc = null;
+    await this.connect();
   }
 
   private attachPeer(pc: RTCPeerConnection): void {
     pc.onicecandidate = (event) => {
       const candidate = event.candidate;
       if (!candidate) return;
+      // 已重建 Peer 后旧连接的回调仍可能触发：丢弃其 candidate，
+      // 否则会把旧代的地址灌进新一代协商。
+      if (this.pc !== pc) return;
       this.sendSignal('ice-candidate', {
         candidate: {
           candidate: candidate.candidate,
@@ -434,6 +465,7 @@ export class BrowserPeerManager {
     };
 
     pc.onconnectionstatechange = () => {
+      if (this.pc !== pc) return;
       const state = pc.connectionState;
       this.options.onStateChange?.(state);
       if (state === 'connected') {
@@ -445,6 +477,7 @@ export class BrowserPeerManager {
     };
 
     pc.ondatachannel = (event) => {
+      if (this.pc !== pc) return;
       const dc = event.channel;
       if (dc.label !== this.label) {
         try {

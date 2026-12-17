@@ -173,24 +173,34 @@ describe('BrowserPeerManager', () => {
     expect(manager.isClosed()).toBe(true);
   });
 
-  it('restarts ICE with a fresh offer', async () => {
+  it('rebuilds the peer and sends a new-generation offer on restart', async () => {
     const { manager, sent, getPc } = createManager();
     await manager.connect();
+    const firstPc = getPc();
+    const firstOffer = sent.at(-1)!;
+
     await manager.handleSignal({
       version: 1,
       kind: 'restart',
       sessionId: 'session-1',
       clientId: 'client-1',
       signalId: 'sig-restart',
+      peerGeneration: 1,
       sentAt: Date.now(),
     });
 
-    expect(getPc().restartIceCalls).toBe(1);
-    expect(getPc().localDescriptions.at(-1)).toMatchObject({ type: 'offer', sdp: 'offer-restart-sdp' });
-    expect(sent.at(-1)).toMatchObject({
+    // 与 Host 保持一致：重建 PeerConnection 而不是 ICE restart，
+    // 旧连接关闭，新连接发新一代 offer
+    expect(firstPc.closed).toBe(true);
+    expect(getPc()).not.toBe(firstPc);
+    const secondOffer = sent.at(-1)!;
+    expect(secondOffer).toMatchObject({
       kind: 'offer',
-      description: { type: 'offer', sdp: 'offer-restart-sdp' },
+      description: { type: 'offer', sdp: 'offer-sdp' },
+      peerGeneration: 1,
     });
+    expect(secondOffer.peerGeneration!).toBeGreaterThan(firstOffer.peerGeneration ?? 0);
+    expect(secondOffer.challenge).toBeTruthy();
   });
 
   it('reports direct and turn paths from selected candidate stats', async () => {
