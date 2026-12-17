@@ -109,7 +109,18 @@ describe('OPFS download staging', () => {
     await staging.write(new Uint8Array([1, 2, 3]));
     await staging.write(new Uint8Array([4, 5]));
     expect(staging.bytesWritten()).toBe(5);
+    // 元数据按 4 MiB / 2 s 阈值落库；提交前（readAll）会强制同步一次
+    await staging.readAll();
     expect(await e.store.get('dl-1')).toMatchObject({ bytesWritten: 5, etag: '"v1"' });
+  });
+
+  it('persists the byte count on readAll even below the checkpoint threshold', async () => {
+    const e = env();
+    const staging = await openStaging(e, 'dl-1', identity);
+    await staging.write(new Uint8Array([1, 2, 3, 4]));
+    expect(await e.store.get('dl-1')).toMatchObject({ bytesWritten: 0 });
+    await staging.readAll();
+    expect(await e.store.get('dl-1')).toMatchObject({ bytesWritten: 4 });
   });
 
   it('resumes from the recorded offset when the identity matches', async () => {

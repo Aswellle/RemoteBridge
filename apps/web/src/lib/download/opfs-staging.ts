@@ -21,6 +21,9 @@ export const STAGING_DB = 'rb-download-staging';
 export const STAGING_STORE = 'staging';
 /** 暂存记录超过该时长未更新即视为放弃，避免占满配额 */
 export const STAGING_TTL_MS = 24 * 60 * 60 * 1000;
+/** 元数据落库阈值：每 4 MiB 或 2 秒写一次 IndexedDB，避免每块一次事务 */
+export const STAGING_CHECKPOINT_BYTES = 4 * 1024 * 1024;
+export const STAGING_CHECKPOINT_MS = 2000;
 
 export interface StagingIdentity {
   fileName: string;
@@ -145,6 +148,12 @@ export async function openStaging(
   };
   await env.store.put(record);
 
+  // 元数据每写一块都落库会让 IndexedDB 成为瓶颈（256 KiB 块 ≈ 每秒数十次
+  // 事务）。按字节/时间阈值落库，最坏情况下刷新只能回到上一个检查点，
+  // 与 Host 侧 durable offset 的取舍一致。
+  let persistedBytes = resumeFrom;
+  let persistedAt = now();
+
   return {
     record,
     async write(chunk: Uint8Array): Promise<number> {
@@ -152,12 +161,22 @@ export async function openStaging(
       bytes += chunk.byteLength;
       record.bytesWritten = bytes;
       record.updatedAt = now();
-      // 每次写都更新元数据：刷新后要能读到真实续传点
-      await env.store.put(record);
+      if (bytes - persistedBytes >= STAGING_CHECKPOINT_BYTES || record.updatedAt - persistedAt >= STAGING_CHECKPOINT_MS) {
+        await env.store.put(record);
+        persistedBytes = bytes;
+        persistedAt = record.updatedAt;
+      }
       return bytes;
     },
     bytesWritten: () => bytes,
     async readAll(): Promise<Uint8Array[]> {
+      // 提交前必须把元数据同步到真实字节数，否则刷新后会少算
+      if (bytes !== persistedBytes) {
+        record.bytesWritten = bytes;
+        record.updatedAt = now();
+        await env.store.put(record);
+        persistedBytes = bytes;
+      }
       await writable.close();
       const staged = await env.root.getFileHandle(name);
       const stored = await staged.getFile();
