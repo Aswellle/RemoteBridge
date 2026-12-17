@@ -54,6 +54,43 @@ export default function MessagesPage() {
     setPendingFiles(selected);
   };
 
+  /**
+   * 优先用 File System Access 选择文件：选出的 File 带持久化句柄，
+   * 页面刷新后可以自动续传。不支持时退回隐藏 input（无句柄，刷新后需重选）。
+   */
+  const handlePickFiles = async () => {
+    const picker = (window as unknown as {
+      showOpenFilePicker?: (options?: {
+        multiple?: boolean;
+        types?: Array<{ description?: string; accept: Record<string, string[]> }>;
+      }) => Promise<Array<{ getFile(): Promise<File> }>>;
+    }).showOpenFilePicker;
+    if (typeof picker !== 'function') {
+      fileInputRef.current?.click();
+      return;
+    }
+    try {
+      const handles = await picker.call(window, { multiple: true });
+      // 把句柄挂到 File 上：sendFile 据此把句柄持久化，刷新后可自动续传
+      const selected = await Promise.all(handles.map(async (handle) => {
+        const file = await handle.getFile();
+        try {
+          Object.defineProperty(file, 'handle', { value: handle, configurable: true });
+        } catch {
+          // 部分环境 File 不可扩展；没有句柄时退回「刷新后重选文件」的流程
+        }
+        return file;
+      }));
+      if (selected.length === 0) return;
+      setPendingFiles(selected);
+    } catch (err) {
+      // AbortError = 用户取消；其它错误（不支持/无权限）退回 input
+      if ((err as { name?: string } | null)?.name !== 'AbortError') {
+        fileInputRef.current?.click();
+      }
+    }
+  };
+
   const handleUploadConfirm = async (plan: UploadPlan) => {
     setPendingFiles(null);
     if (plan.skipped.length > 0) {
@@ -184,7 +221,7 @@ export default function MessagesPage() {
         <form onSubmit={handleSend} className="flex gap-2">
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => void handlePickFiles()}
             title="发送文件"
             className="shrink-0 flex items-center justify-center w-12 h-12 bg-card border border-border rounded-lg text-muted-foreground hover:text-primary hover:border-primary/50 transition-colors"
           >

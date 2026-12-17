@@ -9,24 +9,48 @@ import {
   removePersistedUpload,
   type PersistedUpload,
 } from '@/lib/upload-resume-store';
-import { RotateCcw, Upload, X } from 'lucide-react';
+import {
+  loadSourceHandle,
+  removeSourceHandle,
+  requestSourcePermission,
+  type SourceHandleRecord,
+} from '@/lib/upload/source-handle-store';
+import { RotateCcw, Upload, X, FileKey } from 'lucide-react';
 
 /**
  * 页面刷新后的上传恢复入口。
  *
  * 刷新会丢掉 File 对象，但 Host 仍保留临时文件；这里列出刷新前的上传，
  * 用户重新选择同一文件后交给正常续传流程（Host 会校验偏移与 SHA-256）。
+ * 若该上传来自 File System Access（有持久化句柄），额外提供一键续传：
+ * 浏览器重启后权限会退回 prompt，必须在这个点击手势里重新申请。
  */
 export function ResumeUploadsPrompt() {
   const sessionId = useAppStore((state) => state.sessionId);
   const [records, setRecords] = useState<PersistedUpload[]>([]);
+  const [handles, setHandles] = useState<Map<string, SourceHandleRecord>>(new Map());
+  const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => {
     if (!sessionId) {
       setRecords([]);
+      setHandles(new Map());
       return;
     }
-    setRecords(loadPersistedUploads(sessionId).filter((r) => !hasPendingUpload(r.uploadId)));
+    let cancelled = false;
+    const pending = loadPersistedUploads(sessionId).filter((r) => !hasPendingUpload(r.uploadId));
+    setRecords(pending);
+    void (async () => {
+      const found = new Map<string, SourceHandleRecord>();
+      for (const record of pending) {
+        const stored = await loadSourceHandle(record.uploadId);
+        if (stored) found.set(record.uploadId, stored);
+      }
+      if (!cancelled) setHandles(found);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [sessionId]);
 
   if (records.length === 0) return null;
@@ -41,8 +65,39 @@ export function ResumeUploadsPrompt() {
     setRecords((prev) => prev.filter((r) => r.uploadId !== record.uploadId));
   };
 
+  /** 用持久化句柄自动恢复：必须在点击手势内申请权限 */
+  const handleRestoreFromHandle = async (record: PersistedUpload) => {
+    const stored = handles.get(record.uploadId);
+    if (!stored) return;
+    setBusy(record.uploadId);
+    try {
+      const granted = await requestSourcePermission(stored.handle);
+      if (!granted) {
+        toast.error('无法恢复上传', { description: '浏览器未授予该文件的读取权限，请重新选择文件' });
+        return;
+      }
+      const file = await stored.handle.getFile();
+      if (file.name !== record.fileName || file.size !== record.fileSize) {
+        await removeSourceHandle(record.uploadId);
+        toast.error('无法恢复上传', { description: '文件已被修改，请重新选择' });
+        return;
+      }
+      const result = useAppStore.getState().resumePersistedUpload(record.uploadId, file);
+      if (!result.ok) {
+        toast.error('无法恢复上传', { description: result.reason });
+        return;
+      }
+      setRecords((prev) => prev.filter((r) => r.uploadId !== record.uploadId));
+    } catch {
+      toast.error('无法恢复上传', { description: '读取文件失败，请重新选择' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleDismiss = (record: PersistedUpload) => {
     removePersistedUpload(record.uploadId);
+    void removeSourceHandle(record.uploadId);
     setRecords((prev) => prev.filter((r) => r.uploadId !== record.uploadId));
   };
 
@@ -58,39 +113,54 @@ export function ResumeUploadsPrompt() {
             页面刷新后需要重新选择同一文件；Host 会从已接收的位置继续。
           </p>
           <ul className="mt-2 space-y-1.5">
-            {records.map((record) => (
-              <li key={record.uploadId} className="flex items-center justify-between gap-2">
-                <span className="text-xs text-foreground truncate" title={record.fileName}>
-                  {record.fileName}
-                  <span className="text-muted-foreground ml-1">
-                    ({formatFileSize(record.fileSize)})
+            {records.map((record) => {
+              const hasHandle = handles.has(record.uploadId);
+              return (
+                <li key={record.uploadId} className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-foreground truncate" title={record.fileName}>
+                    {record.fileName}
+                    <span className="text-muted-foreground ml-1">
+                      ({formatFileSize(record.fileSize)})
+                    </span>
                   </span>
-                </span>
-                <label className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-border bg-secondary hover:bg-secondary/70 cursor-pointer transition-colors shrink-0">
-                  <Upload className="w-3.5 h-3.5" />
-                  选择文件继续
-                  {/* sr-only 而非 hidden：display:none 的输入不可聚焦，
-                      键盘用户将无法执行恢复上传的唯一入口 */}
-                  <input
-                    type="file"
-                    className="sr-only"
-                    onChange={(event) => {
-                      const file = event.target.files?.[0] ?? null;
-                      event.target.value = '';
-                      handleSelect(record, file);
-                    }}
-                  />
-                </label>
-                <button
-                  onClick={() => handleDismiss(record)}
-                  className="p-1 rounded text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors shrink-0"
-                  title="忽略此记录"
-                  aria-label={`忽略 ${record.fileName}`}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </li>
-            ))}
+                  <span className="flex items-center gap-1 shrink-0">
+                    {hasHandle && (
+                      <button
+                        onClick={() => void handleRestoreFromHandle(record)}
+                        disabled={busy === record.uploadId}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-primary/40 bg-primary/10 hover:bg-primary/20 text-primary disabled:opacity-50 transition-colors"
+                      >
+                        <FileKey className="w-3.5 h-3.5" />
+                        {busy === record.uploadId ? '恢复中…' : '自动续传'}
+                      </button>
+                    )}
+                    <label className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-border bg-secondary hover:bg-secondary/70 cursor-pointer transition-colors">
+                      <Upload className="w-3.5 h-3.5" />
+                      选择文件继续
+                      {/* sr-only 而非 hidden：display:none 的输入不可聚焦，
+                          键盘用户将无法执行恢复上传的唯一入口 */}
+                      <input
+                        type="file"
+                        className="sr-only"
+                        onChange={(event) => {
+                          const file = event.target.files?.[0] ?? null;
+                          event.target.value = '';
+                          handleSelect(record, file);
+                        }}
+                      />
+                    </label>
+                  </span>
+                  <button
+                    onClick={() => handleDismiss(record)}
+                    className="p-1 rounded text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors shrink-0"
+                    title="忽略此记录"
+                    aria-label={`忽略 ${record.fileName}`}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </div>
       </div>

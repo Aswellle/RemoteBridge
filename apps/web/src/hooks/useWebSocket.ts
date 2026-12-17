@@ -11,7 +11,7 @@ import {
   pausePendingUploads,
 } from '@/store/app-store';
 import api, { refreshAccessToken } from '@/lib/api';
-import { handleDownloadReady, handleDownloadError } from '@/lib/download-manager';
+import { handleDownloadReady, handleDownloadError, pruneExpiredStaging } from '@/lib/download-manager';
 import { resolveUploadPrecheck, resolveUploadResume, resolveUploadTargets } from '@/lib/upload-negotiation';
 import { resolveUploadAck } from '@/lib/upload-ack';
 import { logger } from '@/lib/logger';
@@ -130,10 +130,14 @@ export class WebSocketManager {
       this.reconnectDelay = 1000;
       this.store.getState().setConnectionStatus('connected');
       this.store.getState().setWsInstance(this.ws);
+      // 刷新前未完成、且有持久化源句柄的上传：权限仍在时自动恢复
+      void this.store.getState().restoreUploadSources();
       // 断线前未完成的可续传上传：连接就绪后立即向 Host 查询已写入位置
       this.store.getState().resumePendingUploads();
       // 刷新前未完成的下载：数据仍在 OPFS 暂存，用原 downloadId 重新申请授权
       this.store.getState().restorePersistedDownloads();
+      // 顺手清理超过 TTL 的暂存（不阻塞连接建立，失败静默）
+      void pruneExpiredStaging();
       // RTC 默认关闭；开启后每个 WS 会话建立一条 rb-file-v1 DataChannel，
       // 下载/上传按能力协商结果决定是否使用 P2P。
       if (RTC_ENABLED) {

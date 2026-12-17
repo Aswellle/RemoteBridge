@@ -15,6 +15,7 @@ vi.mock('@/store/app-store', () => ({
 vi.mock('@/lib/download-manager', () => ({
   handleDownloadReady: vi.fn(),
   handleDownloadError: vi.fn(),
+  pruneExpiredStaging: vi.fn(async () => 0),
 }));
 vi.mock('sonner', () => ({
   toast: { error: vi.fn(), warning: vi.fn(), success: vi.fn() },
@@ -80,6 +81,7 @@ interface MockState {
   listAllowed: ReturnType<typeof vi.fn>;
   resumePendingUploads: ReturnType<typeof vi.fn>;
   restorePersistedDownloads: ReturnType<typeof vi.fn>;
+  restoreUploadSources: ReturnType<typeof vi.fn>;
 }
 
 function createMockStore(sessionId: string | null = 'test-session') {
@@ -100,6 +102,7 @@ function createMockStore(sessionId: string | null = 'test-session') {
     listAllowed: vi.fn(),
     resumePendingUploads: vi.fn(),
     restorePersistedDownloads: vi.fn(),
+    restoreUploadSources: vi.fn(async () => 0),
   };
   return { getState: () => state, state };
 }
