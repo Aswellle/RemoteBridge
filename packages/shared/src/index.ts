@@ -26,6 +26,8 @@ export * from './file-tunnel-codec';
 export * from './transfer';
 // 下一代连接配置类型（控制面来源 + 传输策略）
 export * from './connection-profile';
+// Peer 生命周期与失败原因（两端共用）
+export * from './peer-state';
 export * from './protocol/schemas';
 export * from './protocol/errors';
 
