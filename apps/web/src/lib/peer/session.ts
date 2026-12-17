@@ -66,6 +66,10 @@ export class WebPeerSession {
     });
   }
 
+  getSessionId(): string {
+    return this.options.sessionId;
+  }
+
   /** 发起 offer；不等待通道 open（由使用方按需检查） */
   start(): void {
     void this.peer.connect()
@@ -148,11 +152,15 @@ export class WebPeerSession {
 }
 
 let current: WebPeerSession | null = null;
+let controlGraceTimer: ReturnType<typeof setTimeout> | null = null;
+/** 控制面断开后保留 DataChannel 的宽限期 */
+const DEFAULT_CONTROL_GRACE_MS = 15_000;
 
 export function startWebPeerSession(options: WebPeerSessionOptions): WebPeerSession {
   if (current && !current.isClosed()) {
     current.close('session replaced');
   }
+  cancelControlGrace();
   const session = new WebPeerSession(options);
   current = session;
   session.start();
@@ -164,12 +172,45 @@ export function getWebPeerSession(): WebPeerSession | null {
 }
 
 export function closeWebPeerSession(reason = 'closed'): void {
+  cancelControlGrace();
   current?.close(reason);
   current = null;
 }
 
+function cancelControlGrace(): void {
+  if (controlGraceTimer !== null) {
+    clearTimeout(controlGraceTimer);
+    controlGraceTimer = null;
+  }
+}
+
+/**
+ * 控制面断开：先保留已建立的 DataChannel。
+ *
+ * Relay WS 与 DataChannel 是两条独立链路，控制面抖动时数据面往往仍然可用；
+ * 立即关闭会把正在传输的文件打断。宽限期到期仍未恢复才真正关闭。
+ */
+export function degradeWebPeerSession(
+  reason = 'control closed',
+  graceMs = DEFAULT_CONTROL_GRACE_MS,
+): void {
+  if (!current || current.isClosed() || controlGraceTimer !== null) return;
+  controlGraceTimer = setTimeout(() => {
+    controlGraceTimer = null;
+    closeWebPeerSession(reason);
+  }, graceMs);
+  // Node/测试环境没有 unref 以外的差别；浏览器直接忽略返回值
+  (controlGraceTimer as unknown as { unref?: () => void }).unref?.();
+}
+
+/** 控制面恢复：取消宽限期，保留现有 PeerConnection 与 DataChannel */
+export function resumeWebPeerSession(): void {
+  cancelControlGrace();
+}
+
 /** Test-only: clear the singleton between tests. */
 export function resetWebPeerSessionForTests(): void {
+  cancelControlGrace();
   current?.close('test reset');
   current = null;
 }

@@ -20,7 +20,13 @@ import {
   getBrowserIceConfigAsync,
   isBrowserIceConfigUsable,
 } from '@/lib/peer/ice-config';
-import { closeWebPeerSession, getWebPeerSession, startWebPeerSession } from '@/lib/peer/session';
+import {
+  closeWebPeerSession,
+  degradeWebPeerSession,
+  getWebPeerSession,
+  resumeWebPeerSession,
+  startWebPeerSession,
+} from '@/lib/peer/session';
 
 // ===== WebSocket 管理器 =====
 export class WebSocketManager {
@@ -128,12 +134,17 @@ export class WebSocketManager {
       // 下载/上传按能力协商结果决定是否使用 P2P。
       if (RTC_ENABLED) {
         const sessionId = this.store.getState().sessionId;
-        const ws = this.ws;
-        if (sessionId && ws) {
+        // 同一会话重连成功：保留原 PeerConnection/DataChannel，只取消宽限期。
+        // 会话的 sendSignal/sendControl 通过 this.send 走当前 socket，不会
+        // 绑死在断开前那条连接上。
+        const existing = getWebPeerSession();
+        if (existing && sessionId && existing.getSessionId() === sessionId) {
+          resumeWebPeerSession();
+        } else if (sessionId) {
           void (async () => {
             // Server 下发短时 TURN 凭证；失败时退回构建期 STUN 配置。
             const iceConfig = await getBrowserIceConfigAsync();
-            if (ws.readyState !== WebSocket.OPEN) return;
+            if (this.ws?.readyState !== WebSocket.OPEN) return;
             if (!isBrowserIceConfigUsable(iceConfig)) {
               logger.warn('ICE 配置不可用（relay-only 但无 TURN），P2P 关闭，继续使用 Legacy WSS');
               return;
@@ -147,7 +158,7 @@ export class WebSocketManager {
                 this.send({ type: WSMessageType.RTC_SIGNAL, payload, sessionId });
               },
               sendControl: (message) => {
-                if (ws.readyState !== WebSocket.OPEN) return false;
+                if (this.ws?.readyState !== WebSocket.OPEN) return false;
                 this.send(message);
                 return true;
               },
@@ -181,7 +192,13 @@ export class WebSocketManager {
 
     this.ws.onclose = (event) => {
       logger.info('WebSocket 连接关闭:', event.code, event.reason);
-      closeWebPeerSession('ws closed');
+      // 控制面断开先保留 DataChannel：数据面是独立链路，短暂抖动不应打断
+      // 正在传输的文件；用户主动断开或会话吊销则立即关闭 P2P。
+      if (this.stopped || event.code === 4003) {
+        closeWebPeerSession('ws closed');
+      } else {
+        degradeWebPeerSession('ws closed');
+      }
       this.store.getState().setConnectionStatus('disconnected');
       this.store.getState().setWsInstance(null);
 
