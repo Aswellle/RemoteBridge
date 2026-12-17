@@ -186,6 +186,11 @@ export interface IceConfigData {
   /** 多地区 TURN 选中的区域 id（仅配置 TURN_REGIONS 时返回） */
   region?: string;
   /**
+   * 服务端配置的全部 TURN 区域 id（仅配置 TURN_REGIONS 时返回）。
+   * 客户端在某区域持续连不通时可据此切换，而不是只能等人工改配置。
+   */
+  availableRegions?: string[];
+  /**
    * 服务端灰度结论：false 表示本会话不应启用 P2P，客户端应直接留在
    * Legacy WSS。缺省（未配置灰度）视为允许，保持旧客户端行为不变。
    */

@@ -330,3 +330,36 @@ describe('ICE config rollout fields', () => {
     expect(disabled.ok && disabled.data.turnEnabled).toBe(true);
   });
 });
+
+describe('ICE config available regions', () => {
+  const REGION_SECRET = 'r'.repeat(48);
+  const regions = [
+    { id: 'cn', urls: ['turn:cn.example.test:3478'], secret: REGION_SECRET },
+    { id: 'us', urls: ['turn:us.example.test:3478'], secret: REGION_SECRET },
+  ];
+
+  it('lists every region when multiple are configured', () => {
+    const result = buildIceConfig({
+      role: 'host',
+      identity: 'host-1',
+      options: options({ turnRegions: regions, defaultRegion: 'cn' }),
+      region: 'us',
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.region).toBe('us');
+    expect(result.data.availableRegions).toEqual(['cn', 'us']);
+  });
+
+  it('omits the list for a single region or single-region config', () => {
+    const single = buildIceConfig({
+      role: 'host',
+      identity: 'host-1',
+      options: options({ turnRegions: [regions[0]], defaultRegion: 'cn' }),
+    });
+    expect(single.ok && single.data.availableRegions).toBeUndefined();
+
+    const legacy = buildIceConfig({ role: 'host', identity: 'host-1', options: options() });
+    expect(legacy.ok && legacy.data.availableRegions).toBeUndefined();
+  });
+});

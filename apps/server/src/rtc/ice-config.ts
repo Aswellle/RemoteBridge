@@ -258,7 +258,12 @@ export function buildIceConfig(input: {
     };
   }
 
-  const regionField = resolved.region ? { region: resolved.region } : {};
+  const regions = options.turnRegions ?? [];
+  const regionField = {
+    ...(resolved.region ? { region: resolved.region } : {}),
+    // 只在真正配置了多区域时下发：客户端据此决定能否切换区域重试
+    ...(regions.length > 1 ? { availableRegions: regions.map((region) => region.id) } : {}),
+  };
   const rolloutField = input.rollout
     ? {
       p2pEnabled: input.rollout.enabled,
