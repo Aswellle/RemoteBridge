@@ -20,6 +20,7 @@ import { RelayWsTransferTransport } from '@/lib/transfer/relay-ws-transport';
 import { getUploadCategoryForFile } from '@/lib/upload-options';
 import { FileTooLargeError, hashFileSha256 } from '@/lib/file-hash';
 import { requestUploadResume } from '@/lib/upload-negotiation';
+import { getUploadAckTracker, releaseUploadAckTracker } from '@/lib/upload-ack';
 import { getWebPeerSession } from '@/lib/peer/session';
 import { clearRetryableUploads, rememberRetryableUpload, takeRetryableUpload } from '@/lib/upload-retry';
 import {
@@ -234,16 +235,18 @@ export function pendingUploadCountForTests(): number {
   return pendingUploads.size;
 }
 
-/** ACK/ERROR 到达后释放 File 引用 */
+/** ACK/ERROR 到达后释放 File 引用与 ACK 跟踪器 */
 export function finishPendingUpload(uploadId: string): void {
   pendingUploads.delete(uploadId);
   removePersistedUpload(uploadId);
+  releaseUploadAckTracker(uploadId);
 }
 
 /** 用户取消后释放 File 引用（Host 侧暂停文件由 TTL 或重连后的取消清理） */
 export function cancelPendingUpload(uploadId: string): void {
   pendingUploads.delete(uploadId);
   removePersistedUpload(uploadId);
+  releaseUploadAckTracker(uploadId);
 }
 
 export function hasPendingUpload(uploadId: string): boolean {
@@ -372,6 +375,8 @@ async function streamUpload(
     sessionId: sessionId || '',
     isActive: () => useAppStore.getState().wsInstance === socket,
   });
+  // Host 的写入/落盘 ACK 限制未确认在途字节：socket.send() 成功不等于已写入。
+  const ackTracker = getUploadAckTracker(uploadId, startOffset);
 
   try {
     while (offset < file.size) {
@@ -439,6 +444,18 @@ async function streamUpload(
         return 'paused';
       }
 
+      // Host 尚未确认的字节超过窗口就暂停发送：socket.send() 成功只代表
+      // 写进了本地缓冲，磁盘可能已经卡住。超时说明 Host 停止写入，按暂停处理
+      // 让重连后用 CMD_UPLOAD_RESUME 取真实续传点。
+      const window = await ackTracker.waitForWindow();
+      if (window === 'timeout') {
+        markUploadPaused(uploadId);
+        return 'paused';
+      }
+      if (window === 'aborted') {
+        return 'aborted';
+      }
+
       const isEof = offset + data.length >= file.size;
       try {
         await transport.sendFrame(buildUploadFrame(uploadId, seq, isEof, data));
@@ -451,6 +468,7 @@ async function streamUpload(
       }
       // 进度由 Host 的 RESP_UPLOAD_PROGRESS 按已确认写入的字节回写，
       // 这里不再用本地已发送字节冒充进度
+      ackTracker.recordSent(data.length);
       offset += data.length;
       seq++;
     }

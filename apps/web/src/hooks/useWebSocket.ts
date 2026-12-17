@@ -2,7 +2,7 @@
 
 import { useCallback } from 'react';
 import { toast } from 'sonner';
-import { WSMessage, WSMessageType, RespUploadAckPayload, RespUploadErrorPayload, RespUploadPrecheckPayload, RespUploadProgressPayload, RespUploadResumePayload, RespUploadTargetsPayload, type RtcSignalPayload } from '@remotebridge/shared';
+import { WSMessage, WSMessageType, RespUploadAckPayload, RespUploadErrorPayload, RespUploadPrecheckPayload, RespUploadProgressPayload, RespUploadResumePayload, RespUploadTargetsPayload, type RespP2pTransferAckPayload, type RtcSignalPayload } from '@remotebridge/shared';
 import {
   useAppStore,
   finishPendingUpload,
@@ -13,6 +13,7 @@ import {
 import api, { refreshAccessToken } from '@/lib/api';
 import { handleDownloadReady, handleDownloadError } from '@/lib/download-manager';
 import { resolveUploadPrecheck, resolveUploadResume, resolveUploadTargets } from '@/lib/upload-negotiation';
+import { resolveUploadAck } from '@/lib/upload-ack';
 import { logger } from '@/lib/logger';
 import { RELAY_WS_URL, APP_VERSION, RTC_ENABLED } from '@/lib/env';
 import {
@@ -392,6 +393,12 @@ export class WebSocketManager {
 
       case WSMessageType.RESP_UPLOAD_RESUME: {
         resolveUploadResume(message.payload as RespUploadResumePayload);
+        break;
+      }
+
+      case WSMessageType.RESP_P2P_TRANSFER_ACK: {
+        // 应用层 ACK：推进上传窗口与持久化续传点（不直接改 UI 进度）
+        resolveUploadAck(message.payload as RespP2pTransferAckPayload);
         break;
       }
 
