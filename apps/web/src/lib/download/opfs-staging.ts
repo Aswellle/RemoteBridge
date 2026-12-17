@@ -45,6 +45,13 @@ export interface StagingHandle {
   write(chunk: Uint8Array): Promise<number>;
   /** 读取全部暂存内容（仅用于提交到最终目标） */
   readAll(): Promise<Uint8Array[]>;
+  /**
+   * 逐块导出暂存内容（大文件不驻留内存）。
+   *
+   * 与 readAll 的区别是这里只把当前块交给调用方，导出过程的内存占用与
+   * 块大小同阶；提交到 File System Access 句柄时使用。
+   */
+  exportTo(write: (chunk: Uint8Array) => Promise<void>): Promise<number>;
   bytesWritten(): number;
   /**
    * 丢弃已有内容并把计数归零（文件身份变化时使用）。
@@ -162,6 +169,33 @@ export async function openStaging(
   let persistedBytes = resumeFrom;
   let persistedAt = now();
 
+  /** 提交前把元数据同步到真实字节数，否则刷新后会少算 */
+  const flushRecord = async (): Promise<void> => {
+    if (bytes === persistedBytes) return;
+    record.bytesWritten = bytes;
+    record.updatedAt = now();
+    await env.store.put(record);
+    persistedBytes = bytes;
+  };
+
+  /**
+   * 关闭写入流后读取已落盘内容。
+   *
+   * 写入流必须显式 close 才能保证数据可见；close 只允许一次，之后再用同一
+   * handle 写入会失败，因此这里用一次性标志保证 readAll/exportTo 幂等。
+   */
+  let closed = false;
+  const closeWritable = async (): Promise<void> => {
+    await flushRecord();
+    if (closed) return;
+    await writable.close();
+    closed = true;
+  };
+  const openStagedFile = async () => {
+    const staged = await env.root.getFileHandle(name);
+    return staged.getFile();
+  };
+
   return {
     record,
     async write(chunk: Uint8Array): Promise<number> {
@@ -178,16 +212,8 @@ export async function openStaging(
     },
     bytesWritten: () => bytes,
     async readAll(): Promise<Uint8Array[]> {
-      // 提交前必须把元数据同步到真实字节数，否则刷新后会少算
-      if (bytes !== persistedBytes) {
-        record.bytesWritten = bytes;
-        record.updatedAt = now();
-        await env.store.put(record);
-        persistedBytes = bytes;
-      }
-      await writable.close();
-      const staged = await env.root.getFileHandle(name);
-      const stored = await staged.getFile();
+      await closeWritable();
+      const stored = await openStagedFile();
       const reader = stored.stream().getReader();
       const chunks: Uint8Array[] = [];
       for (;;) {
@@ -196,6 +222,20 @@ export async function openStaging(
         if (value && value.byteLength > 0) chunks.push(value);
       }
       return chunks;
+    },
+    async exportTo(write: (chunk: Uint8Array) => Promise<void>): Promise<number> {
+      await closeWritable();
+      const stored = await openStagedFile();
+      const reader = stored.stream().getReader();
+      let written = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        await write(value);
+        written += value.byteLength;
+      }
+      return written;
     },
     async reset(): Promise<void> {
       await writable.truncate(0);
@@ -235,6 +275,53 @@ export async function pruneStaging(
     removed++;
   }
   return removed;
+}
+
+export interface StagingUsage {
+  count: number;
+  bytes: number;
+  /** 最早一条记录的更新时间，用于展示「占用多久」 */
+  oldestUpdatedAt: number | null;
+}
+
+/** 当前暂存占用（条数与字节数），供设置页展示与清理决策 */
+export async function getStagingUsage(env: StagingEnv): Promise<StagingUsage> {
+  const records = await env.store.list();
+  let bytes = 0;
+  let oldest: number | null = null;
+  for (const record of records) {
+    bytes += Math.max(0, record.bytesWritten);
+    if (oldest === null || record.updatedAt < oldest) oldest = record.updatedAt;
+  }
+  return { count: records.length, bytes, oldestUpdatedAt: oldest };
+}
+
+/** 清空全部暂存（用户主动清理，不区分是否过期）；返回清理条数 */
+export async function clearAllStaging(env: StagingEnv): Promise<number> {
+  const records = await env.store.list();
+  for (const record of records) {
+    await discardStaging(env, record.downloadId);
+  }
+  return records.length;
+}
+
+/**
+ * 浏览器配额估算（含可用空间）。
+ *
+ * 用于在设置页说明「暂存会占用多少配额」；不支持该 API 的浏览器返回 null，
+ * 调用方应隐藏相关数值而不是显示 0。
+ */
+export async function getStorageEstimate(): Promise<{ usage: number; quota: number } | null> {
+  if (typeof navigator === 'undefined') return null;
+  const storage = (navigator as unknown as { storage?: { estimate?: () => Promise<{ usage?: number; quota?: number }> } }).storage;
+  if (typeof storage?.estimate !== 'function') return null;
+  try {
+    const estimate = await storage.estimate();
+    if (typeof estimate.usage !== 'number' || typeof estimate.quota !== 'number') return null;
+    return { usage: estimate.usage, quota: estimate.quota };
+  } catch {
+    return null;
+  }
 }
 
 // ===== 浏览器默认实现 =====

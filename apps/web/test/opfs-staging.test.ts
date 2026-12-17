@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   STAGING_TTL_MS,
+  clearAllStaging,
   createMemoryStagingStore,
   discardStaging,
+  getStagingUsage,
   isSameIdentity,
   isStagingExpired,
   openStaging,
@@ -235,5 +237,75 @@ describe('OPFS staging reset', () => {
     await staging.write(new Uint8Array([9]));
     const chunks = await staging.readAll();
     expect(Array.from(chunks[0])).toEqual([9]);
+  });
+});
+
+describe('OPFS staging export', () => {
+  it('streams chunks to the writer without materialising the whole file', async () => {
+    const e = env();
+    const staging = await openStaging(e, 'dl-1', identity);
+    await staging.write(new Uint8Array([1, 2]));
+    await staging.write(new Uint8Array([3]));
+
+    const seen: number[][] = [];
+    const written = await staging.exportTo(async (chunk) => {
+      seen.push(Array.from(chunk));
+    });
+
+    expect(written).toBe(3);
+    expect(seen.flat()).toEqual([1, 2, 3]);
+    // 导出前必须把元数据同步到真实字节数
+    expect(await e.store.get('dl-1')).toMatchObject({ bytesWritten: 3 });
+  });
+
+  it('can export after a prior readAll on the same handle', async () => {
+    const e = env();
+    const staging = await openStaging(e, 'dl-1', identity);
+    await staging.write(new Uint8Array([4, 5]));
+    await staging.readAll();
+
+    const seen: number[] = [];
+    const written = await staging.exportTo(async (chunk) => {
+      seen.push(...chunk);
+    });
+    expect(written).toBe(2);
+    expect(seen).toEqual([4, 5]);
+  });
+});
+
+describe('OPFS staging usage', () => {
+  it('reports count, total bytes and the oldest update time', async () => {
+    let now = 1000;
+    const e = env(() => now);
+    const first = await openStaging(e, 'dl-1', identity);
+    await first.write(new Uint8Array([1, 2, 3]));
+    await first.readAll();
+
+    now += 500;
+    const second = await openStaging(e, 'dl-2', { ...identity, fileName: 'b.mp4' });
+    await second.write(new Uint8Array([1, 2]));
+    await second.readAll();
+
+    const usage = await getStagingUsage(e);
+    expect(usage.count).toBe(2);
+    expect(usage.bytes).toBe(5);
+    expect(usage.oldestUpdatedAt).toBe(1000);
+  });
+
+  it('returns an empty usage when nothing is staged', async () => {
+    const e = env();
+    expect(await getStagingUsage(e)).toEqual({ count: 0, bytes: 0, oldestUpdatedAt: null });
+  });
+
+  it('clears every staging record regardless of expiry', async () => {
+    const e = env();
+    const first = await openStaging(e, 'dl-1', identity);
+    await first.write(new Uint8Array([1]));
+    const second = await openStaging(e, 'dl-2', identity);
+    await second.write(new Uint8Array([2]));
+
+    expect(await clearAllStaging(e)).toBe(2);
+    expect(await e.store.list()).toHaveLength(0);
+    expect(e.root.files.size).toBe(0);
   });
 });
