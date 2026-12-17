@@ -152,7 +152,7 @@ async function main() {
           },
         }),
         setUploadPaths: async () => ({ success: true }),
-        localRelayGetState: async () => ({ status: 'stopped', error: '', logs: [] }),
+        localRelayGetState: async () => ({ status: 'stopped', error: '', logs: [], available: true }),
         localRelayGetConfig: async () => ({ port: 3002, autoStart: false }),
         localRelaySetConfig: async () => ({ success: true }),
         onUpdateStatus: () => undefined,
