@@ -19,7 +19,11 @@ import type {
 } from '@remotebridge/shared';
 import { BrowserWindow, Notification } from 'electron';
 import { getRelayClient } from './client';
-import { closeWriteStream, writeChunkToStream } from '../transfer/upload-writer';
+import {
+  closeWriteStream,
+  uploadWriteErrorCode,
+  writeChunkToStream,
+} from '../transfer/upload-writer';
 import { transferTransportRegistry } from '../transfer/transfer-registry';
 import { db } from '../db/client';
 import { config, getDefaultUploadPaths } from '../config/store';
@@ -1404,6 +1408,14 @@ export async function processUploadChunkData(
       await uploadFinalize(transferId);
     }
   } catch (err: any) {
+    // 写盘失败（drain 超时 / 流已关闭 / 流错误）不能静默吞掉：流已不可继续
+    // 追加，必须终止该上传并回明确的错误码，否则客户端会一直等到超时。
+    const writeCode = uploadWriteErrorCode(err);
+    if (writeCode) {
+      log.error(`上传写入失败 (${writeCode}) uploadId: ${transferId}`, err);
+      await abortUploadTransfer(transferId, writeCode, err?.message || '上传写入失败');
+      return;
+    }
     log.error('处理上传二进制帧失败:', err);
   }
 }
