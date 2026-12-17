@@ -295,7 +295,7 @@ export interface ElectronAPI {
   verifyRelayTls: (apiUrl?: string) => Promise<RelayTlsVerifyResult>;
   localRelayStart: (port?: number) => Promise<{ success: boolean; error?: string }>;
   localRelayStop: () => Promise<void>;
-  localRelayGetState: () => Promise<{ status: string; port: number; pid: number | null; error: string; logs: string[] }>;
+  localRelayGetState: () => Promise<{ status: string; port: number; pid: number | null; error: string; logs: string[]; available: boolean }>;
   localRelayGetConfig: () => Promise<{ port: number; autoStart: boolean }>;
   localRelaySetConfig: (cfg: { port?: number; autoStart?: boolean }) => Promise<void>;
   getUpdateStatus: () => Promise<UpdateStatus>;
