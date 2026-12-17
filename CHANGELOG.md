@@ -8,6 +8,24 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ## [Unreleased]
 
+### Added
+
+- **传输协议 v2 与持久化恢复点**：`packages/shared` 新增 `TransferIdentityV2` /
+  `TransferManifestV2` / `TransferAckV2`、带 magic + CRC32C 的 v2 二进制帧、接收端
+  序号/偏移/generation 校验与分级 ACK、发送端 credit 窗口，以及跨 P2P / WSS / HTTP
+  Range 的统一状态机；v1 帧与解码器保留，按 magic 分派并可协商版本。
+- **Host 传输 Journal**：本地 SQLite 新增 `transfers` 表记录 `received_offset` 与
+  `durable_offset`，上传按字节/时间阈值 fsync 后单事务提交检查点；暂停、完成、取消
+  都会写入终态，断电或重启后只信任 `durable_offset`。
+- **下载路径回退保留续传点**：P2P 失败改用 Relay HTTP 时，sink 已确认写入的字节作为
+  Range 续传点，不会因切换数据路径而丢弃已下载内容。
+
+### Fixed
+
+- **上传写流背压失败语义**：`drain` 超时、写入流关闭或出错不再被当成“继续写入”，
+  而是以 `WRITE_BACKPRESSURE_TIMEOUT` / `WRITE_STREAM_CLOSED` / `WRITE_STREAM_ERROR`
+  终止上传并回 `RESP_UPLOAD_ERROR`，避免在失效的流上无界追加。
+
 ### Changed
 
 - **桌面端默认不再内置本地 Relay**：默认安装包与发布流程不再复制 Relay server
