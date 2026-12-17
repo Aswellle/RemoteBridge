@@ -418,6 +418,8 @@ export class BrowserPeerManager {
     }
     await this.pc.setRemoteDescription({ type: 'answer', sdp });
     this.remoteDescriptionSet = true;
+    // 双方描述齐备，进入 ICE 检查阶段（与 Host 侧一致）
+    this.lifecycle.transition('checking');
     await this.flushCandidates();
   }
 
