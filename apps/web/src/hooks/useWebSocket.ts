@@ -2,7 +2,7 @@
 
 import { useCallback } from 'react';
 import { toast } from 'sonner';
-import { WSMessage, WSMessageType, RespUploadAckPayload, RespUploadErrorPayload, RespUploadPrecheckPayload, RespUploadProgressPayload, RespUploadResumePayload, RespUploadTargetsPayload, type RtcSignalPayload } from '@remotebridge/shared';
+import { WSMessage, WSMessageType, RespUploadAckPayload, RespUploadErrorPayload, RespUploadPrecheckPayload, RespUploadProgressPayload, RespUploadResumePayload, RespUploadTargetsPayload, type RespP2pTransferAckPayload, type RtcSignalPayload } from '@remotebridge/shared';
 import {
   useAppStore,
   finishPendingUpload,
@@ -13,13 +13,22 @@ import {
 import api, { refreshAccessToken } from '@/lib/api';
 import { handleDownloadReady, handleDownloadError } from '@/lib/download-manager';
 import { resolveUploadPrecheck, resolveUploadResume, resolveUploadTargets } from '@/lib/upload-negotiation';
+import { resolveUploadAck } from '@/lib/upload-ack';
 import { logger } from '@/lib/logger';
 import { RELAY_WS_URL, APP_VERSION, RTC_ENABLED } from '@/lib/env';
 import {
+  classifyBrowserIceFailure,
   getBrowserIceConfigAsync,
   isBrowserIceConfigUsable,
+  pickNextRegion,
 } from '@/lib/peer/ice-config';
-import { closeWebPeerSession, getWebPeerSession, startWebPeerSession } from '@/lib/peer/session';
+import {
+  closeWebPeerSession,
+  degradeWebPeerSession,
+  getWebPeerSession,
+  resumeWebPeerSession,
+  startWebPeerSession,
+} from '@/lib/peer/session';
 
 // ===== WebSocket 管理器 =====
 export class WebSocketManager {
@@ -123,18 +132,33 @@ export class WebSocketManager {
       this.store.getState().setWsInstance(this.ws);
       // 断线前未完成的可续传上传：连接就绪后立即向 Host 查询已写入位置
       this.store.getState().resumePendingUploads();
+      // 刷新前未完成的下载：数据仍在 OPFS 暂存，用原 downloadId 重新申请授权
+      this.store.getState().restorePersistedDownloads();
       // RTC 默认关闭；开启后每个 WS 会话建立一条 rb-file-v1 DataChannel，
       // 下载/上传按能力协商结果决定是否使用 P2P。
       if (RTC_ENABLED) {
         const sessionId = this.store.getState().sessionId;
-        const ws = this.ws;
-        if (sessionId && ws) {
+        // 同一会话重连成功：保留原 PeerConnection/DataChannel，只取消宽限期。
+        // 会话的 sendSignal/sendControl 通过 this.send 走当前 socket，不会
+        // 绑死在断开前那条连接上。
+        const existing = getWebPeerSession();
+        if (existing && sessionId && existing.getSessionId() === sessionId) {
+          resumeWebPeerSession();
+        } else if (sessionId) {
           void (async () => {
-            // Server 下发短时 TURN 凭证；失败时退回构建期 STUN 配置。
-            const iceConfig = await getBrowserIceConfigAsync();
-            if (ws.readyState !== WebSocket.OPEN) return;
+            // Server 下发短时 TURN 凭证与灰度结论；失败时退回构建期 STUN 配置。
+            const { config: iceConfig, p2pAllowed } = await getBrowserIceConfigAsync();
+            if (this.ws?.readyState !== WebSocket.OPEN) return;
+            if (!p2pAllowed) {
+              logger.info('服务端灰度未启用 P2P，本次会话使用 Legacy WSS');
+              return;
+            }
             if (!isBrowserIceConfigUsable(iceConfig)) {
-              logger.warn('ICE 配置不可用（relay-only 但无 TURN），P2P 关闭，继续使用 Legacy WSS');
+              // 明确失败原因：relay-only 缺 TURN 与「完全没有 TURN」要区分，
+              // 否则运维只能看到笼统的「P2P 不可用」。
+              logger.warn('ICE 配置不可用，P2P 关闭，继续使用 Legacy WSS', {
+                reason: classifyBrowserIceFailure(iceConfig) ?? 'ICE_CONFIG_UNAVAILABLE',
+              });
               return;
             }
             startWebPeerSession({
@@ -142,11 +166,30 @@ export class WebSocketManager {
               clientId: getOrCreateClientId(),
               hostId: this.store.getState().hostInfo?.hostId,
               iceConfig,
+              // TURN 凭证短时有效：重建 Peer 前强制刷新，避免拿过期凭证重连
+              refreshIceConfig: async () => {
+                const next = await getBrowserIceConfigAsync(true);
+                return next.p2pAllowed && isBrowserIceConfigUsable(next.config)
+                  ? next.config
+                  : null;
+              },
+              // 当前区域连不通：按服务端下发的区域列表换一个再试
+              requestRegionFailover: async () => {
+                const current = await getBrowserIceConfigAsync(true);
+                const next = pickNextRegion(current.region, current.availableRegions);
+                if (!next) return null;
+                const switched = await getBrowserIceConfigAsync(true, next);
+                if (!switched.p2pAllowed || !isBrowserIceConfigUsable(switched.config)) {
+                  return null;
+                }
+                logger.info('P2P TURN 区域切换', { from: current.region, to: next });
+                return switched.config;
+              },
               sendSignal: (payload) => {
                 this.send({ type: WSMessageType.RTC_SIGNAL, payload, sessionId });
               },
               sendControl: (message) => {
-                if (ws.readyState !== WebSocket.OPEN) return false;
+                if (this.ws?.readyState !== WebSocket.OPEN) return false;
                 this.send(message);
                 return true;
               },
@@ -180,7 +223,13 @@ export class WebSocketManager {
 
     this.ws.onclose = (event) => {
       logger.info('WebSocket 连接关闭:', event.code, event.reason);
-      closeWebPeerSession('ws closed');
+      // 控制面断开先保留 DataChannel：数据面是独立链路，短暂抖动不应打断
+      // 正在传输的文件；用户主动断开或会话吊销则立即关闭 P2P。
+      if (this.stopped || event.code === 4003) {
+        closeWebPeerSession('ws closed');
+      } else {
+        degradeWebPeerSession('ws closed');
+      }
       this.store.getState().setConnectionStatus('disconnected');
       this.store.getState().setWsInstance(null);
 
@@ -392,6 +441,12 @@ export class WebSocketManager {
 
       case WSMessageType.RESP_UPLOAD_RESUME: {
         resolveUploadResume(message.payload as RespUploadResumePayload);
+        break;
+      }
+
+      case WSMessageType.RESP_P2P_TRANSFER_ACK: {
+        // 应用层 ACK：推进上传窗口与持久化续传点（不直接改 UI 进度）
+        resolveUploadAck(message.payload as RespP2pTransferAckPayload);
         break;
       }
 

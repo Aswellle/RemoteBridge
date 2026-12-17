@@ -7,6 +7,7 @@
  */
 import {
   BaseTransferTransport,
+  BufferedAmountGate,
   TransferTransportError,
   type TransferTransportInfo,
 } from '@remotebridge/shared';
@@ -36,11 +37,8 @@ export class WebRtcDataChannelTransport extends BaseTransferTransport {
 
   private readonly channel: NativeDataChannel;
   private readonly highWater: number;
-  private readonly pollMs: number;
-  private readonly timeoutMs: number;
   private readonly closeChannel: boolean;
-  private readonly now: () => number;
-  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly gate: BufferedAmountGate;
   /** 观测到的最大缓冲字节数（诊断/调优用，不记录内容） */
   private bufferedAmountMaxObserved = 0;
 
@@ -71,14 +69,23 @@ export class WebRtcDataChannelTransport extends BaseTransferTransport {
       reliable: true,
     };
     this.highWater = options.highWater ?? DEFAULT_HIGH_WATER;
-    this.pollMs = options.pollMs ?? DEFAULT_POLL_MS;
-    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.closeChannel = options.closeChannel === true;
-    this.now = options.now ?? Date.now;
-    this.sleep = options.sleep
-      ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    const gate = new BufferedAmountGate({
+      getBufferedAmount: () => channel.bufferedAmount(),
+      highWater: this.highWater,
+      pollMs: options.pollMs ?? DEFAULT_POLL_MS,
+      timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      isOpen: () => this.isOpen(),
+      onLowWatermark: (handler) => {
+        channel.onBufferedAmountLow(handler);
+        return () => channel.onBufferedAmountLow(() => {});
+      },
+      ...(options.now ? { now: options.now } : {}),
+      ...(options.sleep ? { sleep: options.sleep } : {}),
+    });
+    this.gate = gate;
 
-    channel.setBufferedAmountLowThreshold(Math.floor(this.highWater / 2));
+    channel.setBufferedAmountLowThreshold(gate.lowWater);
     channel.onMessage(this.handleMessage);
     channel.onClosed(this.handleClosed);
     channel.onError(() => {
@@ -104,31 +111,9 @@ export class WebRtcDataChannelTransport extends BaseTransferTransport {
     return amount;
   }
 
-  async waitForCapacity(_requiredBytes: number, signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted) {
-      throw new TransferTransportError('aborted', '等待发送容量已中止');
-    }
-    const startedAt = this.now();
-
-    while (this.sampleBufferedAmount() > this.highWater) {
-      if (signal?.aborted) {
-        throw new TransferTransportError('aborted', '等待发送容量已中止');
-      }
-      if (!this.isOpen()) {
-        throw new TransferTransportError('closed', 'DataChannel 已关闭');
-      }
-      if (this.now() - startedAt >= this.timeoutMs) {
-        throw new TransferTransportError('capacity-timeout', 'DataChannel 发送缓冲长时间未释放');
-      }
-      await this.sleep(this.pollMs);
-    }
-
-    if (signal?.aborted) {
-      throw new TransferTransportError('aborted', '等待发送容量已中止');
-    }
-    if (!this.isOpen()) {
-      throw new TransferTransportError('closed', 'DataChannel 已关闭');
-    }
+  async waitForCapacity(requiredBytes: number, signal?: AbortSignal): Promise<void> {
+    await this.gate.waitForCapacity(requiredBytes, signal);
+    this.sampleBufferedAmount();
   }
 
   async sendFrame(frame: Uint8Array, signal?: AbortSignal): Promise<void> {
@@ -146,6 +131,7 @@ export class WebRtcDataChannelTransport extends BaseTransferTransport {
   }
 
   protected onCloseTransport(): void {
+    this.gate.dispose();
     if (!this.closeChannel) return;
     try {
       this.channel.close();

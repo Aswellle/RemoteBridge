@@ -298,3 +298,68 @@ describe('multi-region TURN configuration', () => {
     expect(() => validateTurnConfiguration(broken, 'production')).toThrow(/TURN 配置无效/);
   });
 });
+
+describe('ICE config rollout fields', () => {
+  it('omits p2pEnabled when no rollout decision is supplied', () => {
+    const result = buildIceConfig({ role: 'host', identity: 'host-1', options: options() });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.p2pEnabled).toBeUndefined();
+    expect(result.data.cohort).toBeUndefined();
+  });
+
+  it('reports the rollout decision and cohort when supplied', () => {
+    const enabled = buildIceConfig({
+      role: 'client',
+      identity: 'c1',
+      options: options(),
+      rollout: { enabled: true, cohort: 'p25' },
+    });
+    expect(enabled.ok && enabled.data.p2pEnabled).toBe(true);
+    expect(enabled.ok && enabled.data.cohort).toBe('p25');
+
+    const disabled = buildIceConfig({
+      role: 'client',
+      identity: 'c2',
+      options: options(),
+      rollout: { enabled: false, cohort: null },
+    });
+    expect(disabled.ok && disabled.data.p2pEnabled).toBe(false);
+    expect(disabled.ok && disabled.data.cohort).toBeUndefined();
+    // 灰度关闭 P2P 不应影响 TURN 凭证的签发
+    expect(disabled.ok && disabled.data.turnEnabled).toBe(true);
+  });
+});
+
+describe('ICE config available regions', () => {
+  const REGION_SECRET = 'r'.repeat(48);
+  const regions = [
+    { id: 'cn', urls: ['turn:cn.example.test:3478'], secret: REGION_SECRET },
+    { id: 'us', urls: ['turn:us.example.test:3478'], secret: REGION_SECRET },
+  ];
+
+  it('lists every region when multiple are configured', () => {
+    const result = buildIceConfig({
+      role: 'host',
+      identity: 'host-1',
+      options: options({ turnRegions: regions, defaultRegion: 'cn' }),
+      region: 'us',
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.region).toBe('us');
+    expect(result.data.availableRegions).toEqual(['cn', 'us']);
+  });
+
+  it('omits the list for a single region or single-region config', () => {
+    const single = buildIceConfig({
+      role: 'host',
+      identity: 'host-1',
+      options: options({ turnRegions: [regions[0]], defaultRegion: 'cn' }),
+    });
+    expect(single.ok && single.data.availableRegions).toBeUndefined();
+
+    const legacy = buildIceConfig({ role: 'host', identity: 'host-1', options: options() });
+    expect(legacy.ok && legacy.data.availableRegions).toBeUndefined();
+  });
+});

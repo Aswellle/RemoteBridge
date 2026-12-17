@@ -5,7 +5,18 @@ import type { RespDownloadReadyPayload, RespDownloadErrorPayload } from '@remote
 import { useAppStore } from '@/store/app-store';
 import { RELAY_API_URL as RELAY_API_BASE } from './env';
 import { anchorDownload, createDownloadSink, type DownloadSink } from './download/download-sink';
+import {
+  persistDownload,
+  removePersistedDownload,
+} from './download/download-resume-store';
+import {
+  createIndexedDbStagingStore,
+  getOpfsRoot,
+  isOpfsAvailable,
+  openStaging,
+} from './download/opfs-staging';
 import { runDownload } from './download/source-router';
+import { logger } from './logger';
 import { getWebPeerSession } from './peer/session';
 
 /**
@@ -63,6 +74,35 @@ async function openSink(downloadId: string, fileName: string): Promise<DownloadS
     return await creation;
   } finally {
     sinkCreations.delete(downloadId);
+  }
+}
+
+/**
+ * 打开带 OPFS 暂存的下载 Sink。
+ *
+ * OPFS 不可用（Safari 旧版、隐私模式）时退回原来的 File System Access /
+ * Blob 路径——暂存是增强，不是前提。身份信息（ETag/大小）用于让刷新后的
+ * 续传能判断暂存是否仍属于同一份文件。
+ */
+async function openStagedSink(
+  downloadId: string,
+  fileName: string,
+  identity: { totalBytes: number; etag?: string; lastModified?: string },
+): Promise<DownloadSink> {
+  try {
+    if (!(await isOpfsAvailable())) return openSink(downloadId, fileName);
+    const root = await getOpfsRoot();
+    const store = await createIndexedDbStagingStore();
+    const staging = await openStaging({ root, store }, downloadId, {
+      fileName,
+      totalBytes: identity.totalBytes,
+      ...(identity.etag ? { etag: identity.etag } : {}),
+      ...(identity.lastModified ? { lastModified: identity.lastModified } : {}),
+    });
+    return createDownloadSink({ fileName, opfsStaging: staging });
+  } catch (err) {
+    logger.info('OPFS 暂存不可用，使用常规下载 Sink', err);
+    return openSink(downloadId, fileName);
   }
 }
 
@@ -149,6 +189,20 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
     status: 'downloading',
   });
 
+  // 记录恢复元数据：刷新后要能按原 downloadId 重新申请授权继续下载
+  const sessionId = store.sessionId;
+  if (sessionId) {
+    persistDownload({
+      downloadId: download.id,
+      fileName,
+      filePath: download.filePath,
+      fileSize: payload.fileSize || existing?.expectedSize || 0,
+      ...(payload.etag ? { etag: payload.etag } : {}),
+      ...(payload.lastModified ? { lastModified: payload.lastModified } : {}),
+      sessionId,
+    });
+  }
+
   // Host 返回的是它本机文件服务器的地址（127.0.0.1）。浏览器与 Host 不在同一台
   // 机器时该地址不可达，必须改走 Relay 代理（代理会向 Host 转发并流式传回）。
   const isHostLocalUrl = /127\.0\.0\.1|localhost/.test(payload.downloadUrl);
@@ -180,7 +234,11 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
     // READY 在 await 期间都进入本函数并用同一 sink 并发写。
     // （检查在下方 try/catch 之后立即执行）
     try {
-      sink = await openSink(download.id, fileName);
+      sink = await openStagedSink(download.id, fileName, {
+        totalBytes: payload.fileSize || 0,
+        ...(payload.etag ? { etag: payload.etag } : {}),
+        ...(payload.lastModified ? { lastModified: payload.lastModified } : {}),
+      });
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
         // 用户在保存对话框中取消
@@ -314,6 +372,7 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
 
     await state.sink.finish();
     clearResumeState(download.id);
+    removePersistedDownload(download.id);
     useAppStore.getState().updateDownload(download.id, {
       status: 'completed',
       progress: 100,
@@ -329,6 +388,7 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
       // 用户主动取消 —— 不弹错误提示，仅标记取消状态
       void state.sink.abort('cancelled').catch(() => {});
       clearResumeState(download.id);
+      removePersistedDownload(download.id);
       useAppStore.getState().updateDownload(download.id, { status: 'error', error: '下载已取消' });
       return;
     }

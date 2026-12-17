@@ -11,6 +11,7 @@
  */
 
 import type { WSMessage } from '../ws-types';
+import { sanitizeTelemetryText } from '../telemetry';
 import type {
   ClientJoinedPayload,
   ClientLeftPayload,
@@ -39,6 +40,7 @@ import type {
   RespFileChunkPayload,
   RespFileErrorPayload,
   RespP2pTransferAcceptedPayload,
+  RespP2pTransferAckPayload,
   RespP2pTransferCompletePayload,
   RespP2pTransferErrorPayload,
   RespP2pTransferProgressPayload,
@@ -58,6 +60,7 @@ import type {
   RtcSessionDescriptionPayload,
   RtcIceCandidatePayload,
   RtcHostIdentityProof,
+  RtcRestartInfo,
   SessionRevokedPayload,
   UploadCancelPayload,
   UploadEndPayload,
@@ -890,6 +893,32 @@ function validateRespP2pTransferErrorPayload(payload: unknown): RespP2pTransferE
   };
 }
 
+const TRANSFER_ACK_KINDS_WIRE = ['received', 'written', 'checkpointed', 'committed'] as const;
+
+function validateRespP2pTransferAckPayload(payload: unknown): RespP2pTransferAckPayload {
+  const p = asPayloadObject(payload, WSMessageType.RESP_P2P_TRANSFER_ACK);
+  const receivedOffset = asNonNegativeInt(p.receivedOffset, 'receivedOffset', Number.MAX_SAFE_INTEGER);
+  const durableOffset = asNonNegativeInt(p.durableOffset, 'durableOffset', Number.MAX_SAFE_INTEGER);
+  if (durableOffset > receivedOffset) {
+    throw new InvalidPayloadError(
+      WSMessageType.RESP_P2P_TRANSFER_ACK,
+      'durableOffset must not exceed receivedOffset',
+    );
+  }
+  return {
+    transferId: asP2pTransferId(p.transferId),
+    attemptId: asP2pTransferId(p.attemptId),
+    peerGeneration: asNonNegativeInt(p.peerGeneration, 'peerGeneration', Number.MAX_SAFE_INTEGER),
+    ackKind: asEnum(p.ackKind, 'ackKind', TRANSFER_ACK_KINDS_WIRE),
+    nextExpectedSeq: asNonNegativeInt(p.nextExpectedSeq, 'nextExpectedSeq', Number.MAX_SAFE_INTEGER),
+    receivedOffset,
+    durableOffset,
+    updatedAt: asNonNegativeInt(p.updatedAt, 'updatedAt', Number.MAX_SAFE_INTEGER),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
 const P2P_UPLOAD_STOP_STATUSES = ['paused', 'completed', 'unknown'] as const;
 
 function validateRespP2pUploadStoppedPayload(payload: unknown): RespP2pUploadStoppedPayload {
@@ -942,8 +971,21 @@ const RTC_SIGNAL_KINDS = [
   'ice-candidate',
   'ice-complete',
   'restart',
+  'restart-accepted',
+  'restart-complete',
+  'restart-failed',
   'close',
 ] as const satisfies readonly RtcSignalKind[];
+/** 允许携带 restart 载荷的信令类型 */
+const RTC_RESTART_KINDS = [
+  'restart',
+  'restart-accepted',
+  'restart-complete',
+  'restart-failed',
+] as const satisfies readonly RtcSignalKind[];
+const RTC_RESTART_REASON_MAX = 120;
+const RTC_RESTART_NONCE_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+const RTC_RESTART_CODE_MAX = 48;
 const RTC_MAX_SDP_BYTES = 64 * 1024;
 const RTC_MAX_CANDIDATE_CHARS = 4096;
 const RTC_MAX_SDP_MID_CHARS = 256;
@@ -1018,6 +1060,50 @@ function validateRtcHostIdentity(value: unknown): RtcHostIdentityProof {
   };
 }
 
+/**
+ * restart 载荷校验。
+ *
+ * 只接受结构化字段：reason/code 是已脱敏短文本，nonce 用于幂等，数值字段
+ * 有上限。拒绝未知键，避免把 SDP/candidate 之类的内容塞进重启消息。
+ */
+function validateRtcRestartInfo(value: unknown): RtcRestartInfo {
+  if (!isObject(value)) {
+    throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'restart must be an object');
+  }
+  const out: RtcRestartInfo = {};
+  if (value.reason !== undefined) {
+    out.reason = sanitizeTelemetryText(
+      asOptionalString(value.reason, 'restart.reason', RTC_RESTART_REASON_MAX) ?? '',
+    );
+  }
+  if (value.nonce !== undefined) {
+    const nonce = asString(value.nonce, 'restart.nonce', 64);
+    if (!RTC_RESTART_NONCE_PATTERN.test(nonce)) {
+      throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'restart.nonce is invalid');
+    }
+    out.nonce = nonce;
+  }
+  if (value.nextGeneration !== undefined) {
+    out.nextGeneration = asNonNegativeInt(value.nextGeneration, 'restart.nextGeneration', 65535);
+  }
+  if (value.selectedPath !== undefined) {
+    out.selectedPath = asEnum(value.selectedPath, 'restart.selectedPath', ['direct', 'turn'] as const);
+  }
+  if (value.code !== undefined) {
+    out.code = asString(value.code, 'restart.code', RTC_RESTART_CODE_MAX);
+  }
+  if (value.retryAfterMs !== undefined) {
+    out.retryAfterMs = asNonNegativeInt(value.retryAfterMs, 'restart.retryAfterMs', 600_000);
+  }
+  if (value.fallbackAllowed !== undefined) {
+    if (typeof value.fallbackAllowed !== 'boolean') {
+      throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'restart.fallbackAllowed must be boolean');
+    }
+    out.fallbackAllowed = value.fallbackAllowed;
+  }
+  return out;
+}
+
 function validateRtcSignalPayload(payload: unknown): RtcSignalPayload {
   const p = asPayloadObject(payload, WSMessageType.RTC_SIGNAL);
   if (p.version !== 1) {
@@ -1054,6 +1140,14 @@ function validateRtcSignalPayload(payload: unknown): RtcSignalPayload {
   if (p.hostIdentity !== undefined && kind !== 'answer') {
     throw new InvalidPayloadError(WSMessageType.RTC_SIGNAL, 'hostIdentity is only allowed in answer');
   }
+  const restartKinds = RTC_RESTART_KINDS as readonly string[];
+  if (p.restart !== undefined && !restartKinds.includes(kind)) {
+    throw new InvalidPayloadError(
+      WSMessageType.RTC_SIGNAL,
+      'restart is only allowed in restart/restart-accepted/restart-complete/restart-failed',
+    );
+  }
+  const restart = p.restart === undefined ? undefined : validateRtcRestartInfo(p.restart);
   const challenge = p.challenge === undefined
     ? undefined
     : asString(p.challenge, 'challenge', 128);
@@ -1070,10 +1164,17 @@ function validateRtcSignalPayload(payload: unknown): RtcSignalPayload {
     sessionId: asNonEmptyString(p.sessionId, 'sessionId'),
     signalId: asNonEmptyString(p.signalId, 'signalId'),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    ...(p.peerGeneration === undefined
+      ? {}
+      : { peerGeneration: asNonNegativeInt(p.peerGeneration, 'peerGeneration', 65535) }),
+    ...(p.signalSeq === undefined
+      ? {}
+      : { signalSeq: asNonNegativeInt(p.signalSeq, 'signalSeq', Number.MAX_SAFE_INTEGER) }),
     description,
     candidate,
     ...(challenge !== undefined ? { challenge } : {}),
     ...(hostIdentity !== undefined ? { hostIdentity } : {}),
+    ...(restart !== undefined ? { restart } : {}),
     sentAt: asNonNegativeInt(p.sentAt, 'sentAt', Number.MAX_SAFE_INTEGER),
   };
 }
@@ -1084,12 +1185,25 @@ const RTC_CANDIDATE_TYPES = ['host', 'srflx', 'prflx', 'relay', 'unknown'] as co
 const RTC_TRANSPORT_TYPES = ['udp', 'tcp', 'tls', 'unknown'] as const;
 const RTC_STATS_ROLES = ['host', 'client'] as const;
 const RTC_MAX_FALLBACK_REASON = 256;
+const RTC_MAX_TELEMETRY_ID = 128;
+const RTC_TELEMETRY_ID_PATTERN = /^[A-Za-z0-9._:@-]+$/;
+const RTC_MAX_TELEMETRY_METRIC = 7 * 24 * 60 * 60 * 1000;
+
+function asOptionalTelemetryId(v: unknown, field: string): string | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || v.length === 0 || v.length > RTC_MAX_TELEMETRY_ID || !RTC_TELEMETRY_ID_PATTERN.test(v)) {
+    throw new InvalidPayloadError(WSMessageType.RTC_STATS, 'field ' + field + ' is invalid');
+  }
+  return v;
+}
 
 function validateRtcStatsPayload(payload: unknown): RtcStatsPayload {
   const p = asPayloadObject(payload, WSMessageType.RTC_STATS);
   if (p.version !== 1) {
     throw new InvalidPayloadError(WSMessageType.RTC_STATS, 'version must be 1');
   }
+  const fallbackReason = asOptionalString(p.fallbackReason, 'fallbackReason', RTC_MAX_FALLBACK_REASON);
+  const sanitizedReason = fallbackReason === undefined ? undefined : sanitizeTelemetryText(fallbackReason);
   return {
     version: 1,
     path: asEnum(p.path, 'path', RTC_REPORT_PATHS),
@@ -1107,7 +1221,19 @@ function validateRtcStatsPayload(payload: unknown): RtcStatsPayload {
     bytesSent: asOptionalNonNegativeInt(p.bytesSent, 'bytesSent', Number.MAX_SAFE_INTEGER),
     bytesReceived: asOptionalNonNegativeInt(p.bytesReceived, 'bytesReceived', Number.MAX_SAFE_INTEGER),
     durationMs: asOptionalNonNegativeInt(p.durationMs, 'durationMs', 7 * 24 * 60 * 60 * 1000),
-    fallbackReason: asOptionalString(p.fallbackReason, 'fallbackReason', RTC_MAX_FALLBACK_REASON),
+    fallbackReason: sanitizedReason,
+    connectionId: asOptionalTelemetryId(p.connectionId, 'connectionId'),
+    transferId: asOptionalTelemetryId(p.transferId, 'transferId'),
+    attemptId: asOptionalTelemetryId(p.attemptId, 'attemptId'),
+    peerGeneration: asOptionalNonNegativeInt(p.peerGeneration, 'peerGeneration', Number.MAX_SAFE_INTEGER),
+    handshakeMs: asOptionalNonNegativeInt(p.handshakeMs, 'handshakeMs', RTC_MAX_TELEMETRY_METRIC),
+    iceMs: asOptionalNonNegativeInt(p.iceMs, 'iceMs', RTC_MAX_TELEMETRY_METRIC),
+    ttfbMs: asOptionalNonNegativeInt(p.ttfbMs, 'ttfbMs', RTC_MAX_TELEMETRY_METRIC),
+    throughputBps: asOptionalNonNegativeInt(p.throughputBps, 'throughputBps', Number.MAX_SAFE_INTEGER),
+    bufferedBytes: asOptionalNonNegativeInt(p.bufferedBytes, 'bufferedBytes', Number.MAX_SAFE_INTEGER),
+    receiverWriteLatencyMs: asOptionalNonNegativeInt(p.receiverWriteLatencyMs, 'receiverWriteLatencyMs', RTC_MAX_TELEMETRY_METRIC),
+    checkpointBytes: asOptionalNonNegativeInt(p.checkpointBytes, 'checkpointBytes', Number.MAX_SAFE_INTEGER),
+    resumeCount: asOptionalNonNegativeInt(p.resumeCount, 'resumeCount', 1_000_000),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
     sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
@@ -1164,6 +1290,7 @@ const validators = new Map<WSMessageType, ValidatorFn>([
   [WSMessageType.CMD_P2P_UPLOAD_STOP, validateCmdP2pUploadStopPayload],
   [WSMessageType.RESP_P2P_TRANSFER_ACCEPTED, validateRespP2pTransferAcceptedPayload],
   [WSMessageType.RESP_P2P_TRANSFER_PROGRESS, validateRespP2pTransferProgressPayload],
+  [WSMessageType.RESP_P2P_TRANSFER_ACK, validateRespP2pTransferAckPayload],
   [WSMessageType.RESP_P2P_TRANSFER_COMPLETE, validateRespP2pTransferCompletePayload],
   [WSMessageType.RESP_P2P_TRANSFER_ERROR, validateRespP2pTransferErrorPayload],
   [WSMessageType.RESP_P2P_UPLOAD_STOPPED, validateRespP2pUploadStoppedPayload],
@@ -1224,6 +1351,7 @@ export const MESSAGE_DIRECTION: Record<WSMessageType, DirectionPolicy> = {
   [WSMessageType.CMD_P2P_UPLOAD_STOP]: 'client',
   [WSMessageType.RESP_P2P_TRANSFER_ACCEPTED]: 'host',
   [WSMessageType.RESP_P2P_TRANSFER_PROGRESS]: 'host',
+  [WSMessageType.RESP_P2P_TRANSFER_ACK]: 'host',
   [WSMessageType.RESP_P2P_TRANSFER_COMPLETE]: 'host',
   [WSMessageType.RESP_P2P_TRANSFER_ERROR]: 'host',
   [WSMessageType.RESP_P2P_UPLOAD_STOPPED]: 'host',

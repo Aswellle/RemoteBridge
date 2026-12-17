@@ -12,7 +12,11 @@ import { fileURLToPath } from 'url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '../../..');
 const serverRoot = join(repoRoot, 'apps/server');
-const outDir = join(__dirname, '../resources/relay');
+// 默认输出到 apps/desktop/resources/relay（仅 opt-in 的 local-relay 打包配置会引用）；
+// CI/本地冒烟可通过 RB_RELAY_BUNDLE_OUT 指定临时目录，避免污染默认桌面产物。
+const outDir = process.env.RB_RELAY_BUNDLE_OUT
+  ? resolve(process.env.RB_RELAY_BUNDLE_OUT)
+  : join(__dirname, '../resources/relay');
 const pnpmDir = join(repoRoot, 'node_modules/.pnpm');
 const requireFromScript = createRequire(import.meta.url);
 

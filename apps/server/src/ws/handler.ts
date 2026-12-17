@@ -671,6 +671,7 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
     case WSMessageType.RESP_UPLOAD_RESUME:
     case WSMessageType.RESP_P2P_TRANSFER_ACCEPTED:
     case WSMessageType.RESP_P2P_TRANSFER_PROGRESS:
+    case WSMessageType.RESP_P2P_TRANSFER_ACK:
     case WSMessageType.RESP_P2P_TRANSFER_COMPLETE:
     case WSMessageType.RESP_P2P_TRANSFER_ERROR:
     case WSMessageType.RESP_P2P_UPLOAD_STOPPED:

@@ -79,6 +79,7 @@ interface MockState {
   setCurrentPath: ReturnType<typeof vi.fn>;
   listAllowed: ReturnType<typeof vi.fn>;
   resumePendingUploads: ReturnType<typeof vi.fn>;
+  restorePersistedDownloads: ReturnType<typeof vi.fn>;
 }
 
 function createMockStore(sessionId: string | null = 'test-session') {
@@ -98,6 +99,7 @@ function createMockStore(sessionId: string | null = 'test-session') {
     setCurrentPath: vi.fn(),
     listAllowed: vi.fn(),
     resumePendingUploads: vi.fn(),
+    restorePersistedDownloads: vi.fn(),
   };
   return { getState: () => state, state };
 }

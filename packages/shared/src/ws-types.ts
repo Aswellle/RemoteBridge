@@ -76,6 +76,8 @@ export enum WSMessageType {
   CMD_P2P_UPLOAD_STOP = 'CMD_P2P_UPLOAD_STOP',
   RESP_P2P_TRANSFER_ACCEPTED = 'RESP_P2P_TRANSFER_ACCEPTED',
   RESP_P2P_TRANSFER_PROGRESS = 'RESP_P2P_TRANSFER_PROGRESS',
+  /** 接收端按实际写入/落盘确认的进度（分级 ACK），供发送端窗口与续传使用 */
+  RESP_P2P_TRANSFER_ACK = 'RESP_P2P_TRANSFER_ACK',
   RESP_P2P_TRANSFER_COMPLETE = 'RESP_P2P_TRANSFER_COMPLETE',
   RESP_P2P_TRANSFER_ERROR = 'RESP_P2P_TRANSFER_ERROR',
   RESP_P2P_UPLOAD_STOPPED = 'RESP_P2P_UPLOAD_STOPPED',
@@ -469,7 +471,14 @@ export type RtcSignalKind =
   | 'answer'
   | 'ice-candidate'
   | 'ice-complete'
+  /** 重启请求：携带当前 peerGeneration，对端以 restart-accepted/failed 回应 */
   | 'restart'
+  /** 接受重启：nextGeneration 为本端建议的新代数 */
+  | 'restart-accepted'
+  /** 重启完成：新一代已连接，携带选中的数据路径 */
+  | 'restart-complete'
+  /** 重启失败：附带可重试间隔与是否允许回退 WSS */
+  | 'restart-failed'
   | 'close';
 
 export interface RtcSessionDescriptionPayload {
@@ -509,13 +518,40 @@ export interface RtcSignalPayload extends RelayRoutingFields {
   clientId?: string;
   /** 发送端生成的幂等 ID，Relay 在短窗口内去重 */
   signalId: string;
+  /**
+   * 本次 Peer 实例的代数，两端各自递增并在每次新 offer/answer 时对齐。
+   * 接收端丢弃 generation 小于当前值的迟到信令，避免旧 Peer 的 candidate
+   * 或 answer 混进新协商。旧客户端不携带时按 0 处理（等价于从不重启）。
+   */
+  peerGeneration?: number;
+  /** 同一 generation 内单调递增的信令序号，用于丢弃乱序/重复信令；缺省按 0 处理 */
+  signalSeq?: number;
   description?: RtcSessionDescriptionPayload;
   candidate?: RtcIceCandidatePayload;
   /** 仅 offer：Browser 生成的随机挑战，Host 在 hostIdentity 中签名 */
   challenge?: string;
   /** 仅 answer：Host 对 answer SDP 指纹的签名证明 */
   hostIdentity?: RtcHostIdentityProof;
+  /**
+   * 仅 restart-* 消息：
+   * - restart-accepted 的 nextGeneration 为接受方建议的新代数
+   * - restart-complete 的 selectedPath 为新一代选中的数据路径
+   * - restart-failed 的 retryAfterMs/fallbackAllowed 决定重试还是回退 WSS
+   */
+  restart?: RtcRestartInfo;
   sentAt: number;
+}
+
+export interface RtcRestartInfo {
+  /** 重启原因（已脱敏的短文本，不含路径/IP/SDP） */
+  reason?: string;
+  /** 幂等 nonce：同一次重启请求的重复投递据此识别 */
+  nonce?: string;
+  nextGeneration?: number;
+  selectedPath?: 'direct' | 'turn';
+  code?: string;
+  retryAfterMs?: number;
+  fallbackAllowed?: boolean;
 }
 
 // ===== RTC 连接路径与候选统计 =====
@@ -538,6 +574,20 @@ export interface RtcStatsPayload extends RelayRoutingFields {
   durationMs?: number;
   /** P2P 不可用/中断原因（已脱敏的短文本，不含路径/IP） */
   fallbackReason?: string;
+  /** 遥测关联（阶段 1）：connectionId / transferId / attemptId / peerGeneration 可回溯一次失败任务 */
+  connectionId?: string;
+  transferId?: string;
+  attemptId?: string;
+  peerGeneration?: number;
+  /** 阶段 1 采样指标（与 TelemetryMetrics 对齐，全部可选） */
+  handshakeMs?: number;
+  iceMs?: number;
+  ttfbMs?: number;
+  throughputBps?: number;
+  bufferedBytes?: number;
+  receiverWriteLatencyMs?: number;
+  checkpointBytes?: number;
+  resumeCount?: number;
 }
 
 // ===== P2P 文件传输控制面 =====
@@ -602,6 +652,27 @@ export interface RespP2pTransferErrorPayload extends RelayRoutingFields {
   transferId: string;
   code: string;
   message: string;
+}
+
+/**
+ * 应用层 ACK 类型（与 transfer/identity.ts 的 TransferAckKind 同值）。
+ * 这里内联字面量而不是 import，避免 ws-types ↔ transfer/model 的循环依赖。
+ */
+export type TransferAckKindWire = 'received' | 'written' | 'checkpointed' | 'committed';
+
+/**
+ * 接收端 ACK：告诉发送端“我已经按序收下/写入/落盘到哪个位置”。
+ * 只有 ackKind === 'checkpointed' 的 durableOffset 可作为跨进程续传点。
+ */
+export interface RespP2pTransferAckPayload extends RelayRoutingFields {
+  transferId: string;
+  attemptId: string;
+  peerGeneration: number;
+  ackKind: TransferAckKindWire;
+  nextExpectedSeq: number;
+  receivedOffset: number;
+  durableOffset: number;
+  updatedAt: number;
 }
 
 export type P2pUploadStopStatus = 'paused' | 'completed' | 'unknown';

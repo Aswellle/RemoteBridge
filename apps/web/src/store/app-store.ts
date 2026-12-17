@@ -20,8 +20,13 @@ import { RelayWsTransferTransport } from '@/lib/transfer/relay-ws-transport';
 import { getUploadCategoryForFile } from '@/lib/upload-options';
 import { FileTooLargeError, hashFileSha256 } from '@/lib/file-hash';
 import { requestUploadResume } from '@/lib/upload-negotiation';
+import { getUploadAckTracker, releaseUploadAckTracker } from '@/lib/upload-ack';
 import { getWebPeerSession } from '@/lib/peer/session';
 import { clearRetryableUploads, rememberRetryableUpload, takeRetryableUpload } from '@/lib/upload-retry';
+import {
+  loadPersistedDownloads,
+  removePersistedDownload,
+} from '@/lib/download/download-resume-store';
 import {
   clearPersistedUploads,
   loadPersistedUploads,
@@ -212,6 +217,8 @@ export interface AppState {
   requestDownload: (filePath: string) => void;
   /** 以原 downloadId 作为 requestId 重新申请下载授权，用于断点续传 */
   requestDownloadResume: (downloadId: string) => boolean;
+  /** 页面刷新后把未完成的下载放回列表并重新申请授权 */
+  restorePersistedDownloads: () => number;
   loadMessageHistory: (sessionId: string, page?: number) => Promise<void>;
 }
 
@@ -234,16 +241,18 @@ export function pendingUploadCountForTests(): number {
   return pendingUploads.size;
 }
 
-/** ACK/ERROR 到达后释放 File 引用 */
+/** ACK/ERROR 到达后释放 File 引用与 ACK 跟踪器 */
 export function finishPendingUpload(uploadId: string): void {
   pendingUploads.delete(uploadId);
   removePersistedUpload(uploadId);
+  releaseUploadAckTracker(uploadId);
 }
 
 /** 用户取消后释放 File 引用（Host 侧暂停文件由 TTL 或重连后的取消清理） */
 export function cancelPendingUpload(uploadId: string): void {
   pendingUploads.delete(uploadId);
   removePersistedUpload(uploadId);
+  releaseUploadAckTracker(uploadId);
 }
 
 export function hasPendingUpload(uploadId: string): boolean {
@@ -372,6 +381,8 @@ async function streamUpload(
     sessionId: sessionId || '',
     isActive: () => useAppStore.getState().wsInstance === socket,
   });
+  // Host 的写入/落盘 ACK 限制未确认在途字节：socket.send() 成功不等于已写入。
+  const ackTracker = getUploadAckTracker(uploadId, startOffset);
 
   try {
     while (offset < file.size) {
@@ -439,6 +450,18 @@ async function streamUpload(
         return 'paused';
       }
 
+      // Host 尚未确认的字节超过窗口就暂停发送：socket.send() 成功只代表
+      // 写进了本地缓冲，磁盘可能已经卡住。超时说明 Host 停止写入，按暂停处理
+      // 让重连后用 CMD_UPLOAD_RESUME 取真实续传点。
+      const window = await ackTracker.waitForWindow();
+      if (window === 'timeout') {
+        markUploadPaused(uploadId);
+        return 'paused';
+      }
+      if (window === 'aborted') {
+        return 'aborted';
+      }
+
       const isEof = offset + data.length >= file.size;
       try {
         await transport.sendFrame(buildUploadFrame(uploadId, seq, isEof, data));
@@ -451,6 +474,7 @@ async function streamUpload(
       }
       // 进度由 Host 的 RESP_UPLOAD_PROGRESS 按已确认写入的字节回写，
       // 这里不再用本地已发送字节冒充进度
+      ackTracker.recordSent(data.length);
       offset += data.length;
       seq++;
     }
@@ -1248,6 +1272,45 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     wsInstance.send(JSON.stringify(message));
     return true;
+  },
+
+  /**
+   * 页面刷新后恢复未完成的下载。
+   *
+   * 数据仍在 OPFS 暂存里，这里只把下载条目放回列表并用原 downloadId
+   * 重新申请授权；Host 按 Range 从暂存已写入的位置继续。
+   * 返回恢复的条数。
+   */
+  restorePersistedDownloads: () => {
+    const { sessionId, wsInstance, activeDownloads } = get();
+    if (!sessionId) return 0;
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return 0;
+
+    const known = new Set(activeDownloads.map((d) => d.id));
+    let restored = 0;
+    for (const record of loadPersistedDownloads(sessionId)) {
+      if (known.has(record.downloadId)) continue;
+      get().addDownload({
+        id: record.downloadId,
+        fileName: record.fileName,
+        filePath: record.filePath,
+        fileSize: record.fileSize,
+        progress: 0,
+        status: 'pending',
+        startedAt: Date.now(),
+      });
+      if (get().requestDownloadResume(record.downloadId)) {
+        restored++;
+      } else {
+        // 无法重新申请授权：标记失败并清掉记录，避免每次刷新都重试
+        removePersistedDownload(record.downloadId);
+        get().updateDownload(record.downloadId, {
+          status: 'error',
+          error: '刷新后无法恢复下载，请重新下载',
+        });
+      }
+    }
+    return restored;
   },
 
 

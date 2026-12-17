@@ -17,6 +17,13 @@ export interface WebPeerSessionOptions {
   sendSignal: (payload: RtcSignalPayload) => void;
   sendControl: (message: Partial<WSMessage>) => boolean;
   iceConfig?: BrowserIceConfig;
+  /** 重建 Peer 前重新拉取 ICE 配置（TURN 凭证到期/切换区域） */
+  refreshIceConfig?: () => Promise<BrowserIceConfig | null>;
+  /**
+   * 当前区域连不通时请求下一个区域的配置；返回 null 表示没有可切换的区域。
+   * 由调用方决定「下一个区域」是谁，本模块只负责触发与重建。
+   */
+  requestRegionFailover?: () => Promise<BrowserIceConfig | null>;
   onPathChange?: (path: PeerPath) => void;
   onError?: (err: unknown) => void;
   /** 连接路径/候选统计上报（Relay 聚合，不转发） */
@@ -25,12 +32,17 @@ export interface WebPeerSessionOptions {
 
 type ProgressListener = (info: P2pProgressInfo) => void;
 
+/** 单个会话最多切换几次 TURN 区域；再多只会放大失败 */
+const MAX_REGION_SWITCH_ATTEMPTS = 1;
+
 export class WebPeerSession {
   private readonly peer: BrowserPeerManager;
   private readonly client: P2pTransferClient;
   private readonly progressListeners = new Set<ProgressListener>();
   private closed = false;
   private lastReportKey = '';
+  /** 已尝试的区域切换次数；连接成功后清零，避免在坏区域间来回重连 */
+  private regionSwitchAttempts = 0;
 
   constructor(private readonly options: WebPeerSessionOptions) {
     this.peer = new BrowserPeerManager({
@@ -39,18 +51,21 @@ export class WebPeerSession {
       hostId: options.hostId,
       sendSignal: options.sendSignal,
       iceConfig: options.iceConfig,
+      refreshIceConfig: options.refreshIceConfig,
       onPathChange: (path) => {
         options.onPathChange?.(path);
         this.reportDiagnostics();
       },
       onStateChange: (state) => {
         if (state === 'connected') {
+          this.regionSwitchAttempts = 0;
           this.reportDiagnostics();
         } else if (state === 'failed' && !this.isChannelOpen()) {
           this.reportStats({
             path: 'failed',
             fallbackReason: 'peer connection failed',
           });
+          void this.tryRegionFailover();
         }
       },
       onError: options.onError,
@@ -64,6 +79,30 @@ export class WebPeerSession {
         for (const listener of this.progressListeners) listener(info);
       },
     });
+  }
+
+  getSessionId(): string {
+    return this.options.sessionId;
+  }
+
+  /**
+   * PeerConnection 失败后切换到下一个 TURN 区域重试。
+   *
+   * 只在服务端配置了多个区域时才有意义，且每个会话最多切换一次：
+   * 两个区域都不可用时继续重连只会放大负载，此时应回退 Legacy WSS。
+   */
+  private async tryRegionFailover(): Promise<void> {
+    if (this.closed) return;
+    if (!this.options.requestRegionFailover) return;
+    if (this.regionSwitchAttempts >= MAX_REGION_SWITCH_ATTEMPTS) return;
+    this.regionSwitchAttempts += 1;
+    try {
+      const next = await this.options.requestRegionFailover();
+      if (!next || this.closed) return;
+      await this.peer.switchRegion(next);
+    } catch (err) {
+      this.options.onError?.(err);
+    }
   }
 
   /** 发起 offer；不等待通道 open（由使用方按需检查） */
@@ -88,6 +127,9 @@ export class WebPeerSession {
     void this.peer.getDiagnostics().then((diag) => {
       if (this.closed) return;
       const path = diag.path === 'turn' ? 'turn' : diag.path === 'direct' ? 'direct' : 'failed';
+      // 建连耗时来自生命周期状态机：Direct 与 TURN 的协商开销要能比较，
+      // 也是灰度判断「是否退化」的依据。
+      const negotiationMs = this.peer.getPeerState().negotiationMs;
       this.reportStats({
         path,
         selectedLocalType: diag.selectedLocalType,
@@ -96,13 +138,19 @@ export class WebPeerSession {
         ...(diag.rttMs !== undefined ? { rttMs: diag.rttMs } : {}),
         ...(diag.bytesSent !== undefined ? { bytesSent: diag.bytesSent } : {}),
         ...(diag.bytesReceived !== undefined ? { bytesReceived: diag.bytesReceived } : {}),
+        ...(negotiationMs !== undefined ? { handshakeMs: negotiationMs } : {}),
       });
     }).catch(() => {});
   }
 
   private reportStats(payload: Omit<RtcStatsPayload, 'version' | 'role'>): void {
     if (this.closed || !this.options.reportStats) return;
-    const key = `${payload.path}:${payload.selectedLocalType ?? ''}:${payload.selectedRemoteType ?? ''}`;
+    const key = [
+      payload.path,
+      payload.selectedLocalType ?? '',
+      payload.selectedRemoteType ?? '',
+      payload.handshakeMs ?? '',
+    ].join(':');
     if (key === this.lastReportKey) return;
     this.lastReportKey = key;
     this.options.reportStats(payload);
@@ -148,11 +196,15 @@ export class WebPeerSession {
 }
 
 let current: WebPeerSession | null = null;
+let controlGraceTimer: ReturnType<typeof setTimeout> | null = null;
+/** 控制面断开后保留 DataChannel 的宽限期 */
+const DEFAULT_CONTROL_GRACE_MS = 15_000;
 
 export function startWebPeerSession(options: WebPeerSessionOptions): WebPeerSession {
   if (current && !current.isClosed()) {
     current.close('session replaced');
   }
+  cancelControlGrace();
   const session = new WebPeerSession(options);
   current = session;
   session.start();
@@ -164,12 +216,45 @@ export function getWebPeerSession(): WebPeerSession | null {
 }
 
 export function closeWebPeerSession(reason = 'closed'): void {
+  cancelControlGrace();
   current?.close(reason);
   current = null;
 }
 
+function cancelControlGrace(): void {
+  if (controlGraceTimer !== null) {
+    clearTimeout(controlGraceTimer);
+    controlGraceTimer = null;
+  }
+}
+
+/**
+ * 控制面断开：先保留已建立的 DataChannel。
+ *
+ * Relay WS 与 DataChannel 是两条独立链路，控制面抖动时数据面往往仍然可用；
+ * 立即关闭会把正在传输的文件打断。宽限期到期仍未恢复才真正关闭。
+ */
+export function degradeWebPeerSession(
+  reason = 'control closed',
+  graceMs = DEFAULT_CONTROL_GRACE_MS,
+): void {
+  if (!current || current.isClosed() || controlGraceTimer !== null) return;
+  controlGraceTimer = setTimeout(() => {
+    controlGraceTimer = null;
+    closeWebPeerSession(reason);
+  }, graceMs);
+  // Node/测试环境没有 unref 以外的差别；浏览器直接忽略返回值
+  (controlGraceTimer as unknown as { unref?: () => void }).unref?.();
+}
+
+/** 控制面恢复：取消宽限期，保留现有 PeerConnection 与 DataChannel */
+export function resumeWebPeerSession(): void {
+  cancelControlGrace();
+}
+
 /** Test-only: clear the singleton between tests. */
 export function resetWebPeerSessionForTests(): void {
+  cancelControlGrace();
   current?.close('test reset');
   current = null;
 }

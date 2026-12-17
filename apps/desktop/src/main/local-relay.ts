@@ -33,6 +33,19 @@ function getEntryPath(): string {
   return path.resolve(__dirname, '..', '..', '..', '..', 'apps', 'server', 'dist', 'index.js');
 }
 
+/**
+ * 本地 Relay 是可选高级能力：默认桌面安装包不再内置 Relay 运行时。
+ * 打包态看 resources/relay/wrapper.js（仅 opt-in 的 local-relay 构建包含），
+ * 开发态看 apps/server/dist/index.js（pnpm dev 会先构建 server）。
+ */
+export function isLocalRelayRuntimeAvailable(): boolean {
+  try {
+    return fs.existsSync(getEntryPath());
+  } catch {
+    return false;
+  }
+}
+
 function ensureJwtSecrets(): { secret: string; refreshSecret: string } {
   let s = config.getLocalRelayJwtSecret();
   let r = config.getLocalRelayJwtRefreshSecret();
@@ -218,7 +231,7 @@ function spawnLocalRelay(port: number): { success: boolean; error?: string } {
   const entry = getEntryPath();
   if (!fs.existsSync(entry)) {
     const msg = app.isPackaged
-      ? 'Relay 包文件丢失，请重新安装桌面端'
+      ? '当前安装包未内置本地 Relay（可选高级组件）；请在「设置 → 连接」配置自托管 Relay 地址，或使用包含本地 Relay 的构建'
       : `找不到 Relay 入口: ${entry}（请先运行 pnpm --filter @remotebridge/server build）`;
     log.error(msg);
     return { success: false, error: msg };
@@ -335,6 +348,7 @@ export function getLocalRelayState() {
     pid: relayProc?.pid ?? null,
     error: lastError,
     logs: [...logLines],
+    available: isLocalRelayRuntimeAvailable(),
   };
 }
 
@@ -389,8 +403,13 @@ export function registerLocalRelayHandlers(_getMainWindow: () => BrowserWindow |
       startLocalRelay(effectivePort);
     }
   });
-  // Auto-start if configured
+  // Auto-start if configured（显式 opt-in）。运行时缺失时不启动、不进入错误态：
+  // 普通安装包默认不含本地 Relay，不应把内部实现状态显示成错误。
   if (config.getLocalRelayAutoStart()) {
-    startLocalRelay(config.getLocalRelayPort());
+    if (isLocalRelayRuntimeAvailable()) {
+      startLocalRelay(config.getLocalRelayPort());
+    } else {
+      log.info('已开启本地 Relay 自动启动，但当前构建未包含本地 Relay 运行时，已跳过');
+    }
   }
 }

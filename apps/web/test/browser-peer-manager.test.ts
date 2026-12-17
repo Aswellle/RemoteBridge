@@ -173,24 +173,34 @@ describe('BrowserPeerManager', () => {
     expect(manager.isClosed()).toBe(true);
   });
 
-  it('restarts ICE with a fresh offer', async () => {
+  it('rebuilds the peer and sends a new-generation offer on restart', async () => {
     const { manager, sent, getPc } = createManager();
     await manager.connect();
+    const firstPc = getPc();
+    const firstOffer = sent.at(-1)!;
+
     await manager.handleSignal({
       version: 1,
       kind: 'restart',
       sessionId: 'session-1',
       clientId: 'client-1',
       signalId: 'sig-restart',
+      peerGeneration: 1,
       sentAt: Date.now(),
     });
 
-    expect(getPc().restartIceCalls).toBe(1);
-    expect(getPc().localDescriptions.at(-1)).toMatchObject({ type: 'offer', sdp: 'offer-restart-sdp' });
-    expect(sent.at(-1)).toMatchObject({
+    // 与 Host 保持一致：重建 PeerConnection 而不是 ICE restart，
+    // 旧连接关闭，新连接发新一代 offer
+    expect(firstPc.closed).toBe(true);
+    expect(getPc()).not.toBe(firstPc);
+    const secondOffer = sent.at(-1)!;
+    expect(secondOffer).toMatchObject({
       kind: 'offer',
-      description: { type: 'offer', sdp: 'offer-restart-sdp' },
+      description: { type: 'offer', sdp: 'offer-sdp' },
+      peerGeneration: 1,
     });
+    expect(secondOffer.peerGeneration!).toBeGreaterThan(firstOffer.peerGeneration ?? 0);
+    expect(secondOffer.challenge).toBeTruthy();
   });
 
   it('reports direct and turn paths from selected candidate stats', async () => {
@@ -219,6 +229,55 @@ describe('BrowserPeerManager', () => {
     expect(paths).toEqual(['direct', 'turn']);
   });
 
+  it('stamps peerGeneration and a monotonic signalSeq on outgoing signals', async () => {
+    const { manager, sent, getPc } = createManager();
+    await manager.connect();
+    getPc().triggerCandidate({ candidate: 'candidate:1' } as RTCIceCandidate);
+    getPc().triggerCandidate({ candidate: 'candidate:2' } as RTCIceCandidate);
+
+    expect(sent.map((signal) => signal.peerGeneration)).toEqual([0, 0, 0]);
+    expect(sent.map((signal) => signal.signalSeq)).toEqual([1, 2, 3]);
+  });
+
+  it('drops signals from an older peer generation', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    const pc = getPc();
+
+    await manager.handleSignal({ ...answerPayload(), peerGeneration: 2, signalSeq: 1 });
+    await manager.handleSignal({
+      ...candidatePayload('candidate:stale'),
+      peerGeneration: 1,
+      signalSeq: 1,
+    });
+
+    expect(pc.iceCandidates).toEqual([]);
+  });
+
+  it('drops duplicate or out-of-order signals within one generation', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    const pc = getPc();
+
+    await manager.handleSignal({ ...answerPayload(), peerGeneration: 1, signalSeq: 1 });
+    await manager.handleSignal({ ...candidatePayload('candidate:dup'), peerGeneration: 1, signalSeq: 2 });
+    await manager.handleSignal({ ...candidatePayload('candidate:old'), peerGeneration: 1, signalSeq: 2 });
+    await manager.handleSignal({ ...candidatePayload('candidate:new'), peerGeneration: 1, signalSeq: 3 });
+
+    expect(pc.iceCandidates.map((entry) => entry.candidate)).toEqual(['candidate:dup', 'candidate:new']);
+  });
+
+  it('accepts a higher generation and resumes from its sequence window', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    const pc = getPc();
+
+    await manager.handleSignal({ ...answerPayload(), peerGeneration: 1, signalSeq: 4 });
+    await manager.handleSignal({ ...candidatePayload('candidate:gen2'), peerGeneration: 2, signalSeq: 1 });
+
+    expect(pc.iceCandidates.map((entry) => entry.candidate)).toEqual(['candidate:gen2']);
+  });
+
   it('answers a host-initiated offer', async () => {
     const { manager, sent, channels, getPc } = createManager();
     await manager.handleSignal({
@@ -238,6 +297,148 @@ describe('BrowserPeerManager', () => {
     const channel = new FakeDataChannel('rb-file-v1');
     pc.triggerRemoteChannel(channel);
     expect(channels).toEqual(['rb-file-v1']);
+  });
+});
+
+describe('BrowserPeerManager lifecycle', () => {
+  it('reports negotiating → connected and records the selected path', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    expect(manager.getPeerState()).toMatchObject({
+      sessionId: 'session-1',
+      state: 'negotiating',
+      dataChannelState: 'connecting',
+    });
+
+    const pc = getPc();
+    pc.stats = new Map<string, any>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'pair' }],
+      ['pair', {
+        type: 'candidate-pair',
+        selected: true,
+        state: 'succeeded',
+        localCandidateId: 'local',
+        remoteCandidateId: 'remote',
+      }],
+      ['local', { type: 'local-candidate', candidateType: 'host' }],
+      ['remote', { type: 'remote-candidate', candidateType: 'srflx' }],
+    ]);
+    pc.triggerConnectionState('connected');
+
+    await vi.waitFor(() => expect(manager.getPath()).toBe('direct'));
+    expect(manager.getPeerState()).toMatchObject({
+      state: 'connected',
+      selectedPath: 'direct',
+    });
+  });
+
+  it('marks disconnected peers degraded and recovers on reconnect', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    const pc = getPc();
+    pc.triggerConnectionState('connected');
+    expect(manager.getPeerState().state).toBe('connected');
+
+    pc.triggerConnectionState('disconnected');
+    expect(manager.getPeerState().state).toBe('degraded');
+
+    pc.triggerConnectionState('connected');
+    expect(manager.getPeerState().state).toBe('connected');
+  });
+
+  it('records ICE_FAILED and closes on a failed connection', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    const pc = getPc();
+    pc.triggerConnectionState('failed');
+
+    await vi.waitFor(() => expect(manager.isClosed()).toBe(true));
+    expect(manager.getPeerState().lastFailureCode).toBe('ICE_FAILED');
+  });
+
+  it('sends a restart request and waits for the host to accept it', async () => {
+    const { manager, sent, getPc } = createManager();
+    await manager.connect();
+    expect(manager.getPeerState().peerGeneration).toBe(0);
+
+    await manager.restart('manual');
+    const request = sent.at(-1)!;
+    expect(request.kind).toBe('restart');
+    expect(request.restart?.nonce).toBeTruthy();
+    // 请求发出后尚未重建：等待 Host 给出新代数
+    expect(manager.getPeerState()).toMatchObject({
+      peerGeneration: 0,
+      restartAttempts: 1,
+      state: 'restarting',
+    });
+    expect(getPc().closed).toBe(false);
+  });
+
+  it('rebuilds with the generation the host accepted', async () => {
+    const { manager, sent, getPc } = createManager();
+    await manager.connect();
+    const firstPc = getPc();
+    await manager.restart('manual');
+
+    await manager.handleSignal({
+      version: 1,
+      kind: 'restart-accepted',
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      signalId: 'sig-accepted',
+      peerGeneration: 0,
+      signalSeq: 1,
+      restart: { nextGeneration: 5 },
+      sentAt: Date.now(),
+    });
+
+    expect(firstPc.closed).toBe(true);
+    expect(manager.getPeerState().peerGeneration).toBe(5);
+    expect(sent.at(-1)).toMatchObject({ kind: 'offer', peerGeneration: 5 });
+  });
+
+  it('records restart-failed without rebuilding', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    const firstPc = getPc();
+    await manager.restart('manual');
+
+    await manager.handleSignal({
+      version: 1,
+      kind: 'restart-failed',
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      signalId: 'sig-failed',
+      peerGeneration: 0,
+      signalSeq: 1,
+      restart: { code: 'RESTART_FAILED', retryAfterMs: 1000, fallbackAllowed: true },
+      sentAt: Date.now(),
+    });
+
+    expect(firstPc.closed).toBe(false);
+    expect(manager.getPeerState().lastFailureCode).toBe('RESTART_FAILED');
+  });
+
+  it('clears the path and data channel state when the peer is rebuilt', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    getPc().triggerConnectionState('connected');
+    await manager.restart('manual');
+    await manager.handleSignal({
+      version: 1,
+      kind: 'restart-accepted',
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      signalId: 'sig-accepted',
+      peerGeneration: 0,
+      signalSeq: 1,
+      restart: { nextGeneration: 1 },
+      sentAt: Date.now(),
+    });
+
+    const state = manager.getPeerState();
+    expect(state.selectedPath).toBeNull();
+    expect(state.dataChannelState).not.toBe('open');
   });
 });
 
@@ -428,5 +629,75 @@ describe('BrowserPeerManager host identity verification', () => {
     await manager.handleSignal(signedAnswer(key, 'z'.repeat(43)));
     expect(getPc().remoteDescriptions).toHaveLength(0);
     expect(manager.isClosed()).toBe(true);
+  });
+});
+
+describe('BrowserPeerManager ICE refresh', () => {
+  it('refreshes ICE config before rebuilding the peer', async () => {
+    const refreshes: number[] = [];
+    const sent: RtcSignalPayload[] = [];
+    let pc!: FakePeerConnection;
+    const manager = new BrowserPeerManager({
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      sendSignal: (payload) => sent.push(payload),
+      iceConfig: { iceServers: [{ urls: 'turn:old.example.test:3478' }] },
+      refreshIceConfig: async () => {
+        refreshes.push(Date.now());
+        return { iceServers: [{ urls: 'turn:new.example.test:3478' }] };
+      },
+      createPeerConnection: () => {
+        pc = new FakePeerConnection();
+        return pc as unknown as RTCPeerConnection;
+      },
+    });
+
+    await manager.connect();
+    await manager.restart('manual');
+    await manager.handleSignal({
+      version: 1,
+      kind: 'restart-accepted',
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      signalId: 'sig-accepted',
+      peerGeneration: 0,
+      signalSeq: 1,
+      restart: { nextGeneration: 1 },
+      sentAt: Date.now(),
+    });
+
+    expect(refreshes).toHaveLength(1);
+    expect((pc as unknown as { config?: RTCConfiguration })).toBeDefined();
+    expect(sent.at(-1)).toMatchObject({ kind: 'offer', peerGeneration: 1 });
+  });
+
+  it('keeps the previous config when the refresh fails', async () => {
+    const errors: unknown[] = [];
+    const manager = new BrowserPeerManager({
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      sendSignal: () => {},
+      iceConfig: { iceServers: [{ urls: 'turn:old.example.test:3478' }] },
+      refreshIceConfig: async () => { throw new Error('relay unavailable'); },
+      createPeerConnection: () => new FakePeerConnection() as unknown as RTCPeerConnection,
+      onError: (err) => errors.push(err),
+    });
+
+    await manager.connect();
+    await manager.restart('manual');
+    await manager.handleSignal({
+      version: 1,
+      kind: 'restart-accepted',
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      signalId: 'sig-accepted',
+      peerGeneration: 0,
+      signalSeq: 1,
+      restart: { nextGeneration: 1 },
+      sentAt: Date.now(),
+    });
+
+    expect(errors).toHaveLength(1);
+    expect(manager.getPeerState().peerGeneration).toBe(1);
   });
 });

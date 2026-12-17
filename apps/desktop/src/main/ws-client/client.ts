@@ -34,6 +34,7 @@ export class RelayClient {
   private rttSamples: number[] = [];
   private pendingPings = new Map<string, number>();
   private pingInterval: NodeJS.Timeout | null = null;
+  private openListeners = new Set<() => void>();
 
   constructor(config: RelayClientConfig) {
     this.config = config;
@@ -66,6 +67,13 @@ export class RelayClient {
         this.reconnectDelay = 1000;
         this.isConnecting = false;
         this.config.onConnect?.();
+        for (const listener of [...this.openListeners]) {
+          try {
+            listener();
+          } catch (err) {
+            log.error('连接建立监听器异常:', err);
+          }
+        }
 
         // 开始定期发送 PING 以测量 RTT
         this.startPingLoop();
@@ -232,6 +240,14 @@ export class RelayClient {
     this.closeListeners.add(handler);
     return () => {
       this.closeListeners.delete(handler);
+    };
+  }
+
+  // ===== 注册底层连接建立监听（含重连；返回取消订阅函数） =====
+  onConnectionOpen(handler: () => void): () => void {
+    this.openListeners.add(handler);
+    return () => {
+      this.openListeners.delete(handler);
     };
   }
 

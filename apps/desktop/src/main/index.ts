@@ -20,7 +20,7 @@ import { registerSettingsHandlers } from './ipc/settings';
 import { registerSystemHandlers } from './ipc/system';
 import { registerLogsHandlers } from './ipc/logs';
 import { registerTlsHandlers } from './ipc/tls';
-import { registerLocalRelayHandlers, stopLocalRelay, startLocalRelay, onRelayReady } from './local-relay';
+import { registerLocalRelayHandlers, stopLocalRelay, onRelayReady } from './local-relay';
 import { cleanupOrphanUploadParts, restorePausedUploadsFromDisk } from './ws-client/handlers';
 import { shutdownPeerManager } from './peer/setup';
 import { applyTrustConfiguration } from './security/tls-trust';
@@ -89,21 +89,11 @@ app.whenReady().then(async () => {
       .catch((err) => log.error('autoConnect after relayReady failed:', err));
   });
 
-  // 注册所有 IPC 处理器
+  // 注册所有 IPC 处理器。
+  // 本地 Relay 是可选高级能力（显式 opt-in）：默认启动不再自动拉起，
+  // 仅在用户开启「随应用启动」（localRelayAutoStart）或手动点击启动时运行，
+  // 由 registerLocalRelayHandlers 内部处理。
   registerIpcHandlers();
-
-  // 首次启动或版本升级（且 autoStart 未开）：自动运行本地中继，确保用户能看到引导流程
-  // startLocalRelay 会先探测端口：若已有 Relay 在监听（如开发模式下由 pnpm dev 启动的
-  // 中继），则直接复用而不启动第二个实例，避免同端口双绑定导致请求落到不同数据库。
-  const _currentVer = app.getVersion();
-  if (!config.getFirstLaunchDone() ||
-      (!config.getLocalRelayAutoStart() && config.getLastLaunchVersion() !== _currentVer)) {
-    startLocalRelay(config.getLocalRelayPort())
-      .then((res) => {
-        if (!res.success) log.warn('本地中继启动未成功:', res.error);
-      })
-      .catch((err) => log.error('本地中继启动异常:', err));
-  }
 
   // 启动时自动注册/连接 Relay（复用持久化身份；失败不阻塞启动，UI 可手动重试）
   ensureHostRegisteredAndConnected(() => getMainWindow(), () => getRelayApi(), () => getRelayUrl())

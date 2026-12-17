@@ -34,6 +34,8 @@ vi.mock('@/lib/peer/session', () => ({
   getWebPeerSession: () => null,
   closeWebPeerSession: vi.fn(),
   startWebPeerSession: vi.fn(),
+  degradeWebPeerSession: vi.fn(),
+  resumeWebPeerSession: vi.fn(),
 }));
 vi.mock('@/lib/peer/ice-config', () => ({
   getBrowserIceConfigAsync: vi.fn(),

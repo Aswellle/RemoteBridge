@@ -6,6 +6,58 @@ All notable changes to RemoteBridge are documented here. The desktop package
 This file starts tracking changes from the 2026-06 comprehensive code review
 (`.full-review/05-final-report.md`) onward.
 
+## [Unreleased]
+
+### Added
+
+- **传输协议 v2 与持久化恢复点**：`packages/shared` 新增 `TransferIdentityV2` /
+  `TransferManifestV2` / `TransferAckV2`、带 magic + CRC32C 的 v2 二进制帧、接收端
+  序号/偏移/generation 校验与分级 ACK、发送端 credit 窗口，以及跨 P2P / WSS / HTTP
+  Range 的统一状态机；v1 帧与解码器保留，按 magic 分派并可协商版本。
+- **Host 传输 Journal**：本地 SQLite 新增 `transfers` 表记录 `received_offset` 与
+  `durable_offset`，上传按字节/时间阈值 fsync 后单事务提交检查点；暂停、完成、取消
+  都会写入终态，断电或重启后只信任 `durable_offset`。进程重启扫描 sidecar 时优先读
+  Journal，把临时文件截断到 `durable_offset` 后再登记续传点，崩溃前未落盘的尾部字节
+  会被丢弃；Journal 无检查点时回退到 sidecar + 文件大小。
+- **下载路径回退保留续传点**：P2P 失败改用 Relay HTTP 时，sink 已确认写入的字节作为
+  Range 续传点，不会因切换数据路径而丢弃已下载内容。
+
+### Fixed
+
+- **上传写流背压失败语义**：`drain` 超时、写入流关闭或出错不再被当成“继续写入”，
+  而是以 `WRITE_BACKPRESSURE_TIMEOUT` / `WRITE_STREAM_CLOSED` / `WRITE_STREAM_ERROR`
+  终止上传并回 `RESP_UPLOAD_ERROR`，避免在失效的流上无界追加。
+
+### Changed
+
+- **P2P 连接生命周期统一**：Host 与浏览器共用一套 Peer 状态机（`idle` /
+  `negotiating` / `checking` / `connected` / `degraded` / `restarting` /
+  `failed` / `closed`）与封闭的失败码（TURN 未配置、凭证过期、区域不可用、
+  relay 策略缺 TURN 等）。`RTC_SIGNAL` 携带 `peerGeneration`/`signalSeq`，
+  旧代迟到信令在两端都被丢弃；重启改为显式握手（`restart` →
+  `restart-accepted` → 新代 offer → `restart-complete`/`restart-failed`）。
+  控制面短暂断开时保留已建立的 DataChannel（15 秒宽限期），不再立即打断
+  正在传输的文件。
+- **Web 下载暂存（OPFS）**：浏览器把下载数据写入 Origin Private File System
+  的中间文件，元数据（文件名、大小、ETag、已写字节）存 IndexedDB；页面刷新
+  后可读到真实续传点继续下载。文件身份（名称/大小/ETag/Last-Modified）变化
+  或记录超过 24 小时时丢弃暂存重新下载，避免拼接出损坏文件。OPFS 不可用时
+  保持原有的 File System Access / Blob 路径。
+- **P2P 灰度开关**：`RTC_KILL_SWITCH` 可立即全量关闭 P2P，`RTC_ROLLOUT_PERCENT`
+  按身份稳定分桶逐步放量；结论随 ICE 配置下发（`p2pEnabled`/`cohort`），
+  Host 与浏览器都会遵守，未配置时行为不变。
+- **桌面端默认不再内置本地 Relay**：默认安装包与发布流程不再复制 Relay server
+  bundle 与 `@node-rs/bcrypt` 原生依赖；`bundle-relay.mjs` 仅在显式 opt-in 的
+  `package:*:local-relay` 构建（`electron-builder.local-relay.config.js`）中执行。
+  本地 Relay 改为可选高级功能，位于「设置 → 高级 → 本地 Relay」，仅在用户开启
+  「随应用启动」或手动点击启动且运行时可用时运行；运行时缺失时给出说明而不进入
+  错误态。CI 与发布流程新增 `relay-packaging-assert` 检查默认打包配置与产物不含 Relay。
+- **本地 Relay 配置兼容迁移**：旧版本每次启动都会自动拉起本地 Relay。升级时对已完成
+  首次启动且仍连接回环地址的用户一次性写入 `localRelayAutoStart = true`，保持原有
+  连接行为与 Relay 地址不变；全新安装与自托管用户不受影响。
+- **首启引导与设置页**：欢迎弹窗改为引导在「设置 → 连接」配置 Relay，不再假设自动
+  启动本地 Relay；总览仅在本地 Relay 正在运行/启动/异常时显示其状态。
+
 ## [3.0.0] - 2026-12-02
 
 桌面端 3.0.0 | 服务端 1.2.0 | Web 1.1.0 | Shared 1.1.0

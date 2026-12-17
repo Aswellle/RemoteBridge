@@ -1,7 +1,7 @@
 import { createHash, randomUUID, type Hash } from 'node:crypto';
 import { createReadStream, createWriteStream, type WriteStream } from 'node:fs';
-import { open as fsOpen, copyFile, mkdir, rename, unlink, readdir, stat, writeFile, readFile } from 'node:fs/promises';
-import { WSMessageType, decodeUploadChunkFrame, MAX_UPLOAD_FILE_BYTES } from '@remotebridge/shared';
+import { open as fsOpen, copyFile, mkdir, rename, truncate, unlink, readdir, stat, writeFile, readFile } from 'node:fs/promises';
+import { WSMessageType, TransferState, decodeUploadChunkFrame, MAX_UPLOAD_FILE_BYTES } from '@remotebridge/shared';
 import type {
   ClientJoinedPayload,
   ClientLeftPayload,
@@ -19,8 +19,17 @@ import type {
 } from '@remotebridge/shared';
 import { BrowserWindow, Notification } from 'electron';
 import { getRelayClient } from './client';
-import { closeWriteStream, writeChunkToStream } from '../transfer/upload-writer';
+import {
+  closeWriteStream,
+  syncWriteStream,
+  uploadWriteErrorCode,
+  writeChunkToStream,
+} from '../transfer/upload-writer';
 import { transferTransportRegistry } from '../transfer/transfer-registry';
+import { CheckpointPolicy } from '../transfer/checkpoint';
+import { getTransferJournal } from '../transfer/journal-instance';
+import type { TransferJournal } from '../transfer/journal';
+import type { TransferAckKindWire } from '@remotebridge/shared';
 import { db } from '../db/client';
 import { config, getDefaultUploadPaths } from '../config/store';
 import path from 'path';
@@ -55,6 +64,16 @@ interface UploadTransferV2 {
   sessionId?: string;
   timer: NodeJS.Timeout;
   completed: boolean;
+  /** 检查点策略：按字节/时间决定何时 fsync + 写 Journal */
+  checkpoint: CheckpointPolicy;
+  /** 已 fsync 并写入 Journal 的字节数（断电可续传点） */
+  durableBytes: number;
+  /** 本 attempt 标识；Journal 用于拒绝旧 attempt 的迟到帧 */
+  attemptId: string;
+  /** Peer 代数：ACK 回带，发送端据此丢弃旧连接的迟到 ACK。WSS 路径固定 0 */
+  peerGeneration: number;
+  /** Journal 不可用时为 null（仅影响跨进程恢复） */
+  journal: TransferJournal | null;
 }
 const uploadTransfers = new Map<string, UploadTransferV2>();
 // 从查重通过到 uploadTransfers.set 之间隔着多个 await（resolveUploadDir/mkdir/
@@ -111,6 +130,67 @@ async function closeTransferWriteStream(
   }
   await closeWriteStream(stream);
   transfer.writeStream = null;
+}
+
+/**
+ * 按检查点策略把已写入字节刷盘并登记 durableOffset。
+ *
+ * libuv 对同一 fd 的写与 fdatasync 是串行执行的，因此在 write() 返回之后
+ * 调用 fdatasync 能保证此前写入的字节已经落盘。只有 fdatasync 成功后才更新
+ * Journal —— 断电恢复只信任 durable_offset。
+ */
+async function maybeCheckpointUpload(
+  transfer: UploadTransferV2,
+  options: { eof?: boolean; force?: boolean } = {},
+): Promise<void> {
+  if (!transfer.journal) return;
+  if (!transfer.checkpoint.shouldCheckpoint({
+    receivedOffset: transfer.actualBytes,
+    ...(options.eof ? { eof: true } : {}),
+    ...(options.force ? { force: true } : {}),
+  })) {
+    return;
+  }
+  const stream = transfer.writeStream;
+  if (!stream || stream.destroyed) return;
+  await syncWriteStream(stream);
+  transfer.journal.commitCheckpoint(transfer.uploadId, {
+    receivedOffset: transfer.actualBytes,
+    durableOffset: transfer.actualBytes,
+    nextExpectedSeq: transfer.seq,
+  });
+  transfer.checkpoint.markCheckpointed(transfer.actualBytes);
+  transfer.durableBytes = transfer.actualBytes;
+  // fsync 与 Journal 事务都成功之后才回 checkpointed：这是唯一可跨进程续传的点
+  sendUploadAck(transfer, 'checkpointed');
+}
+
+/**
+ * 回应用层 ACK。发送端据此推进窗口/续传点，因此必须在真正写入或落盘之后调用，
+ * 不能在“收到帧”时提前回。
+ */
+function sendUploadAck(
+  transfer: UploadTransferV2,
+  ackKind: TransferAckKindWire,
+): void {
+  const client = getRelayClient();
+  client?.send({
+    type: WSMessageType.RESP_P2P_TRANSFER_ACK,
+    payload: {
+      transferId: transfer.uploadId,
+      attemptId: transfer.attemptId,
+      peerGeneration: transfer.peerGeneration,
+      ackKind,
+      nextExpectedSeq: transfer.seq,
+      receivedOffset: transfer.actualBytes,
+      // 只有 checkpointed 之后才有持久化偏移；其余 ACK 明确报 0，
+      // 避免发送端把未落盘的字节当成可续传点。
+      durableOffset: ackKind === 'checkpointed' ? transfer.durableBytes : 0,
+      updatedAt: Date.now(),
+      clientId: transfer.clientId,
+      sessionId: transfer.sessionId,
+    },
+  });
 }
 
 /**
@@ -277,8 +357,44 @@ function parseUploadSidecar(raw: unknown, dir: string): { meta: UploadSidecarMet
 }
 
 /**
+ * 读取 Journal 中该上传的持久化恢复点（字节数），无可用恢复点时返回 null。
+ *
+ * Journal 记录的是「已 fsync 且事务已提交」的字节；临时文件末尾可能有进程
+ * 崩溃前写进内核缓冲、但从未落盘的数据。续传点只能取两者中更小的那个，
+ * 否则客户端会从一段不可信的数据之后继续写，摘要也对不上。
+ */
+function resolveDurableResumePoint(
+  uploadId: string,
+  tempPath: string,
+  fileSize: number,
+  totalSize: number,
+): number | null {
+  const journal = getTransferJournal();
+  if (!journal) return null;
+  let record;
+  try {
+    record = journal.get(uploadId);
+  } catch (err) {
+    log.warn(`读取 Journal 恢复点失败 uploadId=${uploadId}`, err);
+    return null;
+  }
+  if (!record) return null;
+  if (record.tempPath && record.tempPath !== tempPath) {
+    log.warn(`Journal 临时文件路径与 sidecar 不一致，忽略 Journal 恢复点 uploadId=${uploadId}`);
+    return null;
+  }
+  // durableOffset 为 0 表示从未成功检查点：此时 Journal 不比磁盘信息更多，
+  // 按文件大小续传（旧行为），避免把整份已写入的数据当成不可信而丢弃。
+  if (record.durableOffset <= 0) return null;
+  return Math.min(record.durableOffset, fileSize, totalSize);
+}
+
+/**
  * 进程启动时扫描上传目录里的 sidecar，恢复仍在 TTL 内的暂停上传。
- * 实际字节以临时文件大小为准；seq 重置为 0，续传时由 Host 重新告知客户端。
+ *
+ * 续传点优先取 Journal 的 `durableOffset`（已 fsync 的字节），并把临时文件
+ * 截断到该长度，丢弃崩溃前未落盘的尾部；Journal 缺失时回退到 sidecar +
+ * 文件大小的旧行为。无论哪条路径，seq 都由 Host 在续传响应里重新告知客户端。
  */
 export async function restorePausedUploadsFromDisk(): Promise<number> {
   let restored = 0;
@@ -338,6 +454,30 @@ export async function restorePausedUploadsFromDisk(): Promise<number> {
         continue;
       }
 
+      const resumePoint = resolveDurableResumePoint(
+        meta.uploadId,
+        tempPath,
+        info.size,
+        meta.totalSize,
+      );
+      let resumeBytes = resumePoint ?? info.size;
+      if (!Number.isSafeInteger(resumeBytes) || resumeBytes < 0 || resumeBytes > meta.totalSize) {
+        resumeBytes = 0;
+      }
+      if (resumeBytes !== info.size) {
+        try {
+          await truncate(tempPath, resumeBytes);
+        } catch (err) {
+          log.warn(`按 Journal 恢复点截断临时文件失败，丢弃恢复点 uploadId=${meta.uploadId}`, err);
+          await unlink(tempPath).catch(() => {});
+          await removeUploadSidecar(sidecarPath);
+          continue;
+        }
+        log.info(
+          `按 Journal 恢复点截断临时文件 uploadId=${meta.uploadId}: ${info.size} -> ${resumeBytes}`,
+        );
+      }
+
       const timer = setTimeout(() => {
         void discardPausedUpload(meta.uploadId);
       }, Math.max(1000, UPLOAD_RESUME_TTL_MS - Math.max(0, age)));
@@ -353,7 +493,8 @@ export async function restorePausedUploadsFromDisk(): Promise<number> {
         targetCategory: meta.targetCategory,
         conflictPolicy: meta.conflictPolicy,
         totalSize: meta.totalSize,
-        actualBytes: info.size,
+        actualBytes: resumeBytes,
+        // seq 由 Host 在 RESP_UPLOAD_RESUME 里重新告知客户端，重启恢复一律从 0 起
         seq: 0,
         integrityDigest: meta.integrityDigest,
         sidecarPath,
@@ -425,6 +566,18 @@ async function abortUploadTransfer(
     transferTransportRegistry.release(uploadId);
   pendingChunks.delete(uploadId);
   pendingEnds.delete(uploadId);
+
+  // 终态写入 Journal：CANCELLED 与各类失败都要落库，避免重启后把已放弃的
+  // 任务当成可续传记录
+  try {
+    transfer.journal?.updateProgress(uploadId, {
+      state: code === 'CANCELLED' ? TransferState.CANCELLED : TransferState.FAILED,
+      errorCode: code,
+      receivedOffset: transfer.actualBytes,
+    });
+  } catch (err) {
+    log.warn(`写入传输 Journal 终态失败 uploadId=${uploadId}`, err);
+  }
 
   try {
     await unlink(transfer.tempPath);
@@ -608,10 +761,27 @@ export async function pauseUploadTransfer(
   uploadTransfers.delete(uploadId);
   transferTransportRegistry.release(uploadId);
 
+  // 暂停前先落盘一次：关闭写入流只保证数据进入内核缓冲，进程/机器随后
+  // 断电会丢掉这段字节。fsync 成功后再把 durableOffset 写进 Journal。
+  try {
+    await maybeCheckpointUpload(transfer, { force: true });
+  } catch (err) {
+    log.warn(`暂停上传时同步写入流失败: ${uploadId}`, err);
+  }
   try {
     await closeTransferWriteStream(transfer);
   } catch (err) {
     log.warn(`暂停上传时关闭写入流失败: ${uploadId}`, err);
+  }
+  try {
+    transfer.journal?.updateProgress(uploadId, {
+      state: TransferState.PAUSED,
+      receivedOffset: transfer.actualBytes,
+      nextExpectedSeq: transfer.seq,
+      lastAttemptId: transfer.attemptId,
+    });
+  } catch (err) {
+    log.warn(`暂停上传写 Journal 失败 uploadId=${uploadId}`, err);
   }
 
   if (pausedUploads.size >= MAX_PAUSED_UPLOADS) {
@@ -968,6 +1138,18 @@ async function uploadFinalize(uploadId: string): Promise<void> {
     committed = true;
     uploadTransfers.delete(uploadId);
       transferTransportRegistry.release(uploadId);
+    try {
+      transfer.journal?.updateProgress(uploadId, {
+        state: TransferState.COMPLETED,
+        receivedOffset: transfer.actualBytes,
+        durableOffset: transfer.actualBytes,
+        nextExpectedSeq: transfer.seq,
+        finalPath: savePath,
+        errorCode: null,
+      });
+    } catch (err) {
+      log.warn(`提交传输 Journal 失败 uploadId=${uploadId}`, err);
+    }
     await removeUploadSidecar(transfer.sidecarPath);
     rememberUploadResult({
       uploadId,
@@ -1267,6 +1449,29 @@ export async function beginUploadTransfer(
       }
     }, 5 * 60 * 1000);
 
+    const attemptId = randomUUID();
+    const journal = getTransferJournal();
+    journal?.begin({
+      transferId: uploadId,
+      sessionId: sessionId ?? '',
+      ownerDeviceId: clientId ?? '',
+      direction: 'upload',
+      fileName,
+      mimeType,
+      totalSize,
+      expectedSha256: integrityDigest,
+      sourceFingerprint: `size=${totalSize}`,
+      tempPath,
+      state: TransferState.STREAMING,
+      receivedOffset: 0,
+      durableOffset: 0,
+      nextExpectedSeq: 0,
+      lastAttemptId: attemptId,
+      expiresAt: Date.now() + UPLOAD_RESUME_TTL_MS,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+
     uploadTransfers.set(uploadId, {
       uploadId,
       tempPath,
@@ -1289,6 +1494,11 @@ export async function beginUploadTransfer(
       sessionId,
       timer,
       completed: false,
+      checkpoint: new CheckpointPolicy(),
+      durableBytes: 0,
+      attemptId,
+      peerGeneration: 0,
+      journal,
     });
 
     // 写入流错误必须显式收尾，避免未处理的 'error' 事件导致进程崩溃
@@ -1381,6 +1591,9 @@ export async function processUploadChunkData(
     transfer.actualBytes += chunkData.length;
     transfer.seq++;
 
+    // received_offset 与 durable_offset 都只在检查点时批量写库：
+    // 每个 chunk 都写 SQLite 会造成严重写放大（见 transfer/checkpoint.ts）。
+
     // PM5: reset timeout on each chunk
     clearTimeout(transfer.timer);
     transfer.timer = setTimeout(() => {
@@ -1393,6 +1606,19 @@ export async function processUploadChunkData(
 
     // 进度只上报 Host 已确认写入的字节数（不是客户端已发送的字节数）
     sendUploadProgress(transfer);
+    // 应用层 ACK：告诉发送端“这些字节已按序写入目标流”。
+    // 写入成功即回 written，发送端据此释放 in-flight 窗口。
+    sendUploadAck(transfer, 'written');
+
+    try {
+      await maybeCheckpointUpload(transfer, { eof });
+    } catch (err) {
+      // 检查点失败说明磁盘同步出错；继续接收会让恢复点与实际内容脱节
+      const code = uploadWriteErrorCode(err) ?? 'CHECKPOINT_FAILED';
+      log.error(`上传检查点失败 (${code}) uploadId=${transferId}`, err);
+      await abortUploadTransfer(transferId, code, (err as Error)?.message || '上传检查点失败');
+      return;
+    }
 
     // EOF received — validate size consistency then finalize
     if (eof) {
@@ -1404,6 +1630,14 @@ export async function processUploadChunkData(
       await uploadFinalize(transferId);
     }
   } catch (err: any) {
+    // 写盘失败（drain 超时 / 流已关闭 / 流错误）不能静默吞掉：流已不可继续
+    // 追加，必须终止该上传并回明确的错误码，否则客户端会一直等到超时。
+    const writeCode = uploadWriteErrorCode(err);
+    if (writeCode) {
+      log.error(`上传写入失败 (${writeCode}) uploadId: ${transferId}`, err);
+      await abortUploadTransfer(transferId, writeCode, err?.message || '上传写入失败');
+      return;
+    }
     log.error('处理上传二进制帧失败:', err);
   }
 }
@@ -1762,6 +1996,43 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
         }
       }, 5 * 60 * 1000);
 
+      const attemptId = randomUUID();
+      const journal = getTransferJournal();
+      // 续传沿用原 transferId：Journal 里已有该任务的 durableOffset，
+      // 这里只更新 attempt 并确认临时文件实际大小（以磁盘为准）。
+      if (journal?.get(uploadId)) {
+        journal.updateProgress(uploadId, {
+          state: TransferState.STREAMING,
+          receivedOffset: paused.actualBytes,
+          nextExpectedSeq: paused.seq,
+          lastAttemptId: attemptId,
+          errorCode: null,
+        });
+      } else {
+        journal?.begin({
+          transferId: uploadId,
+          sessionId: paused.sessionId ?? '',
+          ownerDeviceId: paused.clientId ?? '',
+          direction: 'upload',
+          fileName: paused.fileName,
+          mimeType: paused.mimeType,
+          totalSize: paused.totalSize,
+          expectedSha256: paused.integrityDigest,
+          sourceFingerprint: `size=${paused.totalSize}`,
+          tempPath: paused.tempPath,
+          state: TransferState.STREAMING,
+          receivedOffset: paused.actualBytes,
+          durableOffset: paused.actualBytes,
+          nextExpectedSeq: paused.seq,
+          lastAttemptId: attemptId,
+          expiresAt: Date.now() + UPLOAD_RESUME_TTL_MS,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        });
+      }
+      const checkpoint = new CheckpointPolicy();
+      checkpoint.restore(paused.actualBytes);
+
       uploadTransfers.set(uploadId, {
         uploadId,
         tempPath: paused.tempPath,
@@ -1784,6 +2055,11 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
         sessionId: paused.sessionId,
         timer,
         completed: false,
+        checkpoint,
+        durableBytes: paused.actualBytes,
+        attemptId,
+        peerGeneration: 0,
+        journal,
       });
 
       writeStream.on('error', (err) => {

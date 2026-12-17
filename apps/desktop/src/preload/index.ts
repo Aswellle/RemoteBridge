@@ -21,6 +21,7 @@ function subscribeChannel(channel: string, handler: (data: any) => void): () => 
 contextBridge.exposeInMainWorld('electronAPI', {
   // === 系统信息 ===
   getSystemInfo: () => ipcRenderer.invoke('system:info'),
+  copyDiagnostics: () => ipcRenderer.invoke('system:copy-diagnostics'),
   getAppIcon: () => ipcRenderer.invoke('system:icon'),
 
   // === 目录管理 ===
@@ -196,6 +197,7 @@ export interface RelayTlsVerifyResult {
 }
 
 export interface ElectronAPI {
+  copyDiagnostics: () => Promise<{ success: boolean; summary?: string; error?: string }>;
   getSystemInfo: () => Promise<{
     hostname: string;
     platform: string;
@@ -293,7 +295,7 @@ export interface ElectronAPI {
   verifyRelayTls: (apiUrl?: string) => Promise<RelayTlsVerifyResult>;
   localRelayStart: (port?: number) => Promise<{ success: boolean; error?: string }>;
   localRelayStop: () => Promise<void>;
-  localRelayGetState: () => Promise<{ status: string; port: number; pid: number | null; error: string; logs: string[] }>;
+  localRelayGetState: () => Promise<{ status: string; port: number; pid: number | null; error: string; logs: string[]; available: boolean }>;
   localRelayGetConfig: () => Promise<{ port: number; autoStart: boolean }>;
   localRelaySetConfig: (cfg: { port?: number; autoStart?: boolean }) => Promise<void>;
   getUpdateStatus: () => Promise<UpdateStatus>;

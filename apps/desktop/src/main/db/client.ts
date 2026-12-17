@@ -169,4 +169,9 @@ export const db = {
   },
 };
 
+/** 供需要复用同一连接/事务的模块（如传输 Journal）使用 */
+export function getSqlite(): Database.Database {
+  return sqlite;
+}
+
 export default db;

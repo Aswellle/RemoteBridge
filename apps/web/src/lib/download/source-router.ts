@@ -15,6 +15,7 @@
  *
  * 下载管理器负责 store 状态与重新授权；本模块只搬字节并返回实际 transport。
  */
+import { TransferSession, TransferState } from '@remotebridge/shared';
 import type { P2pDownloadResult } from '../peer/p2p-transfer';
 import type { DownloadSink } from './download-sink';
 
@@ -54,6 +55,8 @@ export interface RunDownloadRequest {
   onProgress: (progress: DownloadProgress) => void;
   /** P2P 失败、即将改走 Relay HTTP 时通知上层展示 fallback 原因 */
   onFallback?: (reason: string) => void;
+  /** 可选：观察统一状态机快照（路径切换、状态与续传点） */
+  onSessionUpdate?: (snapshot: ReturnType<TransferSession['snapshot']>) => void;
 }
 
 export interface RunDownloadResult {
@@ -77,22 +80,46 @@ export class DownloadRangeMismatchError extends Error {
 export async function runDownload(request: RunDownloadRequest): Promise<RunDownloadResult> {
   let fallbackReason: string | undefined;
 
+  // 统一状态机：P2P 与 HTTP 回退共用同一份状态与续传点，
+  // 任一路径切换都不会丢已确认写入的 offset。
+  const session = new TransferSession({
+    transferId: request.downloadId,
+    direction: 'download',
+    path: request.p2p ? 'webrtc-direct' : 'http-range',
+    totalBytes: request.fileSize,
+  });
+  const publish = () => request.onSessionUpdate?.(session.snapshot());
+  session.transition(TransferState.ACCEPTED);
+  publish();
+
   if (request.p2p) {
+    session.transition(TransferState.STREAMING);
+    publish();
     try {
       const result = await downloadViaP2p(request);
+      session.recordProgress(result.bytesWritten);
+      session.transition(TransferState.COMPLETED);
+      publish();
       return {
         transport: 'p2p',
         totalBytes: result.totalBytes || request.fileSize,
         receivedBytes: result.bytesWritten,
       };
     } catch (err) {
-      if (request.signal.aborted) throw err;
+      if (request.signal.aborted) {
+        session.transition(TransferState.CANCELLED);
+        publish();
+        throw err;
+      }
       fallbackReason = err instanceof Error ? err.message : 'P2P 下载失败';
 
       // P2P 已把全部字节写入 sink，只是 COMPLETE 控制消息丢失：
       // 首帧 ETag 与总长度已在 P2P 客户端校验过，按成功处理。
       const expected = request.fileSize;
       if (expected > 0 && request.sink.bytesWritten === expected) {
+        session.recordProgress(expected);
+        session.transition(TransferState.COMPLETED);
+        publish();
         return {
           transport: 'p2p',
           totalBytes: expected,
@@ -104,12 +131,37 @@ export async function runDownload(request: RunDownloadRequest): Promise<RunDownl
       if (request.sink.bytesWritten > 0 && !request.etag && !request.lastModified) {
         await request.sink.reset();
       }
+      // 回退：保留已确认写入 sink 的字节作为新的续传点。sink 内容就是
+      // 后续 Range 续传的依据，因此这里同时作为 durableOffset 记录。
+      session.switchPath('http-range', { reason: fallbackReason });
+      if (request.sink.bytesWritten > 0) {
+        session.recordProgress(request.sink.bytesWritten, request.sink.bytesWritten);
+      }
+      publish();
       request.onFallback?.(fallbackReason);
     }
+  } else {
+    session.transition(TransferState.STREAMING);
+    publish();
   }
 
-  const http = await downloadViaHttp(request, fallbackReason);
-  return http;
+  try {
+    const http = await downloadViaHttp(request, fallbackReason);
+    session.recordProgress(http.receivedBytes);
+    session.transition(TransferState.COMPLETED);
+    publish();
+    return http;
+  } catch (err) {
+    if (request.signal.aborted) {
+      session.transition(TransferState.CANCELLED);
+    } else {
+      session.transition(TransferState.FAILED, {
+        errorCode: err instanceof Error ? err.name : 'DOWNLOAD_FAILED',
+      });
+    }
+    publish();
+    throw err;
+  }
 }
 
 async function downloadViaP2p(request: RunDownloadRequest): Promise<P2pDownloadResult> {

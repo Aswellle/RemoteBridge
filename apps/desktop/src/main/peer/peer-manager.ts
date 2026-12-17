@@ -13,6 +13,7 @@
  * - restart 语义：关闭旧 peer，等待对端新的 offer（libdatachannel 不支持 ICE restart）。
  */
 import { randomUUID } from 'node:crypto';
+import { PeerLifecycle, type PeerFailureCode, type PeerSessionSnapshot } from '@remotebridge/shared';
 import type { RtcSignalPayload } from '@remotebridge/shared';
 import type { NativeIceServer, RtcIceConfig } from './ice-config';
 import { extractSdpFingerprint, type HostIdentitySigner } from './host-identity';
@@ -109,6 +110,32 @@ function safeState(pc: NativePeerConnection): string {
   }
 }
 
+/**
+ * 判断一条信令是否属于当前 Peer 实例。
+ *
+ * 规则与浏览器端一致：generation 小于当前值的是旧 Peer 的迟到信令，直接丢弃；
+ * 同 generation 内序号不大于已接受值的视为重复/乱序。缺少字段的旧客户端按
+ * generation 0 / seq 0 处理，保持与不重启的旧行为等价。
+ */
+function acceptSignal(entry: PeerEntry, payload: RtcSignalPayload): boolean {
+  const generation = payload.peerGeneration ?? 0;
+  if (generation < entry.peerGeneration) return false;
+  const seq = payload.signalSeq ?? 0;
+  if (generation === entry.peerGeneration) {
+    // 对端已开始编号后，缺省序号的信令只能视为迟到：序号窗口已经推进，
+    // 再接受会把旧 candidate/answer 混进当前协商。
+    if (seq === 0) return entry.lastSignalSeq === 0;
+    if (seq <= entry.lastSignalSeq) return false;
+    entry.lastSignalSeq = seq;
+  }
+  return true;
+}
+
+function nextSignalSeq(entry: PeerEntry): number {
+  entry.outSignalSeq += 1;
+  return entry.outSignalSeq;
+}
+
 export interface PeerManagerOptions {
   createPeerConnection: NativePeerFactory;
   /** 通过 ControlChannel 发送 RTC_SIGNAL；返回 false 表示控制连接不可用 */
@@ -117,6 +144,11 @@ export interface PeerManagerOptions {
   maxPeers?: number;
   dataChannelLabel?: string;
   disconnectedGraceMs?: number;
+  /**
+   * 控制面断开后保留已建立 Peer 的宽限期。控制通道短暂抖动时 DataChannel
+   * 往往仍然可用，立即关闭会把正在传输的文件打断。
+   */
+  controlGraceMs?: number;
   /** Host 设备身份签名器：在 answer 中附带 DTLS 指纹签名（M8 TOFU） */
   hostIdentity?: HostIdentitySigner;
   onDataChannel?: (sessionId: string, dc: NativeDataChannel) => void;
@@ -138,12 +170,21 @@ interface PeerEntry {
   pendingCandidates: Array<{ candidate: string; mid: string }>;
   /** offer 中 Browser 发来的随机挑战，用于签名 answer 指纹 */
   challenge?: string;
+  /** 当前 Peer 实例的代数，与 offer 对齐；迟到的旧代 signaling 一律丢弃 */
+  peerGeneration: number;
+  /** 已接受的对端信令序号；小于等于它的信令视为重复/乱序 */
+  lastSignalSeq: number;
+  /** 本端发出的信令序号，同一 generation 内单调递增 */
+  outSignalSeq: number;
+  /** 与浏览器一致的 Peer 生命周期（状态、失败码、重启次数） */
+  lifecycle: PeerLifecycle;
   path: PeerPath | null;
   disconnectTimer: NodeJS.Timeout | null;
 }
 
 const DEFAULT_MAX_PEERS = 16;
 const DEFAULT_DISCONNECT_GRACE_MS = 10_000;
+const DEFAULT_CONTROL_GRACE_MS = 15_000;
 const DATA_CHANNEL_LABEL = 'rb-file-v1';
 
 let cachedNativeModule: any = null;
@@ -168,6 +209,9 @@ export class PeerManager {
   private readonly maxPeers: number;
   private readonly dataChannelLabel: string;
   private readonly disconnectedGraceMs: number;
+  private readonly controlGraceMs: number;
+  /** 控制面断开后关闭剩余 Peer 的定时器；重连成功会取消 */
+  private controlGraceTimer: NodeJS.Timeout | null = null;
   private disposed = false;
 
   constructor(options: PeerManagerOptions) {
@@ -175,6 +219,7 @@ export class PeerManager {
     this.maxPeers = options.maxPeers ?? DEFAULT_MAX_PEERS;
     this.dataChannelLabel = options.dataChannelLabel ?? DATA_CHANNEL_LABEL;
     this.disconnectedGraceMs = options.disconnectedGraceMs ?? DEFAULT_DISCONNECT_GRACE_MS;
+    this.controlGraceMs = options.controlGraceMs ?? DEFAULT_CONTROL_GRACE_MS;
   }
 
   handleSignal(payload: RtcSignalPayload): void {
@@ -193,12 +238,65 @@ export class PeerManager {
         this.closePeer(payload.sessionId, 'remote close');
         break;
       case 'restart':
-        // libdatachannel 不支持 ICE restart；关闭后等待对端重新 offer
-        this.closePeer(payload.sessionId, 'restart requested');
+        this.handleRestartRequest(payload);
+        break;
+      case 'restart-accepted':
+      case 'restart-complete':
+      case 'restart-failed':
+        // Host 是应答方：浏览器发起重启并负责收尾，这里只记录结果
+        this.options.logger?.debug?.('收到重启协商消息', {
+          sessionId: payload.sessionId,
+          kind: payload.kind,
+          restart: payload.restart,
+        });
         break;
       case 'ice-complete':
         break;
     }
+  }
+
+  /**
+   * 处理浏览器的重启请求。
+   *
+   * libdatachannel 不支持 ICE restart，只能重建 PeerConnection。为了不让
+   * 浏览器靠推断猜本端是否已重建，这里显式回应 restart-accepted 并给出
+   * 新代数：浏览器随后用该代数发新 offer，旧代的迟到信令按代际被丢弃。
+   */
+  private handleRestartRequest(payload: RtcSignalPayload): void {
+    const sessionId = payload.sessionId;
+    const entry = this.peers.get(sessionId);
+    if (!entry) {
+      // 没有现存 Peer：请求本端重建也无从谈起，让对端直接重新 offer
+      this.sendSignal({
+        version: 1,
+        kind: 'restart-failed',
+        sessionId,
+        clientId: payload.clientId,
+        signalId: randomUUID(),
+        peerGeneration: payload.peerGeneration ?? 0,
+        signalSeq: 0,
+        restart: { code: 'RESTART_FAILED', retryAfterMs: 1000, fallbackAllowed: true },
+        sentAt: Date.now(),
+      });
+      return;
+    }
+
+    // 应答仍用当前代数（对端才能接受），新代数放在 restart.nextGeneration
+    const currentGeneration = entry.peerGeneration;
+    const nextGeneration = entry.lifecycle.beginRestart();
+    this.sendSignal({
+      version: 1,
+      kind: 'restart-accepted',
+      sessionId,
+      clientId: payload.clientId,
+      signalId: randomUUID(),
+      peerGeneration: currentGeneration,
+      signalSeq: nextSignalSeq(entry),
+      restart: { nextGeneration },
+      sentAt: Date.now(),
+    });
+    // 关闭旧 Peer，等待浏览器用 nextGeneration 重新 offer
+    this.closePeer(sessionId, 'restart accepted');
   }
 
   get size(): number {
@@ -263,9 +361,20 @@ export class PeerManager {
     return this.peers.get(sessionId)?.dc ?? null;
   }
 
+  /** 与浏览器同构的 Peer 生命周期快照；Peer 不存在时返回 null */
+  getPeerState(sessionId: string): PeerSessionSnapshot | null {
+    return this.peers.get(sessionId)?.lifecycle.snapshot() ?? null;
+  }
+
+  /** 记录一次失败（不改变已建立的状态），用于诊断与 UI 提示 */
+  noteFailure(sessionId: string, code: PeerFailureCode): void {
+    this.peers.get(sessionId)?.lifecycle.noteFailure(code);
+  }
+
   closePeer(sessionId: string, reason = 'closed'): boolean {
     const entry = this.peers.get(sessionId);
     if (!entry) return false;
+    entry.lifecycle.transition('closed');
     this.peers.delete(sessionId);
     if (entry.disconnectTimer) {
       clearTimeout(entry.disconnectTimer);
@@ -291,8 +400,70 @@ export class PeerManager {
     }
   }
 
+  /**
+   * 要求所有已建立 Peer 重建（ICE 凭证轮换后使用）。
+   *
+   * Host 只能等浏览器重新 offer，因此这里向每个 session 发 restart：
+   * 浏览器收到后用新代数重新协商，新 Peer 会带上刷新后的凭证。
+   */
+  restartAll(reason = 'restart requested'): void {
+    for (const entry of [...this.peers.values()]) {
+      this.sendSignal({
+        version: 1,
+        kind: 'restart',
+        sessionId: entry.sessionId,
+        clientId: entry.clientId,
+        signalId: randomUUID(),
+        peerGeneration: entry.peerGeneration,
+        signalSeq: nextSignalSeq(entry),
+        restart: { reason },
+        sentAt: Date.now(),
+      });
+    }
+  }
+
+  /**
+   * 控制面断开：先保留已建立的 Peer，给控制通道留出重连窗口。
+   *
+   * DataChannel 与 Relay WS 是两条独立链路，控制面抖动不代表数据面失效；
+   * 立即关闭会把正在传输的文件打断。宽限期到期仍未恢复才真正清理。
+   */
+  handleControlClosed(reason = 'control connection closed'): void {
+    if (this.disposed || this.controlGraceTimer || this.peers.size === 0) return;
+    for (const entry of this.peers.values()) {
+      entry.lifecycle.noteFailure('CONTROL_DEGRADED');
+      entry.lifecycle.transition('degraded');
+    }
+    this.options.logger?.warn('控制面断开，保留 P2P 通道等待重连', {
+      graceMs: this.controlGraceMs,
+      peers: this.peers.size,
+    });
+    this.controlGraceTimer = setTimeout(() => {
+      this.controlGraceTimer = null;
+      if (this.disposed) return;
+      this.closeAll(reason);
+    }, this.controlGraceMs);
+    this.controlGraceTimer.unref?.();
+  }
+
+  /** 控制面恢复：取消宽限期，已建立的 Peer 继续使用 */
+  handleControlOpened(): void {
+    if (!this.controlGraceTimer) return;
+    clearTimeout(this.controlGraceTimer);
+    this.controlGraceTimer = null;
+    for (const entry of this.peers.values()) {
+      entry.lifecycle.clearFailure();
+      if (entry.lifecycle.current === 'degraded') entry.lifecycle.transition('connected');
+    }
+    this.options.logger?.info('控制面已恢复，保留现有 P2P 通道', { peers: this.peers.size });
+  }
+
   dispose(reason = 'manager disposed'): void {
     this.disposed = true;
+    if (this.controlGraceTimer) {
+      clearTimeout(this.controlGraceTimer);
+      this.controlGraceTimer = null;
+    }
     this.closeAll(reason);
   }
 
@@ -300,8 +471,21 @@ export class PeerManager {
     if (!payload.sessionId || !payload.description) return;
     const sessionId = payload.sessionId;
 
+    // 旧 generation 的 offer 说明对端已重建 Peer，本端旧实例必须保持原样：
+    // 直接接受会把当前正在传输的通道拆掉。
+    const existing = this.peers.get(sessionId);
+    const generation = payload.peerGeneration ?? 0;
+    if (existing && generation < existing.peerGeneration) {
+      this.options.logger?.debug?.('丢弃过期 offer', {
+        sessionId,
+        peerGeneration: generation,
+        currentGeneration: existing.peerGeneration,
+      });
+      return;
+    }
+
     // 重复 offer（如 restart 后的重新协商）先清理旧 peer
-    if (this.peers.has(sessionId)) {
+    if (existing) {
       this.closePeer(sessionId, 'new offer');
     }
     if (this.peers.size >= this.maxPeers) {
@@ -333,9 +517,17 @@ export class PeerManager {
       remoteSet: false,
       pendingCandidates: [],
       challenge: payload.challenge,
+      peerGeneration: payload.peerGeneration ?? 0,
+      lastSignalSeq: payload.signalSeq ?? 0,
+      outSignalSeq: 0,
+      lifecycle: new PeerLifecycle({
+        sessionId,
+        peerGeneration: payload.peerGeneration ?? 0,
+      }),
       path: null,
       disconnectTimer: null,
     };
+    entry.lifecycle.transition('negotiating');
     this.peers.set(sessionId, entry);
 
     pc.onLocalDescription((sdp, type) => {
@@ -364,6 +556,8 @@ export class PeerManager {
         sessionId,
         clientId: payload.clientId,
         signalId: randomUUID(),
+        peerGeneration: entry.peerGeneration,
+        signalSeq: nextSignalSeq(entry),
         description: { type: 'answer', sdp },
         ...(hostIdentity ? { hostIdentity } : {}),
         sentAt: Date.now(),
@@ -379,6 +573,8 @@ export class PeerManager {
         sessionId,
         clientId: payload.clientId,
         signalId: randomUUID(),
+        peerGeneration: entry.peerGeneration,
+        signalSeq: nextSignalSeq(entry),
         candidate: { candidate, sdpMid: mid || '0', sdpMLineIndex: Number(mid) || 0 },
         sentAt: Date.now(),
       });
@@ -403,6 +599,7 @@ export class PeerManager {
         return;
       }
       entry.dc = dc;
+      entry.lifecycle.setDataChannelState('open');
       this.options.logger?.info('RTC DataChannel 已建立', { sessionId, label: dc.getLabel() });
       this.options.onDataChannel?.(sessionId, dc);
     });
@@ -410,9 +607,11 @@ export class PeerManager {
     try {
       pc.setRemoteDescription(payload.description.sdp, 'offer');
       entry.remoteSet = true;
+      entry.lifecycle.transition('checking');
       this.flushCandidates(entry);
     } catch (err) {
       this.options.logger?.error('设置远端 offer 失败', err);
+      entry.lifecycle.fail('ICE_FAILED');
       this.closePeer(sessionId, 'setRemoteDescription failed');
     }
   }
@@ -420,6 +619,14 @@ export class PeerManager {
   private handleAnswer(payload: RtcSignalPayload): void {
     const entry = this.peers.get(payload.sessionId);
     if (!entry || !payload.description) return;
+    if (!acceptSignal(entry, payload)) {
+      this.options.logger?.debug?.('丢弃过期 answer', {
+        sessionId: entry.sessionId,
+        peerGeneration: payload.peerGeneration,
+        currentGeneration: entry.peerGeneration,
+      });
+      return;
+    }
     try {
       entry.pc.setRemoteDescription(payload.description.sdp, 'answer');
       entry.remoteSet = true;
@@ -436,6 +643,7 @@ export class PeerManager {
       // peer 已关闭/从未创建：迟到 candidate 直接丢弃
       return;
     }
+    if (!acceptSignal(entry, payload)) return;
     const candidate = {
       candidate: payload.candidate.candidate,
       mid: payload.candidate.sdpMid ?? '0',
@@ -469,19 +677,25 @@ export class PeerManager {
         clearTimeout(entry.disconnectTimer);
         entry.disconnectTimer = null;
       }
+      entry.lifecycle.transition('connected');
       this.updatePath(entry);
       return;
     }
 
     if (state === 'failed' || state === 'closed') {
+      entry.lifecycle.fail('ICE_FAILED');
       this.closePeer(entry.sessionId, `peer state ${state}`);
       return;
     }
 
-    if (state === 'disconnected' && !entry.disconnectTimer) {
+    if (state === 'disconnected') {
+      // 数据面已不稳定：状态先降级，宽限期内恢复仍可回到 connected
+      entry.lifecycle.transition('degraded');
+      if (entry.disconnectTimer) return;
       entry.disconnectTimer = setTimeout(() => {
         entry.disconnectTimer = null;
         if (this.peers.has(entry.sessionId) && entry.pc.state() !== 'connected') {
+          entry.lifecycle.fail('ICE_FAILED');
           this.closePeer(entry.sessionId, 'disconnected timeout');
         }
       }, this.disconnectedGraceMs);
@@ -500,6 +714,7 @@ export class PeerManager {
     const path: PeerPath = pair.local.type === 'relay' || pair.remote.type === 'relay'
       ? 'turn'
       : 'direct';
+    entry.lifecycle.setPath(path);
     if (entry.path === path) return;
     entry.path = path;
     this.options.logger?.info('RTC 连接路径已确定', {
@@ -522,12 +737,15 @@ export class PeerManager {
 
   private sendControl(sessionId: string, clientId: string | undefined, kind: 'close', reason: string): void {
     this.options.logger?.warn('发送 RTC 控制信令', { sessionId, kind, reason });
+    const entry = this.peers.get(sessionId);
     this.sendSignal({
       version: 1,
       kind,
       sessionId,
       clientId,
       signalId: randomUUID(),
+      peerGeneration: entry?.peerGeneration ?? 0,
+      signalSeq: entry ? nextSignalSeq(entry) : 0,
       sentAt: Date.now(),
     });
   }

@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   buildBrowserIceConfig,
   buildBrowserIceConfigFromApi,
+  classifyBrowserIceFailure,
   fetchBrowserIceConfig,
   hasTurnServer,
   isBrowserIceConfigUsable,
   parseStunUrls,
+  pickNextRegion,
 } from '../src/lib/peer/ice-config';
 
 function response(body: unknown, status = 200): Response {
@@ -123,5 +125,122 @@ describe('web ICE config', () => {
     } finally {
       delete process.env.NEXT_PUBLIC_RTC_TURN_REGION;
     }
+  });
+});
+
+describe('classifyBrowserIceFailure', () => {
+  it('returns null when TURN is present', () => {
+    expect(classifyBrowserIceFailure({
+      iceServers: [{ urls: 'turn:turn.example.test:3478', username: 'u', credential: 'c' }],
+    })).toBeNull();
+  });
+
+  it('reports RELAY_POLICY_NO_TURN for relay-only without TURN', () => {
+    expect(classifyBrowserIceFailure({
+      iceServers: [{ urls: 'stun:stun.example.test:3478' }],
+      iceTransportPolicy: 'relay',
+    })).toBe('RELAY_POLICY_NO_TURN');
+  });
+
+  it('reports TURN_UNAVAILABLE when nothing is configured', () => {
+    expect(classifyBrowserIceFailure({ iceServers: [] })).toBe('TURN_UNAVAILABLE');
+  });
+});
+
+describe('getBrowserIceConfigAsync rollout', () => {
+  it('reports p2pAllowed from the server response', async () => {
+    vi.resetModules();
+    const fetchMock = vi.fn(async () => response({
+      success: true,
+      data: {
+        iceServers: [],
+        expiresAt: 0,
+        policy: 'all',
+        turnEnabled: false,
+        ttlSeconds: 0,
+        p2pEnabled: false,
+      },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const mod = await import('../src/lib/peer/ice-config');
+      const result = await mod.getBrowserIceConfigAsync();
+      expect(result.p2pAllowed).toBe(false);
+      expect(result.config.iceServers).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it('treats a missing p2pEnabled field as allowed', async () => {
+    vi.resetModules();
+    const fetchMock = vi.fn(async () => response({
+      success: true,
+      data: {
+        iceServers: [],
+        expiresAt: 0,
+        policy: 'all',
+        turnEnabled: false,
+        ttlSeconds: 0,
+      },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const mod = await import('../src/lib/peer/ice-config');
+      const result = await mod.getBrowserIceConfigAsync();
+      expect(result.p2pAllowed).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+});
+
+describe('TURN region failover', () => {
+  it('picks the next region and wraps around', () => {
+    expect(pickNextRegion('cn', ['cn', 'us', 'eu'])).toBe('us');
+    expect(pickNextRegion('us', ['cn', 'us', 'eu'])).toBe('eu');
+    expect(pickNextRegion('eu', ['cn', 'us', 'eu'])).toBe('cn');
+  });
+
+  it('returns null when there is nothing to switch to', () => {
+    expect(pickNextRegion('cn', ['cn'])).toBeNull();
+    expect(pickNextRegion(null, [])).toBeNull();
+  });
+
+  it('starts from the first region when the current one is unknown', () => {
+    expect(pickNextRegion('ap', ['cn', 'us'])).toBe('cn');
+    expect(pickNextRegion(null, ['cn', 'us'])).toBe('cn');
+  });
+
+  it('reads region and availableRegions from the server response', async () => {
+    const fetchMock = vi.fn(async () => response({
+      success: true,
+      data: {
+        iceServers: [],
+        expiresAt: 0,
+        policy: 'all',
+        turnEnabled: false,
+        ttlSeconds: 0,
+        region: 'us',
+        availableRegions: ['cn', 'us'],
+      },
+    }));
+    const result = await fetchBrowserIceConfig('http://relay/api/v1', fetchMock as any);
+    expect(result.region).toBe('us');
+    expect(result.availableRegions).toEqual(['cn', 'us']);
+  });
+
+  it('requests the overridden region when one is passed', async () => {
+    const fetchMock = vi.fn(async () => response({
+      success: true,
+      data: { iceServers: [], expiresAt: 0, policy: 'all', turnEnabled: false, ttlSeconds: 0 },
+    }));
+    await fetchBrowserIceConfig('http://relay/api/v1', fetchMock as any, 'us');
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://relay/api/v1/network/ice-config?region=us',
+      expect.anything(),
+    );
   });
 });

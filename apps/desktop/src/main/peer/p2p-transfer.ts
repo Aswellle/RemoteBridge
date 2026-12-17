@@ -10,6 +10,8 @@
  * - DataChannel 按 session 复用，transport.close 不关闭底层通道。
  */
 import {
+  TransferSession,
+  TransferState,
   WSMessageType,
   decodeP2pFrame,
   encodeP2pFrame,
@@ -108,6 +110,8 @@ export class P2pTransferManager {
   private readonly uploadFinalizing = new Set<string>();
   private readonly lastProgressAt = new Map<string, number>();
   private disposed = false;
+  /** 控制面断开期间为 true：已有传输继续，新传输请求一律拒绝 */
+  private controlDegraded = false;
 
   constructor(options: P2pTransferManagerOptions) {
     this.options = options;
@@ -159,6 +163,16 @@ export class P2pTransferManager {
 
   handleStart(payload: CmdP2pTransferStartPayload): void {
     if (this.disposed) return;
+    if (this.controlDegraded) {
+      this.sendError(
+        payload.transferId,
+        'P2P_CONTROL_DEGRADED',
+        '控制面未恢复，暂不受理新的 P2P 传输',
+        payload.sessionId,
+        payload.clientId,
+      );
+      return;
+    }
     if (payload.mode === 'download') {
       void this.startDownload(payload);
     } else {
@@ -229,8 +243,35 @@ export class P2pTransferManager {
     });
   }
 
+  /**
+   * 控制面断开：进入降级状态，但保留已建立的 DataChannel。
+   *
+   * 已在传输中的下载/上传继续走数据面，不再接受新的 P2P 传输请求——
+   * 新传输需要控制消息授权，控制面不可用时也无从发起。宽限期由
+   * PeerManager 负责，到期关闭 PeerConnection 会自然触发 detachChannel。
+   */
+  handleControlClosed(reason = 'control connection closed'): void {
+    if (this.disposed) return;
+    this.controlDegraded = true;
+    this.options.logger?.warn('控制面断开，P2P 传输进入降级状态', {
+      reason,
+      channels: this.channels.size,
+      downloads: this.downloads.size,
+      uploads: this.uploads.size,
+    });
+  }
+
+  handleControlOpened(): void {
+    if (!this.controlDegraded) return;
+    this.controlDegraded = false;
+    this.options.logger?.info('控制面已恢复，P2P 传输恢复受理', {
+      channels: this.channels.size,
+    });
+  }
+
   dispose(reason = 'disposed'): void {
     this.disposed = true;
+    this.controlDegraded = false;
     for (const sessionId of [...this.channels.keys()]) {
       this.detachChannel(sessionId, reason);
     }
@@ -285,6 +326,18 @@ export class P2pTransferManager {
 
     const controller = new AbortController();
     this.downloads.set(transferId, { sessionId, clientId, controller });
+    // Host 侧同样走统一状态机：P2P 与后续 WSS 回退共用同一份状态与偏移记录，
+    // 便于两端日志与诊断对齐（客户端断开会由上层 CMD_P2P_UPLOAD_STOP 或
+    // CMD_CANCEL_TRANSFER 收尾）。
+    const session = new TransferSession({
+      transferId,
+      direction: 'download',
+      path: 'webrtc-direct',
+      totalBytes: opened.totalSize,
+      sessionId,
+      clientId,
+    });
+    session.transition(TransferState.ACCEPTED);
     this.sendControl({
       type: WSMessageType.RESP_P2P_TRANSFER_ACCEPTED,
       payload: {
@@ -300,10 +353,17 @@ export class P2pTransferManager {
     });
 
     try {
-      await this.streamDownload(payload, opened, channel.transport, controller.signal);
-    } catch (err: any) {
+      session.transition(TransferState.STREAMING);
+      await this.streamDownload(payload, opened, channel.transport, controller.signal, session);
       if (!controller.signal.aborted) {
+        session.transition(TransferState.COMPLETED);
+      }
+    } catch (err: any) {
+      if (controller.signal.aborted) {
+        session.transition(TransferState.CANCELLED);
+      } else {
         this.options.logger?.error('P2P 下载失败:', err);
+        session.transition(TransferState.FAILED, { errorCode: 'P2P_DOWNLOAD_FAILED' });
         this.sendError(transferId, 'P2P_DOWNLOAD_FAILED', err?.message || 'P2P 下载失败', sessionId, clientId);
       }
     } finally {
@@ -318,6 +378,7 @@ export class P2pTransferManager {
     opened: Extract<OpenDownloadResult, { ok: true }>,
     transport: WebRtcDataChannelTransport,
     signal: AbortSignal,
+    session?: TransferSession,
   ): Promise<void> {
     const { transferId, sessionId, clientId } = payload;
     const totalSize = opened.totalSize;
@@ -382,6 +443,11 @@ export class P2pTransferManager {
         };
         await transport.sendFrame(encodeP2pFrame(frame), signal);
         sentBytes = meta.sentBytes;
+        try {
+          session?.recordProgress(sentBytes);
+        } catch {
+          // 偏移校验失败不应中断正在进行的读取；由完成/失败分支统一收尾
+        }
         this.sendProgress(transferId, 'download', sentBytes, rangeLength, clientId, sessionId);
         return true;
       },

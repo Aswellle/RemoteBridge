@@ -9,6 +9,7 @@
  */
 import {
   BaseTransferTransport,
+  BufferedAmountGate,
   TransferTransportError,
   type TransferTransportInfo,
 } from '@remotebridge/shared';
@@ -35,11 +36,7 @@ export class RelayWsTransferTransport extends BaseTransferTransport {
   readonly info: TransferTransportInfo;
 
   private readonly client: RelayClient;
-  private readonly highWater: number;
-  private readonly pollMs: number;
-  private readonly timeoutMs: number;
-  private readonly now: () => number;
-  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly gate: BufferedAmountGate;
   private readonly unsubscribeClose: () => void;
 
   private readonly handleBinary = (data: Buffer): void => {
@@ -56,12 +53,15 @@ export class RelayWsTransferTransport extends BaseTransferTransport {
       ordered: true,
       reliable: true,
     };
-    this.highWater = options.highWater ?? DEFAULT_HIGH_WATER;
-    this.pollMs = options.pollMs ?? DEFAULT_POLL_MS;
-    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.now = options.now ?? Date.now;
-    this.sleep = options.sleep
-      ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    this.gate = new BufferedAmountGate({
+      getBufferedAmount: () => client.getBufferedAmount(),
+      highWater: options.highWater ?? DEFAULT_HIGH_WATER,
+      pollMs: options.pollMs ?? DEFAULT_POLL_MS,
+      timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      isOpen: () => this.isOpen(),
+      ...(options.now ? { now: options.now } : {}),
+      ...(options.sleep ? { sleep: options.sleep } : {}),
+    });
 
     client.onBinary(this.handleBinary);
     this.unsubscribeClose = client.onConnectionClose((error) => {
@@ -78,31 +78,8 @@ export class RelayWsTransferTransport extends BaseTransferTransport {
     return this.client.getBufferedAmount();
   }
 
-  async waitForCapacity(_requiredBytes: number, signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted) {
-      throw new TransferTransportError('aborted', '等待发送容量已中止');
-    }
-    const startedAt = this.now();
-
-    while (this.client.getBufferedAmount() > this.highWater) {
-      if (signal?.aborted) {
-        throw new TransferTransportError('aborted', '等待发送容量已中止');
-      }
-      if (!this.isOpen()) {
-        throw new TransferTransportError('closed', '控制连接已关闭');
-      }
-      if (this.now() - startedAt >= this.timeoutMs) {
-        throw new TransferTransportError('capacity-timeout', '发送缓冲区长时间未释放');
-      }
-      await this.sleep(this.pollMs);
-    }
-
-    if (signal?.aborted) {
-      throw new TransferTransportError('aborted', '等待发送容量已中止');
-    }
-    if (!this.isOpen()) {
-      throw new TransferTransportError('closed', '控制连接已关闭');
-    }
+  async waitForCapacity(requiredBytes: number, signal?: AbortSignal): Promise<void> {
+    await this.gate.waitForCapacity(requiredBytes, signal);
   }
 
   async sendFrame(frame: Uint8Array, signal?: AbortSignal): Promise<void> {
@@ -120,6 +97,7 @@ export class RelayWsTransferTransport extends BaseTransferTransport {
   }
 
   protected onCloseTransport(): void {
+    this.gate.dispose();
     this.client.offBinary(this.handleBinary);
     this.unsubscribeClose();
   }

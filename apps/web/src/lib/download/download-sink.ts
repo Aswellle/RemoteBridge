@@ -10,11 +10,12 @@
  * 浏览器抛 SecurityError/NotAllowedError，本模块自动退回 BlobSink。
  */
 import { logger } from '../logger';
+import type { StagingHandle } from './opfs-staging';
 
 export const BLOB_SINK_MAX_BYTES = 256 * 1024 * 1024;
 
 export interface DownloadSink {
-  readonly kind: 'file-system' | 'blob';
+  readonly kind: 'file-system' | 'blob' | 'opfs';
   readonly bytesWritten: number;
   write(chunk: Uint8Array): Promise<void>;
   /** 提交文件（关闭 write stream / 触发浏览器保存） */
@@ -123,11 +124,68 @@ class FileSystemDownloadSink implements DownloadSink {
   }
 }
 
+/**
+ * OPFS 暂存 Sink：数据写进 Origin Private File System，页面刷新不丢。
+ *
+ * 与 FileSystemSink 的区别是「写哪里」：这里写的是私有的中间文件，下载完成后
+ * 才由调用方拷到用户可见位置。因此它不需要用户激活，也不会因为用户没点
+ * 保存对话框而失败。
+ */
+class OpfsDownloadSink implements DownloadSink {
+  readonly kind = 'opfs' as const;
+  constructor(
+    private readonly staging: StagingHandle,
+    private readonly fileName: string,
+  ) {}
+
+  get bytesWritten(): number {
+    return this.staging.bytesWritten();
+  }
+
+  async write(chunk: Uint8Array): Promise<void> {
+    await this.staging.write(chunk);
+  }
+
+  /**
+   * 提交：把暂存内容交给浏览器保存，成功后删除暂存。
+   *
+   * 只有走到这里才认为文件「交付给用户」；中途失败时暂存保留，刷新后可
+   * 按 durable offset 继续，不会出现「下载完成但文件是半截」的情况。
+   */
+  async finish(): Promise<void> {
+    const chunks = await this.staging.readAll();
+    saveBlob(new Blob(chunks as BlobPart[]), this.fileName);
+    await this.staging.discard();
+  }
+
+  async abort(reason: string): Promise<void> {
+    void reason;
+    // 保留暂存以便刷新后按 durable offset 续传
+  }
+
+  async reset(): Promise<void> {
+    // 必须清空内容并把计数归零：只删记录会让后续 Range 带着旧偏移请求，
+    // 服务器返回的区间与本地内容错位，拼出损坏文件。
+    await this.staging.reset();
+  }
+
+  /** 读取暂存内容用于提交（finish 后调用） */
+  async readAll(): Promise<Uint8Array[]> {
+    return this.staging.readAll();
+  }
+
+  async discard(): Promise<void> {
+    await this.staging.discard();
+  }
+}
+
 export interface CreateDownloadSinkOptions {
   fileName: string;
   /** 是否尝试 File System Access；测试可关闭 */
   allowFileSystem?: boolean;
   blobLimit?: number;
+  /** 已打开的 OPFS 暂存；提供时优先于 File System Access */
+  opfsStaging?: StagingHandle;
 }
 
 export type DownloadSinkFactory = (
@@ -151,6 +209,8 @@ export async function createDownloadSink(
 async function defaultCreateDownloadSink(
   options: CreateDownloadSinkOptions,
 ): Promise<DownloadSink> {
+  if (options.opfsStaging) return new OpfsDownloadSink(options.opfsStaging, options.fileName);
+
   const picker = typeof window !== 'undefined'
     ? (window as unknown as WindowWithPicker).showSaveFilePicker
     : undefined;

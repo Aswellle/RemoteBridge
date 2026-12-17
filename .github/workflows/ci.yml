@@ -63,9 +63,15 @@ jobs:
       - name: Test web (with coverage)
         run: pnpm --filter @remotebridge/web test:coverage
 
-      # 打包冒烟：验证 bundle-relay.mjs 能把中继打成单文件（依赖 apps/server/dist），
-      # 避免本地中继嵌入安装包的问题只在 release 时暴露。
-      - name: Bundle relay (packaging smoke)
+      # relay-packaging-assert：默认桌面安装包不得包含 Relay server bundle。
+      - name: Assert desktop package excludes relay bundle
+        run: node apps/desktop/scripts/assert-package-excludes-relay.mjs
+
+      # Local Relay 单独 build 冒烟：验证 bundle-relay.mjs 仍能把中继打成单文件
+      #（依赖 apps/server/dist），输出到临时目录，不进入默认桌面产物。
+      - name: Bundle relay (optional Local Relay smoke)
+        env:
+          RB_RELAY_BUNDLE_OUT: ${{ runner.temp }}/relay-bundle
         run: pnpm --filter @remotebridge/desktop bundle:relay
 
       # 依赖审计放在最后：公告库更新导致 audit 失败时，构建、类型检查和

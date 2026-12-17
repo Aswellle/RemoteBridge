@@ -15,10 +15,18 @@ var spawnedEnv: Array<NodeJS.ProcessEnv> = [];
 var healthResponse: { kind: 'relay' | 'other' | 'refuse' | 'timeout' } = { kind: 'refuse' };
 var ipcHandlers = new Map<string, (...args: any[]) => any>();
 var sentStatuses: any[] = [];
+var runtimeAvailable = true;
+var isPackaged = false;
+var autoStartConfig = false;
+
+// 打包态 getEntryPath 读取 process.resourcesPath（Electron 注入；测试环境需自备）
+if (!(process as any).resourcesPath) {
+  Object.defineProperty(process, 'resourcesPath', { value: 'D:/resources', configurable: true });
+}
 
 vi.mock('electron', () => ({
   app: {
-    isPackaged: false,
+    get isPackaged() { return isPackaged; },
     getPath: () => 'D:/tmp/userdata',
     getAppPath: () => 'D:/AI/remotebridge/apps/desktop',
   },
@@ -46,8 +54,8 @@ vi.mock('child_process', () => ({
 }));
 
 vi.mock('fs', () => ({
-  default: { existsSync: () => true },
-  existsSync: () => true,
+  default: { existsSync: () => runtimeAvailable },
+  existsSync: () => runtimeAvailable,
 }));
 
 vi.mock('../src/main/logger', () => ({
@@ -60,7 +68,7 @@ vi.mock('../src/main/config/store', () => ({
     getLocalRelayJwtRefreshSecret: () => 'y'.repeat(60),
     getLocalRelayAllowedOrigins: () => '',
     getLocalRelayPort: () => 3002,
-    getLocalRelayAutoStart: () => false,
+    getLocalRelayAutoStart: () => autoStartConfig,
     setLocalRelayJwtSecret: vi.fn(),
     setLocalRelayJwtRefreshSecret: vi.fn(),
     setLocalRelayPort: vi.fn(),
@@ -103,13 +111,16 @@ vi.mock('http', () => {
   return { default: { get }, get };
 });
 
-import { startLocalRelay, getLocalRelayState, stopLocalRelay } from '../src/main/local-relay';
+import { startLocalRelay, getLocalRelayState, stopLocalRelay, registerLocalRelayHandlers } from '../src/main/local-relay';
 
 describe('startLocalRelay port probe', () => {
   beforeEach(() => {
     spawned = [];
     spawnedEnv = [];
     sentStatuses = [];
+    runtimeAvailable = true;
+    isPackaged = false;
+    autoStartConfig = false;
     stopLocalRelay();
   });
 
@@ -161,5 +172,36 @@ describe('startLocalRelay port probe', () => {
     expect(second.error).toContain('正在启动中');
     await first;
     expect(spawned.length).toBe(1);
+  });
+
+  it('reports the opt-in message in packaged builds without the relay runtime', async () => {
+    runtimeAvailable = false;
+    isPackaged = true;
+    healthResponse = { kind: 'refuse' };
+
+    const res = await startLocalRelay(3002);
+
+    expect(res.success).toBe(false);
+    expect(res.error).toContain('未内置本地 Relay');
+    expect(spawned).toEqual([]);
+  });
+
+  it('exposes runtime availability in state', () => {
+    runtimeAvailable = true;
+    expect(getLocalRelayState().available).toBe(true);
+    runtimeAvailable = false;
+    expect(getLocalRelayState().available).toBe(false);
+  });
+
+  it('skips auto-start without entering error state when runtime is missing', () => {
+    autoStartConfig = true;
+    runtimeAvailable = false;
+    healthResponse = { kind: 'refuse' };
+
+    registerLocalRelayHandlers(() => null);
+
+    expect(spawned).toEqual([]);
+    expect(getLocalRelayState().status).toBe('stopped');
+    expect(getLocalRelayState().error).toBe('');
   });
 });

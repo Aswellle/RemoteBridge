@@ -215,6 +215,8 @@ export function buildIceConfig(input: {
   policyOverride?: string | null;
   /** 请求的区域 id；未知区域回退默认区域 */
   region?: string | null;
+  /** 灰度结论；未传时不写 p2pEnabled，保持旧客户端行为 */
+  rollout?: { enabled: boolean; cohort: string | null };
   now?: number;
 }): IceConfigResult {
   const options = input.options ?? getIceConfigOptions();
@@ -256,7 +258,18 @@ export function buildIceConfig(input: {
     };
   }
 
-  const regionField = resolved.region ? { region: resolved.region } : {};
+  const regions = options.turnRegions ?? [];
+  const regionField = {
+    ...(resolved.region ? { region: resolved.region } : {}),
+    // 只在真正配置了多区域时下发：客户端据此决定能否切换区域重试
+    ...(regions.length > 1 ? { availableRegions: regions.map((region) => region.id) } : {}),
+  };
+  const rolloutField = input.rollout
+    ? {
+      p2pEnabled: input.rollout.enabled,
+      ...(input.rollout.cohort ? { cohort: input.rollout.cohort } : {}),
+    }
+    : {};
 
   if (turnReady && turnUrls.length > 0) {
     const expiresAt = now + options.ttlSeconds * 1000;
@@ -276,6 +289,7 @@ export function buildIceConfig(input: {
         turnEnabled: true,
         ttlSeconds: options.ttlSeconds,
         ...regionField,
+        ...rolloutField,
       },
     };
   }
@@ -289,6 +303,7 @@ export function buildIceConfig(input: {
       turnEnabled: false,
       ttlSeconds: 0,
       ...regionField,
+      ...rolloutField,
     },
   };
 }

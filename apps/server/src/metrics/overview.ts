@@ -10,7 +10,7 @@ import { db } from '../db/client';
 import { sessions } from '../db/schema';
 import { forEachClient, forEachHost } from '../ws/connection-registry';
 import { transferRegistry } from '../ws/transfer-registry';
-import { getRtcMetrics, type RtcMetricsSnapshot } from '../rtc/metrics';
+import { getRtcMetrics, getRtcTelemetrySnapshot, type RtcMetricsSnapshot, type RtcTelemetrySnapshot } from '../rtc/metrics';
 import { CONNECTION_LIMITS } from '../ws/connection-limits';
 import { WS_MESSAGE_BURST, WS_MESSAGE_RATE_PER_MIN } from '../ws/message-rate-limit';
 import { getTurnQuotaLimits } from '../rtc/credential-quota';
@@ -44,6 +44,8 @@ export interface MetricsOverview {
     active: number;
   };
   rtc: RtcMetricsSnapshot;
+  /** 阶段 1：遥测聚合（逐路径、样本数、均值）。 */
+  telemetry: RtcTelemetrySnapshot;
   limits: MetricsOverviewLimits;
 }
 
@@ -87,6 +89,7 @@ export async function buildMetricsOverview(
     sessions: { active: activeSessions },
     transfers: { active: transferRegistry.activeCount() },
     rtc: getRtcMetrics(),
+    telemetry: getRtcTelemetrySnapshot(),
     limits: {
       maxConnectionsPerIp: CONNECTION_LIMITS.maxPerIp,
       maxConnectionsTotal: CONNECTION_LIMITS.maxTotal,

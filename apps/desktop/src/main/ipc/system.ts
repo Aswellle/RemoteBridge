@@ -5,12 +5,15 @@
  * / system:icon（应用图标 base64）/ shell:open-external（外部浏览器打开链接）
  * / shell:open-path（在系统文件管理器中打开目录）
  */
-import { ipcMain, app, shell, nativeImage } from 'electron';
+import { ipcMain, app, shell, nativeImage, clipboard } from 'electron';
 import os from 'os';
 import fs from 'fs';
 import path from 'path';
 import config, { getDefaultUploadPaths } from '../config/store';
 import log from '../logger';
+import { getRelayClient } from '../ws-client/client';
+import { getLocalRelayState } from '../local-relay';
+import { buildDiagnosticSummary, getRecentDesktopTelemetry } from '../diagnostics';
 
 let cachedIconDataUrl: string | null = null;
 
@@ -69,6 +72,31 @@ export function registerSystemHandlers(): void {
 
   // 获取应用图标（base64 data URL）：读取一次后缓存，重复调用零成本
   ipcMain.handle('system:icon', () => readAppIcon());
+
+  // 复制脱敏诊断摘要：只包含版本、连接状态、关联 ID 与脱敏遥测样本，
+  // 不输出 token/Cookie/密钥/文件路径/文件名/SDP/原始 candidate。
+  ipcMain.handle('system:copy-diagnostics', () => {
+    try {
+      const client = getRelayClient();
+      const localRelay = getLocalRelayState();
+      const summary = buildDiagnosticSummary({
+        appVersion: app.getVersion(),
+        electronVersion: process.versions.electron,
+        nodeVersion: process.versions.node,
+        platform: process.platform,
+        arch: process.arch,
+        relayConnected: !!client?.isConnected(),
+        hostId: config.getHostId(),
+        localRelay: { status: localRelay.status, port: localRelay.port },
+        samples: getRecentDesktopTelemetry(),
+      });
+      clipboard.writeText(summary);
+      return { success: true, summary };
+    } catch (err: any) {
+      log.warn('复制诊断摘要失败:', err?.message ?? err);
+      return { success: false, error: '复制诊断摘要失败' };
+    }
+  });
 
   // 在系统浏览器中打开外部链接
   // 渲染层不可信（Electron 威胁模型）：openExternal 会以默认处理程序执行任意

@@ -99,15 +99,9 @@ jobs:
       - name: Build shared package
         run: pnpm --filter @remotebridge/shared build
 
-      # better-sqlite3 v13 ships N-API prebuilds; no Electron rebuild or .cache copy is needed.
-      # 构建 Relay 服务器（bundle-relay.mjs 需要 apps/server/dist/）
-      - name: Build relay server
-        run: pnpm --filter @remotebridge/server build
-
-      # 将 Relay 打包成单文件嵌入桌面端安装包
-      - name: Bundle relay for desktop
-        working-directory: apps/desktop
-        run: node scripts/bundle-relay.mjs
+      # relay-packaging-assert：默认桌面安装包不包含 Relay server bundle
+      - name: Assert desktop package excludes relay bundle
+        run: node apps/desktop/scripts/assert-package-excludes-relay.mjs
 
       # electron-vite build 生成 dist/main、dist/preload、dist/renderer
       - name: Build Vite bundles
@@ -122,6 +116,9 @@ jobs:
           # 跳过代码签名：空字符串的 WIN_CSC_LINK / CSC_LINK 会被误认为路径报错，
           # 需要签名时在 Settings → Secrets 配置后再添加回此处。
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Assert packaged artifact excludes relay bundle
+        run: node apps/desktop/scripts/assert-package-excludes-relay.mjs --artifacts apps/desktop/release
 
       - name: Generate SHA-256 checksums
         working-directory: apps/desktop

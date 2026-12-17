@@ -97,3 +97,72 @@ describe('download sink', () => {
     expect(writable.close).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('OPFS download sink', () => {
+  function stagingHandle() {
+    let bytes = 0;
+    const chunks: Uint8Array[] = [];
+    let discarded = false;
+    return {
+      handle: {
+        record: {
+          downloadId: 'dl-1',
+          fileName: 'a.bin',
+          totalBytes: 10,
+          bytesWritten: 0,
+          updatedAt: 0,
+        },
+        async write(chunk: Uint8Array) {
+          chunks.push(chunk);
+          bytes += chunk.byteLength;
+          return bytes;
+        },
+        bytesWritten: () => bytes,
+        async readAll() { return chunks; },
+        async reset() { bytes = 0; chunks.length = 0; },
+        async discard() { discarded = true; },
+      },
+      state: () => ({ bytes, chunks, discarded }),
+    };
+  }
+
+  it('writes into the staging handle and reports its byte count', async () => {
+    const { handle, state } = stagingHandle();
+    const sink = await createDownloadSink({ fileName: 'a.bin', opfsStaging: handle });
+    expect(sink.kind).toBe('opfs');
+    await sink.write(new Uint8Array([1, 2, 3]));
+    expect(sink.bytesWritten).toBe(3);
+    expect(state().bytes).toBe(3);
+  });
+
+  it('keeps staging on abort so a refresh can resume', async () => {
+    const { handle, state } = stagingHandle();
+    const sink = await createDownloadSink({ fileName: 'a.bin', opfsStaging: handle });
+    await sink.write(new Uint8Array([1]));
+    await sink.abort('cancelled');
+    expect(state().discarded).toBe(false);
+  });
+
+  it('clears staged content and the byte count on reset', async () => {
+    const { handle, state } = stagingHandle();
+    const sink = await createDownloadSink({ fileName: 'a.bin', opfsStaging: handle });
+    await sink.write(new Uint8Array([1, 2]));
+    expect(sink.bytesWritten).toBe(2);
+
+    await sink.reset();
+    // 计数必须归零，否则后续 Range 会带着旧偏移请求
+    expect(sink.bytesWritten).toBe(0);
+    expect(state().bytes).toBe(0);
+    expect(state().discarded).toBe(false);
+  });
+
+  it('delivers the staged content and discards it on finish', async () => {
+    const { handle, state } = stagingHandle();
+    const sink = await createDownloadSink({ fileName: 'a.bin', opfsStaging: handle });
+    await sink.write(new Uint8Array([7, 8]));
+    await sink.finish();
+    expect(handle.bytesWritten()).toBe(2);
+    // 只有交付成功才删除暂存，避免出现「完成但文件是半截」
+    expect(state().discarded).toBe(true);
+  });
+});

@@ -12,6 +12,7 @@ import {
   type RtcSignalPayload,
   type SessionRevokedPayload,
 } from '@remotebridge/shared';
+import { recordDesktopTelemetry } from '../diagnostics';
 import { config } from '../config/store';
 import { getRelayClient } from '../ws-client/client';
 import log from '../logger';
@@ -28,6 +29,7 @@ import {
 } from '../ws-client/handlers';
 import { isIceConfigUsable, type RtcIceConfig } from './ice-config';
 import {
+  isHostP2pEnabled,
   resolveHostIceConfig,
   startHostIceRefresh,
   stopHostIceRefresh,
@@ -94,6 +96,10 @@ async function initializePeerManager(generation: number): Promise<void> {
     // 优先使用 Server 下发的短时 TURN 凭证；失败时退回本地 STUN-only。
     const iceConfig = await resolveHostIceConfig();
     if (generation !== setupGeneration) return;
+    if (!isHostP2pEnabled()) {
+      log.info('服务端灰度未启用 P2P，Host 保持 Legacy WSS');
+      return;
+    }
     if (!isIceConfigUsable(iceConfig)) {
       log.error('ICE 配置不可用（relay-only 但无 TURN），RTC 关闭，继续使用 Legacy WSS');
       return;
@@ -128,6 +134,14 @@ async function initializePeerManager(generation: number): Promise<void> {
         const timer = setTimeout(() => {
           const diag = current.getDiagnostics(sessionId);
           if (!diag) return;
+          // 建连耗时与路径一起上报：Direct 与 TURN 的协商开销要能比较
+          const negotiationMs = current.getPeerState(sessionId)?.negotiationMs;
+          recordDesktopTelemetry({
+            path: diag.path === 'turn' ? 'turn' : diag.path === 'direct' ? 'direct' : 'failed',
+            correlation: { sessionId },
+            ...(diag.rttMs !== undefined ? { rttMs: diag.rttMs } : {}),
+            ...(negotiationMs !== undefined ? { handshakeMs: negotiationMs } : {}),
+          });
           client.send({
             type: WSMessageType.RTC_STATS,
             payload: {
@@ -140,6 +154,7 @@ async function initializePeerManager(generation: number): Promise<void> {
               ...(diag.rttMs !== undefined ? { rttMs: diag.rttMs } : {}),
               ...(diag.bytesSent !== undefined ? { bytesSent: diag.bytesSent } : {}),
               ...(diag.bytesReceived !== undefined ? { bytesReceived: diag.bytesReceived } : {}),
+              ...(negotiationMs !== undefined ? { handshakeMs: negotiationMs } : {}),
             },
             sessionId,
           });
@@ -164,9 +179,15 @@ async function initializePeerManager(generation: number): Promise<void> {
       current.closePeer(payload.sessionId, 'session revoked');
       p2p.detachChannel(payload.sessionId, 'session revoked');
     });
+    // 控制面断开时先保留 P2P 通道：DataChannel 是独立链路，短暂抖动不应
+    // 打断正在传输的文件。宽限期结束仍未恢复才清理。
     client.onConnectionClose(() => {
-      current.closeAll('control connection closed');
-      p2p.dispose('control connection closed');
+      current.handleControlClosed('control connection closed');
+      p2p.handleControlClosed('control connection closed');
+    });
+    client.onConnectionOpen(() => {
+      current.handleControlOpened();
+      p2p.handleControlOpened();
     });
 
     manager = current;
@@ -178,6 +199,13 @@ async function initializePeerManager(generation: number): Promise<void> {
       if (!isIceConfigUsable(next)) {
         log.warn('刷新后的 ICE 配置不可用，关闭现有 PeerConnection');
         current.closeAll('ice config unusable');
+        return;
+      }
+      // 凭证轮换后旧 Peer 仍持有过期凭证：主动重建一次，避免下一次重启
+      // 或新 offer 用失效凭证协商。
+      if (current.size > 0) {
+        log.info('ICE 凭证已刷新，重建现有 Peer 以应用新凭证', { peers: current.size });
+        current.restartAll('ice config refreshed');
       }
     });
     log.info('RTC PeerManager 已启用', {
