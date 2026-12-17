@@ -163,6 +163,13 @@ export class WebSocketManager {
               clientId: getOrCreateClientId(),
               hostId: this.store.getState().hostInfo?.hostId,
               iceConfig,
+              // TURN 凭证短时有效：重建 Peer 前强制刷新，避免拿过期凭证重连
+              refreshIceConfig: async () => {
+                const next = await getBrowserIceConfigAsync(true);
+                return next.p2pAllowed && isBrowserIceConfigUsable(next.config)
+                  ? next.config
+                  : null;
+              },
               sendSignal: (payload) => {
                 this.send({ type: WSMessageType.RTC_SIGNAL, payload, sessionId });
               },

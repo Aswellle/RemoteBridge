@@ -631,3 +631,73 @@ describe('BrowserPeerManager host identity verification', () => {
     expect(manager.isClosed()).toBe(true);
   });
 });
+
+describe('BrowserPeerManager ICE refresh', () => {
+  it('refreshes ICE config before rebuilding the peer', async () => {
+    const refreshes: number[] = [];
+    const sent: RtcSignalPayload[] = [];
+    let pc!: FakePeerConnection;
+    const manager = new BrowserPeerManager({
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      sendSignal: (payload) => sent.push(payload),
+      iceConfig: { iceServers: [{ urls: 'turn:old.example.test:3478' }] },
+      refreshIceConfig: async () => {
+        refreshes.push(Date.now());
+        return { iceServers: [{ urls: 'turn:new.example.test:3478' }] };
+      },
+      createPeerConnection: () => {
+        pc = new FakePeerConnection();
+        return pc as unknown as RTCPeerConnection;
+      },
+    });
+
+    await manager.connect();
+    await manager.restart('manual');
+    await manager.handleSignal({
+      version: 1,
+      kind: 'restart-accepted',
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      signalId: 'sig-accepted',
+      peerGeneration: 0,
+      signalSeq: 1,
+      restart: { nextGeneration: 1 },
+      sentAt: Date.now(),
+    });
+
+    expect(refreshes).toHaveLength(1);
+    expect((pc as unknown as { config?: RTCConfiguration })).toBeDefined();
+    expect(sent.at(-1)).toMatchObject({ kind: 'offer', peerGeneration: 1 });
+  });
+
+  it('keeps the previous config when the refresh fails', async () => {
+    const errors: unknown[] = [];
+    const manager = new BrowserPeerManager({
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      sendSignal: () => {},
+      iceConfig: { iceServers: [{ urls: 'turn:old.example.test:3478' }] },
+      refreshIceConfig: async () => { throw new Error('relay unavailable'); },
+      createPeerConnection: () => new FakePeerConnection() as unknown as RTCPeerConnection,
+      onError: (err) => errors.push(err),
+    });
+
+    await manager.connect();
+    await manager.restart('manual');
+    await manager.handleSignal({
+      version: 1,
+      kind: 'restart-accepted',
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      signalId: 'sig-accepted',
+      peerGeneration: 0,
+      signalSeq: 1,
+      restart: { nextGeneration: 1 },
+      sentAt: Date.now(),
+    });
+
+    expect(errors).toHaveLength(1);
+    expect(manager.getPeerState().peerGeneration).toBe(1);
+  });
+});

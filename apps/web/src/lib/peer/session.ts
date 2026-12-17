@@ -17,6 +17,8 @@ export interface WebPeerSessionOptions {
   sendSignal: (payload: RtcSignalPayload) => void;
   sendControl: (message: Partial<WSMessage>) => boolean;
   iceConfig?: BrowserIceConfig;
+  /** 重建 Peer 前重新拉取 ICE 配置（TURN 凭证到期/切换区域） */
+  refreshIceConfig?: () => Promise<BrowserIceConfig | null>;
   onPathChange?: (path: PeerPath) => void;
   onError?: (err: unknown) => void;
   /** 连接路径/候选统计上报（Relay 聚合，不转发） */
@@ -39,6 +41,7 @@ export class WebPeerSession {
       hostId: options.hostId,
       sendSignal: options.sendSignal,
       iceConfig: options.iceConfig,
+      refreshIceConfig: options.refreshIceConfig,
       onPathChange: (path) => {
         options.onPathChange?.(path);
         this.reportDiagnostics();

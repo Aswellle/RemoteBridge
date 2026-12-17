@@ -65,6 +65,11 @@ export interface BrowserPeerManagerOptions {
   storage?: Storage;
   sendSignal: (payload: RtcSignalPayload) => void;
   iceConfig?: BrowserIceConfig;
+  /**
+   * 重新拉取 ICE 配置（TURN 凭证到期、切换区域时使用）。
+   * 未提供时凭证过期只能等下次会话，调用方应尽量注入。
+   */
+  refreshIceConfig?: () => Promise<BrowserIceConfig | null>;
   createPeerConnection?: PeerConnectionFactory;
   dataChannelLabel?: string;
   onDataChannel?: (dc: RTCDataChannel) => void;
@@ -486,6 +491,8 @@ export class BrowserPeerManager {
     this.lifecycle.adoptGeneration(generation);
     this.lifecycle.setPath(null);
     this.lifecycle.setDataChannelState('none');
+    // TURN 凭证是短时的：重建时重新拉一次，避免用过期凭证重新协商
+    await this.refreshIceConfigIfNeeded();
     try {
       this.dc?.close();
     } catch {
@@ -499,6 +506,22 @@ export class BrowserPeerManager {
     }
     this.pc = null;
     await this.connect();
+  }
+
+  /**
+   * 重新拉取 ICE 配置；失败时保留原配置。
+   *
+   * 凭证过期是预期事件（TTL 默认 10 分钟），重建时若不刷新，新 Peer 会带着
+   * 失效凭证去连 TURN，表现为「重启后依然连不上」。
+   */
+  private async refreshIceConfigIfNeeded(): Promise<void> {
+    if (!this.options.refreshIceConfig) return;
+    try {
+      const next = await this.options.refreshIceConfig();
+      if (next) this.options.iceConfig = next;
+    } catch (err) {
+      this.options.onError?.(err);
+    }
   }
 
   private attachPeer(pc: RTCPeerConnection): void {
