@@ -9,7 +9,11 @@
  * 路径分配、冲突策略、hash、quota、resume sidecar 仍由调用方（handlers.ts）
  * 负责，本模块只处理字节写入与流生命周期。
  */
+import { fdatasync } from 'node:fs';
+import { promisify } from 'node:util';
 import type { WriteStream } from 'node:fs';
+
+const fdatasyncAsync = promisify(fdatasync);
 
 const DRAIN_TIMEOUT_MS = 5000;
 const CLOSE_TIMEOUT_MS = 30_000;
@@ -93,6 +97,54 @@ export async function writeChunkToStream(
     };
 
     stream.once('drain', onDrain);
+    stream.once('error', onError);
+    stream.once('close', onClose);
+  });
+}
+
+/**
+ * 把已写入内核缓冲的数据刷到磁盘（fdatasync）。
+ * 只有 fdatasync 成功之后，对应字节才可以写进 Transfer Journal 的
+ * durableOffset —— 断电恢复只信任这个值。
+ */
+export async function syncWriteStream(stream: WriteStream): Promise<void> {
+  if (!stream || stream.destroyed) {
+    throw new UploadWriteError('WRITE_STREAM_CLOSED', '上传写入流不可用');
+  }
+  const fd = await resolveStreamFd(stream);
+  try {
+    await fdatasyncAsync(fd);
+  } catch (err) {
+    throw new UploadWriteError(
+      'WRITE_STREAM_ERROR',
+      '同步上传写入流失败: ' + (err as Error).message,
+      { cause: err },
+    );
+  }
+}
+
+function resolveStreamFd(stream: WriteStream): Promise<number> {
+  const fd = (stream as WriteStream & { fd?: number }).fd;
+  if (typeof fd === 'number') return Promise.resolve(fd);
+  return new Promise<number>((resolve, reject) => {
+    const onOpen = (handle: number) => {
+      cleanup();
+      resolve(handle);
+    };
+    const onError = (err: Error) => {
+      cleanup();
+      reject(new UploadWriteError('WRITE_STREAM_ERROR', '打开上传写入流失败: ' + err.message, { cause: err }));
+    };
+    const onClose = () => {
+      cleanup();
+      reject(new UploadWriteError('WRITE_STREAM_CLOSED', '上传写入流已关闭'));
+    };
+    const cleanup = () => {
+      stream.removeListener('open', onOpen);
+      stream.removeListener('error', onError);
+      stream.removeListener('close', onClose);
+    };
+    stream.once('open', onOpen);
     stream.once('error', onError);
     stream.once('close', onClose);
   });

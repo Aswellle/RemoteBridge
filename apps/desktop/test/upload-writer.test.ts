@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   UploadWriteError,
   closeWriteStream,
+  syncWriteStream,
   uploadWriteErrorCode,
   writeChunkToStream,
 } from '../src/main/transfer/upload-writer';
@@ -107,6 +108,22 @@ describe('upload-writer', () => {
     await waitForClose(stream);
 
     await expect(closeWriteStream(stream)).resolves.toBeUndefined();
+  });
+
+  it('flushes written bytes with syncWriteStream', async () => {
+    const target = tempFile();
+    const stream = fs.createWriteStream(target, { flags: 'wx', mode: 0o600 });
+    await writeChunkToStream(stream, Buffer.from([7, 7]));
+    await syncWriteStream(stream);
+    await closeWriteStream(stream);
+    expect(Array.from(fs.readFileSync(target))).toEqual([7, 7]);
+  });
+
+  it('rejects syncing a destroyed stream', async () => {
+    const stream = fs.createWriteStream(tempFile(), { flags: 'wx', mode: 0o600 });
+    stream.destroy();
+    await waitForClose(stream);
+    await expect(syncWriteStream(stream)).rejects.toMatchObject({ code: 'WRITE_STREAM_CLOSED' });
   });
 
   it('classifies write errors for callers', () => {
