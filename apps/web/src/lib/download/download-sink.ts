@@ -164,7 +164,9 @@ class OpfsDownloadSink implements DownloadSink {
   }
 
   async reset(): Promise<void> {
-    await this.staging.discard();
+    // 必须清空内容并把计数归零：只删记录会让后续 Range 带着旧偏移请求，
+    // 服务器返回的区间与本地内容错位，拼出损坏文件。
+    await this.staging.reset();
   }
 
   /** 读取暂存内容用于提交（finish 后调用） */

@@ -46,6 +46,14 @@ export interface StagingHandle {
   /** 读取全部暂存内容（仅用于提交到最终目标） */
   readAll(): Promise<Uint8Array[]>;
   bytesWritten(): number;
+  /**
+   * 丢弃已有内容并把计数归零（文件身份变化时使用）。
+   *
+   * 与 discard 的区别：discard 删除暂存后 handle 不可再用，reset 让同一个
+   * handle 从 0 继续写。若只删记录不清计数，后续 Range 请求会带着旧偏移，
+   * 服务器返回的区间与本地内容错位。
+   */
+  reset(): Promise<void>;
   /** 提交成功后删除暂存 */
   discard(): Promise<void>;
 }
@@ -188,6 +196,16 @@ export async function openStaging(
         if (value && value.byteLength > 0) chunks.push(value);
       }
       return chunks;
+    },
+    async reset(): Promise<void> {
+      await writable.truncate(0);
+      await writable.seek(0);
+      bytes = 0;
+      persistedBytes = 0;
+      persistedAt = now();
+      record.bytesWritten = 0;
+      record.updatedAt = persistedAt;
+      await env.store.put(record);
     },
     async discard(): Promise<void> {
       await discardStaging(env, downloadId);

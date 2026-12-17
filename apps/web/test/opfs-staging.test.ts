@@ -220,3 +220,20 @@ describe('OPFS download staging', () => {
     expect(isStagingExpired(record, 1001 + STAGING_TTL_MS)).toBe(true);
   });
 });
+
+describe('OPFS staging reset', () => {
+  it('clears content and byte count so the same handle restarts at zero', async () => {
+    const e = env();
+    const staging = await openStaging(e, 'dl-1', identity);
+    await staging.write(new Uint8Array([1, 2, 3, 4]));
+    expect(staging.bytesWritten()).toBe(4);
+
+    await staging.reset();
+    expect(staging.bytesWritten()).toBe(0);
+    expect(await e.store.get('dl-1')).toMatchObject({ bytesWritten: 0 });
+
+    await staging.write(new Uint8Array([9]));
+    const chunks = await staging.readAll();
+    expect(Array.from(chunks[0])).toEqual([9]);
+  });
+});

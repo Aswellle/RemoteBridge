@@ -119,6 +119,7 @@ describe('OPFS download sink', () => {
         },
         bytesWritten: () => bytes,
         async readAll() { return chunks; },
+        async reset() { bytes = 0; chunks.length = 0; },
         async discard() { discarded = true; },
       },
       state: () => ({ bytes, chunks, discarded }),
@@ -142,12 +143,17 @@ describe('OPFS download sink', () => {
     expect(state().discarded).toBe(false);
   });
 
-  it('discards staging on reset', async () => {
+  it('clears staged content and the byte count on reset', async () => {
     const { handle, state } = stagingHandle();
     const sink = await createDownloadSink({ fileName: 'a.bin', opfsStaging: handle });
-    await sink.write(new Uint8Array([1]));
+    await sink.write(new Uint8Array([1, 2]));
+    expect(sink.bytesWritten).toBe(2);
+
     await sink.reset();
-    expect(state().discarded).toBe(true);
+    // 计数必须归零，否则后续 Range 会带着旧偏移请求
+    expect(sink.bytesWritten).toBe(0);
+    expect(state().bytes).toBe(0);
+    expect(state().discarded).toBe(false);
   });
 
   it('delivers the staged content and discards it on finish', async () => {
