@@ -49,6 +49,13 @@ export interface PeerSessionSnapshot {
   lastStateAt: number;
   lastFailureCode?: PeerFailureCode;
   restartAttempts: number;
+  /**
+   * 从开始协商到 connected 的耗时（毫秒）。
+   *
+   * 验收要求「连接建立时间」可测：两端都按这个字段上报，才能比较 Direct 与
+   * TURN 的建立开销，也才能在灰度中判断是否退化。未连接过时为 undefined。
+   */
+  negotiationMs?: number;
 }
 
 const ALLOWED_TRANSITIONS: Record<PeerLifecycleState, readonly PeerLifecycleState[]> = {
@@ -91,6 +98,9 @@ export class PeerLifecycle {
   private lastStateAt: number;
   private lastFailureCode: PeerFailureCode | undefined;
   private restartAttempts = 0;
+  /** 本轮协商的起点（进入 negotiating/restarting 时重置） */
+  private negotiationStartedAt: number | null = null;
+  private negotiationMs: number | undefined;
   private readonly clock: () => number;
 
   constructor(init: PeerLifecycleInit, clock?: () => number) {
@@ -111,9 +121,21 @@ export class PeerLifecycle {
   transition(next: PeerLifecycleState): boolean {
     if (next === this.state) return true;
     if (!canTransitionPeerState(this.state, next)) return false;
+    const now = this.clock();
+    if (next === 'negotiating' || next === 'restarting') {
+      // 新一轮协商开始：重置计时，避免沿用上一轮的耗时
+      this.negotiationStartedAt = now;
+      this.negotiationMs = undefined;
+    }
+    if (next === 'connected') {
+      this.lastFailureCode = undefined;
+      if (this.negotiationStartedAt !== null) {
+        this.negotiationMs = Math.max(0, now - this.negotiationStartedAt);
+        this.negotiationStartedAt = null;
+      }
+    }
     this.state = next;
-    this.lastStateAt = this.clock();
-    if (next === 'connected') this.lastFailureCode = undefined;
+    this.lastStateAt = now;
     return true;
   }
 
@@ -148,8 +170,7 @@ export class PeerLifecycle {
     this.restartAttempts += 1;
     this.selectedPath = null;
     this.dataChannelState = 'none';
-    this.state = 'restarting';
-    this.lastStateAt = this.clock();
+    this.enterRestarting();
     return this.generation;
   }
 
@@ -161,8 +182,16 @@ export class PeerLifecycle {
     this.restartAttempts += 1;
     this.selectedPath = null;
     this.dataChannelState = 'none';
+    this.enterRestarting();
+  }
+
+  private enterRestarting(): void {
+    const now = this.clock();
     this.state = 'restarting';
-    this.lastStateAt = this.clock();
+    this.lastStateAt = now;
+    // 重启也是一轮协商：连接耗时从这里重新计时
+    this.negotiationStartedAt = now;
+    this.negotiationMs = undefined;
   }
 
   /** 对端已建立新一代：同步代数但不计为本端重启 */
@@ -185,6 +214,7 @@ export class PeerLifecycle {
       lastStateAt: this.lastStateAt,
       ...(this.lastFailureCode ? { lastFailureCode: this.lastFailureCode } : {}),
       restartAttempts: this.restartAttempts,
+      ...(this.negotiationMs !== undefined ? { negotiationMs: this.negotiationMs } : {}),
     };
   }
 }

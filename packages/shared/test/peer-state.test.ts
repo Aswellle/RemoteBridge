@@ -192,3 +192,50 @@ describe('PeerLifecycle.markRestarting', () => {
     expect(peer.snapshot().restartAttempts).toBe(2);
   });
 });
+
+describe('PeerLifecycle negotiation timing', () => {
+  it('measures the time from negotiating to connected', () => {
+    const { peer, advance } = lifecycle();
+    peer.transition('negotiating');
+    advance(1200);
+    peer.transition('checking');
+    advance(300);
+    peer.transition('connected');
+    expect(peer.snapshot().negotiationMs).toBe(1500);
+  });
+
+  it('has no timing before the first connection', () => {
+    const { peer } = lifecycle();
+    peer.transition('negotiating');
+    expect(peer.snapshot().negotiationMs).toBeUndefined();
+  });
+
+  it('restarts the measurement on each new negotiation', () => {
+    const { peer, advance } = lifecycle();
+    peer.transition('negotiating');
+    advance(500);
+    peer.transition('connected');
+    expect(peer.snapshot().negotiationMs).toBe(500);
+
+    advance(5000);
+    peer.markRestarting();
+    expect(peer.snapshot().negotiationMs).toBeUndefined();
+
+    peer.transition('negotiating');
+    advance(200);
+    peer.transition('connected');
+    expect(peer.snapshot().negotiationMs).toBe(200);
+  });
+
+  it('keeps the last measurement across a degraded period', () => {
+    const { peer, advance } = lifecycle();
+    peer.transition('negotiating');
+    advance(400);
+    peer.transition('connected');
+    advance(1000);
+    peer.transition('degraded');
+    expect(peer.snapshot().negotiationMs).toBe(400);
+    peer.transition('connected');
+    expect(peer.snapshot().negotiationMs).toBe(400);
+  });
+});
