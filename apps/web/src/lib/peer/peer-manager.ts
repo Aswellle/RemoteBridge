@@ -108,6 +108,12 @@ export class BrowserPeerManager {
   private closed = false;
   /** 当前 offer 的随机挑战；Host 在 answer 的 hostIdentity 中签名它 */
   private challenge: string | null = null;
+  /** 当前 Peer 实例的代数，每次重建递增；旧代 signaling 一律丢弃 */
+  private peerGeneration = 0;
+  /** 同代内已接受的对端信令序号 */
+  private lastSignalSeq = 0;
+  /** 本端发出的信令序号，同代内单调递增 */
+  private outSignalSeq = 0;
 
   constructor(options: BrowserPeerManagerOptions) {
     this.options = options;
@@ -228,11 +234,38 @@ export class BrowserPeerManager {
     if (this.closed || payload.sessionId !== this.options.sessionId) {
       return Promise.resolve();
     }
+    if (!this.acceptSignal(payload)) return Promise.resolve();
     const run = this.queue.then(() => this.applySignal(payload));
     this.queue = run.catch((err) => {
       this.options.onError?.(err);
     });
     return run;
+  }
+
+  /**
+   * 丢弃属于旧 Peer 实例或已处理过的信令。
+   *
+   * generation 高于当前值说明对端已重建 Peer：接受新代并重置序号窗口，
+   * 否则旧 candidate 会继续灌进已作废的 PeerConnection。
+   */
+  private acceptSignal(payload: RtcSignalPayload): boolean {
+    const generation = payload.peerGeneration ?? 0;
+    if (generation < this.peerGeneration) return false;
+    if (generation > this.peerGeneration) {
+      this.peerGeneration = generation;
+      this.lastSignalSeq = 0;
+    }
+    const seq = payload.signalSeq ?? 0;
+    // 对端已开始编号后，缺省序号的信令只能视为迟到
+    if (seq === 0) return this.lastSignalSeq === 0;
+    if (seq <= this.lastSignalSeq) return false;
+    this.lastSignalSeq = seq;
+    return true;
+  }
+
+  private nextSignalSeq(): number {
+    this.outSignalSeq += 1;
+    return this.outSignalSeq;
   }
 
   async close(reason = 'closed'): Promise<void> {
@@ -365,6 +398,10 @@ export class BrowserPeerManager {
   private async handleRestart(): Promise<void> {
     const pc = this.pc;
     if (!pc) return;
+    // 每次重启开启新一代：上一代遗留的 candidate/answer 到达时必须被丢弃，
+    // 否则会灌进已经重新协商过的 PeerConnection。
+    this.peerGeneration += 1;
+    this.lastSignalSeq = 0;
     // 支持 ICE restart 的浏览器：同一 PeerConnection 重新协商
     const restartable = pc as RTCPeerConnection & { restartIce?: () => void };
     if (typeof restartable.restartIce === 'function') {
@@ -450,6 +487,8 @@ export class BrowserPeerManager {
       sessionId: this.options.sessionId,
       ...(this.options.clientId ? { clientId: this.options.clientId } : {}),
       signalId: crypto.randomUUID(),
+      peerGeneration: this.peerGeneration,
+      signalSeq: this.nextSignalSeq(),
       sentAt: Date.now(),
       ...extra,
     };

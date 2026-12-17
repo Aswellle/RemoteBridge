@@ -219,6 +219,55 @@ describe('BrowserPeerManager', () => {
     expect(paths).toEqual(['direct', 'turn']);
   });
 
+  it('stamps peerGeneration and a monotonic signalSeq on outgoing signals', async () => {
+    const { manager, sent, getPc } = createManager();
+    await manager.connect();
+    getPc().triggerCandidate({ candidate: 'candidate:1' } as RTCIceCandidate);
+    getPc().triggerCandidate({ candidate: 'candidate:2' } as RTCIceCandidate);
+
+    expect(sent.map((signal) => signal.peerGeneration)).toEqual([0, 0, 0]);
+    expect(sent.map((signal) => signal.signalSeq)).toEqual([1, 2, 3]);
+  });
+
+  it('drops signals from an older peer generation', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    const pc = getPc();
+
+    await manager.handleSignal({ ...answerPayload(), peerGeneration: 2, signalSeq: 1 });
+    await manager.handleSignal({
+      ...candidatePayload('candidate:stale'),
+      peerGeneration: 1,
+      signalSeq: 1,
+    });
+
+    expect(pc.iceCandidates).toEqual([]);
+  });
+
+  it('drops duplicate or out-of-order signals within one generation', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    const pc = getPc();
+
+    await manager.handleSignal({ ...answerPayload(), peerGeneration: 1, signalSeq: 1 });
+    await manager.handleSignal({ ...candidatePayload('candidate:dup'), peerGeneration: 1, signalSeq: 2 });
+    await manager.handleSignal({ ...candidatePayload('candidate:old'), peerGeneration: 1, signalSeq: 2 });
+    await manager.handleSignal({ ...candidatePayload('candidate:new'), peerGeneration: 1, signalSeq: 3 });
+
+    expect(pc.iceCandidates.map((entry) => entry.candidate)).toEqual(['candidate:dup', 'candidate:new']);
+  });
+
+  it('accepts a higher generation and resumes from its sequence window', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    const pc = getPc();
+
+    await manager.handleSignal({ ...answerPayload(), peerGeneration: 1, signalSeq: 4 });
+    await manager.handleSignal({ ...candidatePayload('candidate:gen2'), peerGeneration: 2, signalSeq: 1 });
+
+    expect(pc.iceCandidates.map((entry) => entry.candidate)).toEqual(['candidate:gen2']);
+  });
+
   it('answers a host-initiated offer', async () => {
     const { manager, sent, channels, getPc } = createManager();
     await manager.handleSignal({
