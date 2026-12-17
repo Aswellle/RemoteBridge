@@ -29,6 +29,7 @@ import { transferTransportRegistry } from '../transfer/transfer-registry';
 import { CheckpointPolicy } from '../transfer/checkpoint';
 import { getTransferJournal } from '../transfer/journal-instance';
 import type { TransferJournal } from '../transfer/journal';
+import type { TransferAckKindWire } from '@remotebridge/shared';
 import { db } from '../db/client';
 import { config, getDefaultUploadPaths } from '../config/store';
 import path from 'path';
@@ -69,6 +70,8 @@ interface UploadTransferV2 {
   durableBytes: number;
   /** 本 attempt 标识；Journal 用于拒绝旧 attempt 的迟到帧 */
   attemptId: string;
+  /** Peer 代数：ACK 回带，发送端据此丢弃旧连接的迟到 ACK。WSS 路径固定 0 */
+  peerGeneration: number;
   /** Journal 不可用时为 null（仅影响跨进程恢复） */
   journal: TransferJournal | null;
 }
@@ -158,6 +161,36 @@ async function maybeCheckpointUpload(
   });
   transfer.checkpoint.markCheckpointed(transfer.actualBytes);
   transfer.durableBytes = transfer.actualBytes;
+  // fsync 与 Journal 事务都成功之后才回 checkpointed：这是唯一可跨进程续传的点
+  sendUploadAck(transfer, 'checkpointed');
+}
+
+/**
+ * 回应用层 ACK。发送端据此推进窗口/续传点，因此必须在真正写入或落盘之后调用，
+ * 不能在“收到帧”时提前回。
+ */
+function sendUploadAck(
+  transfer: UploadTransferV2,
+  ackKind: TransferAckKindWire,
+): void {
+  const client = getRelayClient();
+  client?.send({
+    type: WSMessageType.RESP_P2P_TRANSFER_ACK,
+    payload: {
+      transferId: transfer.uploadId,
+      attemptId: transfer.attemptId,
+      peerGeneration: transfer.peerGeneration,
+      ackKind,
+      nextExpectedSeq: transfer.seq,
+      receivedOffset: transfer.actualBytes,
+      // 只有 checkpointed 之后才有持久化偏移；其余 ACK 明确报 0，
+      // 避免发送端把未落盘的字节当成可续传点。
+      durableOffset: ackKind === 'checkpointed' ? transfer.durableBytes : 0,
+      updatedAt: Date.now(),
+      clientId: transfer.clientId,
+      sessionId: transfer.sessionId,
+    },
+  });
 }
 
 /**
@@ -1403,6 +1436,7 @@ export async function beginUploadTransfer(
       checkpoint: new CheckpointPolicy(),
       durableBytes: 0,
       attemptId,
+      peerGeneration: 0,
       journal,
     });
 
@@ -1511,6 +1545,9 @@ export async function processUploadChunkData(
 
     // 进度只上报 Host 已确认写入的字节数（不是客户端已发送的字节数）
     sendUploadProgress(transfer);
+    // 应用层 ACK：告诉发送端“这些字节已按序写入目标流”。
+    // 写入成功即回 written，发送端据此释放 in-flight 窗口。
+    sendUploadAck(transfer, 'written');
 
     try {
       await maybeCheckpointUpload(transfer, { eof });
@@ -1960,6 +1997,7 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
         checkpoint,
         durableBytes: paused.actualBytes,
         attemptId,
+        peerGeneration: 0,
         journal,
       });
 
