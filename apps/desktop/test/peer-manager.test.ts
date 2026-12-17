@@ -204,6 +204,64 @@ describe('PeerManager', () => {
     expect(withoutSigner.sent.find((signal) => signal.kind === 'answer')?.hostIdentity).toBeUndefined();
   });
 
+  it('stamps peerGeneration and a monotonic signalSeq on outgoing signals', () => {
+    const { manager, sent, pcs } = createManager();
+    manager.handleSignal(offerPayload({ peerGeneration: 3, signalSeq: 1 }));
+
+    pcs[0].triggerAnswer('v=0\r\na=answer\r\n');
+    pcs[0].triggerCandidate('candidate:1 1 UDP 1 127.0.0.1 5000 typ host', '0');
+    pcs[0].triggerCandidate('candidate:2 1 UDP 1 127.0.0.1 5001 typ host', '0');
+
+    expect(sent.map((signal) => signal.peerGeneration)).toEqual([3, 3, 3]);
+    expect(sent.map((signal) => signal.signalSeq)).toEqual([1, 2, 3]);
+  });
+
+  it('drops signals from an older peer generation', () => {
+    const { manager, pcs } = createManager();
+    manager.handleSignal(offerPayload({ peerGeneration: 2, signalSeq: 1 }));
+
+    manager.handleSignal({
+      ...offerPayload({ peerGeneration: 1 }),
+      kind: 'ice-candidate',
+      description: undefined,
+      candidate: { candidate: 'candidate:stale', sdpMid: '0' },
+    });
+    manager.handleSignal({
+      ...offerPayload({ peerGeneration: 2 }),
+      kind: 'answer',
+      description: { type: 'answer', sdp: 'stale-answer' },
+    });
+
+    expect(pcs[0].candidates).toEqual([]);
+    expect(pcs[0].remoteDescriptions.map((entry) => entry.sdp)).not.toContain('stale-answer');
+  });
+
+  it('drops duplicate or out-of-order signals within one generation', () => {
+    const { manager, pcs } = createManager();
+    manager.handleSignal(offerPayload({ peerGeneration: 1, signalSeq: 5 }));
+
+    const candidateAt = (seq: number, name: string) => ({
+      ...offerPayload({ peerGeneration: 1, signalSeq: seq }),
+      kind: 'ice-candidate' as const,
+      description: undefined,
+      candidate: { candidate: name, sdpMid: '0' },
+    });
+    manager.handleSignal(candidateAt(5, 'candidate:dup'));
+    manager.handleSignal(candidateAt(4, 'candidate:old'));
+    manager.handleSignal(candidateAt(6, 'candidate:new'));
+
+    expect(pcs[0].candidates).toEqual([{ candidate: 'candidate:new', mid: '0' }]);
+  });
+
+  it('keeps the current peer when a stale offer arrives', () => {
+    const { manager, pcs } = createManager();
+    manager.handleSignal(offerPayload({ peerGeneration: 4, signalSeq: 1 }));
+    manager.handleSignal(offerPayload({ peerGeneration: 3, signalSeq: 1 }));
+
+    expect(pcs).toHaveLength(1);
+    expect(manager.hasPeer('session-1')).toBe(true);
+  });
+
   it('adds remote candidates after the offer and drops them for unknown sessions', () => {
     const { manager, pcs } = createManager();
     manager.handleSignal(offerPayload());

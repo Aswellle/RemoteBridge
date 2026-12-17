@@ -109,6 +109,32 @@ function safeState(pc: NativePeerConnection): string {
   }
 }
 
+/**
+ * 判断一条信令是否属于当前 Peer 实例。
+ *
+ * 规则与浏览器端一致：generation 小于当前值的是旧 Peer 的迟到信令，直接丢弃；
+ * 同 generation 内序号不大于已接受值的视为重复/乱序。缺少字段的旧客户端按
+ * generation 0 / seq 0 处理，保持与不重启的旧行为等价。
+ */
+function acceptSignal(entry: PeerEntry, payload: RtcSignalPayload): boolean {
+  const generation = payload.peerGeneration ?? 0;
+  if (generation < entry.peerGeneration) return false;
+  const seq = payload.signalSeq ?? 0;
+  if (generation === entry.peerGeneration) {
+    // 对端已开始编号后，缺省序号的信令只能视为迟到：序号窗口已经推进，
+    // 再接受会把旧 candidate/answer 混进当前协商。
+    if (seq === 0) return entry.lastSignalSeq === 0;
+    if (seq <= entry.lastSignalSeq) return false;
+    entry.lastSignalSeq = seq;
+  }
+  return true;
+}
+
+function nextSignalSeq(entry: PeerEntry): number {
+  entry.outSignalSeq += 1;
+  return entry.outSignalSeq;
+}
+
 export interface PeerManagerOptions {
   createPeerConnection: NativePeerFactory;
   /** 通过 ControlChannel 发送 RTC_SIGNAL；返回 false 表示控制连接不可用 */
@@ -138,6 +164,12 @@ interface PeerEntry {
   pendingCandidates: Array<{ candidate: string; mid: string }>;
   /** offer 中 Browser 发来的随机挑战，用于签名 answer 指纹 */
   challenge?: string;
+  /** 当前 Peer 实例的代数，与 offer 对齐；迟到的旧代 signaling 一律丢弃 */
+  peerGeneration: number;
+  /** 已接受的对端信令序号；小于等于它的信令视为重复/乱序 */
+  lastSignalSeq: number;
+  /** 本端发出的信令序号，同一 generation 内单调递增 */
+  outSignalSeq: number;
   path: PeerPath | null;
   disconnectTimer: NodeJS.Timeout | null;
 }
@@ -300,8 +332,21 @@ export class PeerManager {
     if (!payload.sessionId || !payload.description) return;
     const sessionId = payload.sessionId;
 
+    // 旧 generation 的 offer 说明对端已重建 Peer，本端旧实例必须保持原样：
+    // 直接接受会把当前正在传输的通道拆掉。
+    const existing = this.peers.get(sessionId);
+    const generation = payload.peerGeneration ?? 0;
+    if (existing && generation < existing.peerGeneration) {
+      this.options.logger?.debug?.('丢弃过期 offer', {
+        sessionId,
+        peerGeneration: generation,
+        currentGeneration: existing.peerGeneration,
+      });
+      return;
+    }
+
     // 重复 offer（如 restart 后的重新协商）先清理旧 peer
-    if (this.peers.has(sessionId)) {
+    if (existing) {
       this.closePeer(sessionId, 'new offer');
     }
     if (this.peers.size >= this.maxPeers) {
@@ -333,6 +378,9 @@ export class PeerManager {
       remoteSet: false,
       pendingCandidates: [],
       challenge: payload.challenge,
+      peerGeneration: payload.peerGeneration ?? 0,
+      lastSignalSeq: payload.signalSeq ?? 0,
+      outSignalSeq: 0,
       path: null,
       disconnectTimer: null,
     };
@@ -364,6 +412,8 @@ export class PeerManager {
         sessionId,
         clientId: payload.clientId,
         signalId: randomUUID(),
+        peerGeneration: entry.peerGeneration,
+        signalSeq: nextSignalSeq(entry),
         description: { type: 'answer', sdp },
         ...(hostIdentity ? { hostIdentity } : {}),
         sentAt: Date.now(),
@@ -379,6 +429,8 @@ export class PeerManager {
         sessionId,
         clientId: payload.clientId,
         signalId: randomUUID(),
+        peerGeneration: entry.peerGeneration,
+        signalSeq: nextSignalSeq(entry),
         candidate: { candidate, sdpMid: mid || '0', sdpMLineIndex: Number(mid) || 0 },
         sentAt: Date.now(),
       });
@@ -420,6 +472,14 @@ export class PeerManager {
   private handleAnswer(payload: RtcSignalPayload): void {
     const entry = this.peers.get(payload.sessionId);
     if (!entry || !payload.description) return;
+    if (!acceptSignal(entry, payload)) {
+      this.options.logger?.debug?.('丢弃过期 answer', {
+        sessionId: entry.sessionId,
+        peerGeneration: payload.peerGeneration,
+        currentGeneration: entry.peerGeneration,
+      });
+      return;
+    }
     try {
       entry.pc.setRemoteDescription(payload.description.sdp, 'answer');
       entry.remoteSet = true;
@@ -436,6 +496,7 @@ export class PeerManager {
       // peer 已关闭/从未创建：迟到 candidate 直接丢弃
       return;
     }
+    if (!acceptSignal(entry, payload)) return;
     const candidate = {
       candidate: payload.candidate.candidate,
       mid: payload.candidate.sdpMid ?? '0',
@@ -522,12 +583,15 @@ export class PeerManager {
 
   private sendControl(sessionId: string, clientId: string | undefined, kind: 'close', reason: string): void {
     this.options.logger?.warn('发送 RTC 控制信令', { sessionId, kind, reason });
+    const entry = this.peers.get(sessionId);
     this.sendSignal({
       version: 1,
       kind,
       sessionId,
       clientId,
       signalId: randomUUID(),
+      peerGeneration: entry?.peerGeneration ?? 0,
+      signalSeq: entry ? nextSignalSeq(entry) : 0,
       sentAt: Date.now(),
     });
   }
