@@ -10,6 +10,8 @@
  * - DataChannel 按 session 复用，transport.close 不关闭底层通道。
  */
 import {
+  TransferSession,
+  TransferState,
   WSMessageType,
   decodeP2pFrame,
   encodeP2pFrame,
@@ -285,6 +287,18 @@ export class P2pTransferManager {
 
     const controller = new AbortController();
     this.downloads.set(transferId, { sessionId, clientId, controller });
+    // Host 侧同样走统一状态机：P2P 与后续 WSS 回退共用同一份状态与偏移记录，
+    // 便于两端日志与诊断对齐（客户端断开会由上层 CMD_P2P_UPLOAD_STOP 或
+    // CMD_CANCEL_TRANSFER 收尾）。
+    const session = new TransferSession({
+      transferId,
+      direction: 'download',
+      path: 'webrtc-direct',
+      totalBytes: opened.totalSize,
+      sessionId,
+      clientId,
+    });
+    session.transition(TransferState.ACCEPTED);
     this.sendControl({
       type: WSMessageType.RESP_P2P_TRANSFER_ACCEPTED,
       payload: {
@@ -300,10 +314,17 @@ export class P2pTransferManager {
     });
 
     try {
-      await this.streamDownload(payload, opened, channel.transport, controller.signal);
-    } catch (err: any) {
+      session.transition(TransferState.STREAMING);
+      await this.streamDownload(payload, opened, channel.transport, controller.signal, session);
       if (!controller.signal.aborted) {
+        session.transition(TransferState.COMPLETED);
+      }
+    } catch (err: any) {
+      if (controller.signal.aborted) {
+        session.transition(TransferState.CANCELLED);
+      } else {
         this.options.logger?.error('P2P 下载失败:', err);
+        session.transition(TransferState.FAILED, { errorCode: 'P2P_DOWNLOAD_FAILED' });
         this.sendError(transferId, 'P2P_DOWNLOAD_FAILED', err?.message || 'P2P 下载失败', sessionId, clientId);
       }
     } finally {
@@ -318,6 +339,7 @@ export class P2pTransferManager {
     opened: Extract<OpenDownloadResult, { ok: true }>,
     transport: WebRtcDataChannelTransport,
     signal: AbortSignal,
+    session?: TransferSession,
   ): Promise<void> {
     const { transferId, sessionId, clientId } = payload;
     const totalSize = opened.totalSize;
@@ -382,6 +404,11 @@ export class P2pTransferManager {
         };
         await transport.sendFrame(encodeP2pFrame(frame), signal);
         sentBytes = meta.sentBytes;
+        try {
+          session?.recordProgress(sentBytes);
+        } catch {
+          // 偏移校验失败不应中断正在进行的读取；由完成/失败分支统一收尾
+        }
         this.sendProgress(transferId, 'download', sentBytes, rangeLength, clientId, sessionId);
         return true;
       },
