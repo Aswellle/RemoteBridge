@@ -11,6 +11,7 @@
  */
 
 import type { WSMessage } from '../ws-types';
+import { sanitizeTelemetryText } from '../telemetry';
 import type {
   ClientJoinedPayload,
   ClientLeftPayload,
@@ -1084,12 +1085,25 @@ const RTC_CANDIDATE_TYPES = ['host', 'srflx', 'prflx', 'relay', 'unknown'] as co
 const RTC_TRANSPORT_TYPES = ['udp', 'tcp', 'tls', 'unknown'] as const;
 const RTC_STATS_ROLES = ['host', 'client'] as const;
 const RTC_MAX_FALLBACK_REASON = 256;
+const RTC_MAX_TELEMETRY_ID = 128;
+const RTC_TELEMETRY_ID_PATTERN = /^[A-Za-z0-9._:@-]+$/;
+const RTC_MAX_TELEMETRY_METRIC = 7 * 24 * 60 * 60 * 1000;
+
+function asOptionalTelemetryId(v: unknown, field: string): string | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || v.length === 0 || v.length > RTC_MAX_TELEMETRY_ID || !RTC_TELEMETRY_ID_PATTERN.test(v)) {
+    throw new InvalidPayloadError(WSMessageType.RTC_STATS, 'field ' + field + ' is invalid');
+  }
+  return v;
+}
 
 function validateRtcStatsPayload(payload: unknown): RtcStatsPayload {
   const p = asPayloadObject(payload, WSMessageType.RTC_STATS);
   if (p.version !== 1) {
     throw new InvalidPayloadError(WSMessageType.RTC_STATS, 'version must be 1');
   }
+  const fallbackReason = asOptionalString(p.fallbackReason, 'fallbackReason', RTC_MAX_FALLBACK_REASON);
+  const sanitizedReason = fallbackReason === undefined ? undefined : sanitizeTelemetryText(fallbackReason);
   return {
     version: 1,
     path: asEnum(p.path, 'path', RTC_REPORT_PATHS),
@@ -1107,7 +1121,19 @@ function validateRtcStatsPayload(payload: unknown): RtcStatsPayload {
     bytesSent: asOptionalNonNegativeInt(p.bytesSent, 'bytesSent', Number.MAX_SAFE_INTEGER),
     bytesReceived: asOptionalNonNegativeInt(p.bytesReceived, 'bytesReceived', Number.MAX_SAFE_INTEGER),
     durationMs: asOptionalNonNegativeInt(p.durationMs, 'durationMs', 7 * 24 * 60 * 60 * 1000),
-    fallbackReason: asOptionalString(p.fallbackReason, 'fallbackReason', RTC_MAX_FALLBACK_REASON),
+    fallbackReason: sanitizedReason,
+    connectionId: asOptionalTelemetryId(p.connectionId, 'connectionId'),
+    transferId: asOptionalTelemetryId(p.transferId, 'transferId'),
+    attemptId: asOptionalTelemetryId(p.attemptId, 'attemptId'),
+    peerGeneration: asOptionalNonNegativeInt(p.peerGeneration, 'peerGeneration', Number.MAX_SAFE_INTEGER),
+    handshakeMs: asOptionalNonNegativeInt(p.handshakeMs, 'handshakeMs', RTC_MAX_TELEMETRY_METRIC),
+    iceMs: asOptionalNonNegativeInt(p.iceMs, 'iceMs', RTC_MAX_TELEMETRY_METRIC),
+    ttfbMs: asOptionalNonNegativeInt(p.ttfbMs, 'ttfbMs', RTC_MAX_TELEMETRY_METRIC),
+    throughputBps: asOptionalNonNegativeInt(p.throughputBps, 'throughputBps', Number.MAX_SAFE_INTEGER),
+    bufferedBytes: asOptionalNonNegativeInt(p.bufferedBytes, 'bufferedBytes', Number.MAX_SAFE_INTEGER),
+    receiverWriteLatencyMs: asOptionalNonNegativeInt(p.receiverWriteLatencyMs, 'receiverWriteLatencyMs', RTC_MAX_TELEMETRY_METRIC),
+    checkpointBytes: asOptionalNonNegativeInt(p.checkpointBytes, 'checkpointBytes', Number.MAX_SAFE_INTEGER),
+    resumeCount: asOptionalNonNegativeInt(p.resumeCount, 'resumeCount', 1_000_000),
     clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
     sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };

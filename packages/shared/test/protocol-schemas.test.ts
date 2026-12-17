@@ -477,6 +477,61 @@ describe('validator registry — every message type validates a sample', () => {
     [WSMessageType.ACK, { message: 'ok', type: 'client' }],
   ];
 
+  it('accepts telemetry correlation and metrics on RTC stats (Phase 1)', () => {
+    const out = validatePayload(WSMessageType.RTC_STATS, {
+      version: 1,
+      path: 'turn',
+      role: 'client',
+      connectionId: 'conn-1',
+      transferId: 'tx-1',
+      attemptId: 'att-1',
+      peerGeneration: 3,
+      handshakeMs: 120,
+      iceMs: 80,
+      ttfbMs: 300,
+      throughputBps: 1024,
+      bufferedBytes: 4096,
+      receiverWriteLatencyMs: 12,
+      checkpointBytes: 512,
+      resumeCount: 1,
+    }) as Record<string, unknown>;
+    expect(out).toMatchObject({
+      connectionId: 'conn-1',
+      transferId: 'tx-1',
+      attemptId: 'att-1',
+      peerGeneration: 3,
+      handshakeMs: 120,
+      iceMs: 80,
+      ttfbMs: 300,
+      throughputBps: 1024,
+      bufferedBytes: 4096,
+      receiverWriteLatencyMs: 12,
+      checkpointBytes: 512,
+      resumeCount: 1,
+    });
+  });
+
+  it('redacts fallbackReason text and rejects unsafe telemetry fields', () => {
+    const out = validatePayload(WSMessageType.RTC_STATS, {
+      version: 1,
+      path: 'failed',
+      fallbackReason: 'failed /home/alice/secret.txt from 10.0.0.2',
+    }) as Record<string, unknown>;
+    expect(String(out.fallbackReason)).not.toContain('/home/alice');
+    expect(String(out.fallbackReason)).not.toContain('10.0.0.2');
+
+    expect(() => validatePayload(WSMessageType.RTC_STATS, {
+      version: 1,
+      path: 'direct',
+      connectionId: 'bad id with space',
+    })).toThrow();
+    expect(() => validatePayload(WSMessageType.RTC_STATS, {
+      version: 1,
+      path: 'direct',
+      handshakeMs: -1,
+    })).toThrow();
+  });
+
   it('rejects invalid RTC stats reports', () => {
     expect(() => validatePayload(WSMessageType.RTC_STATS, {
       version: 1,

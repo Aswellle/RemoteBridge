@@ -538,6 +538,20 @@ export interface RtcStatsPayload extends RelayRoutingFields {
   durationMs?: number;
   /** P2P 不可用/中断原因（已脱敏的短文本，不含路径/IP） */
   fallbackReason?: string;
+  /** 遥测关联（阶段 1）：connectionId / transferId / attemptId / peerGeneration 可回溯一次失败任务 */
+  connectionId?: string;
+  transferId?: string;
+  attemptId?: string;
+  peerGeneration?: number;
+  /** 阶段 1 采样指标（与 TelemetryMetrics 对齐，全部可选） */
+  handshakeMs?: number;
+  iceMs?: number;
+  ttfbMs?: number;
+  throughputBps?: number;
+  bufferedBytes?: number;
+  receiverWriteLatencyMs?: number;
+  checkpointBytes?: number;
+  resumeCount?: number;
 }
 
 // ===== P2P 文件传输控制面 =====
