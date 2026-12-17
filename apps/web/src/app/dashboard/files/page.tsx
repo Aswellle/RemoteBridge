@@ -62,10 +62,12 @@ export default function FilesPage() {
     });
   };
 
-  // 批量下载：每个文件各走一次真实下载授权请求，进度统一进入传输中心
+  // 批量下载：每个文件各走一次真实下载授权请求，进度统一进入传输中心。
+  // 不逐文件弹出保存位置对话框（连续弹窗会被浏览器拦截，也无法逐个确认）；
+  // 数据先进 OPFS 暂存，完成时统一由浏览器保存。
   const handleBulkDownload = (entries: FileEntry[]) => {
     for (const entry of entries) {
-      requestDownload(entry.path);
+      requestDownload(entry.path, { promptSaveTarget: false });
     }
     toast.success('已加入下载队列', { description: `${entries.length} 个文件` });
   };

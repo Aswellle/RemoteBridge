@@ -6,15 +6,30 @@ import { useAppStore } from '@/store/app-store';
 import { RELAY_API_URL as RELAY_API_BASE } from './env';
 import { anchorDownload, createDownloadSink, type DownloadSink } from './download/download-sink';
 import {
+  clearPersistedDownloads,
   persistDownload,
   removePersistedDownload,
 } from './download/download-resume-store';
 import {
+  clearAllStaging,
   createIndexedDbStagingStore,
   getOpfsRoot,
+  getStagingUsage,
   isOpfsAvailable,
   openStaging,
+  pruneStaging,
+  type StagingEnv,
+  type StagingUsage,
 } from './download/opfs-staging';
+import {
+  clearAllSaveTargets,
+  clearSaveTargetCancellation,
+  isSaveTargetCancelled,
+  loadSaveTarget,
+  pruneSaveTargets,
+  removeSaveTarget,
+  takePendingSaveTarget,
+} from './download/save-target-store';
 import { runDownload } from './download/source-router';
 import { logger } from './logger';
 import { getWebPeerSession } from './peer/session';
@@ -89,8 +104,14 @@ async function openStagedSink(
   fileName: string,
   identity: { totalBytes: number; etag?: string; lastModified?: string },
 ): Promise<DownloadSink> {
+  // 目标句柄优先取本次点击时选好的；没有则尝试刷新前持久化的那份
+  const saveTarget = takePendingSaveTarget(downloadId) ?? (await loadSaveTarget(downloadId))?.handle;
   try {
-    if (!(await isOpfsAvailable())) return openSink(downloadId, fileName);
+    if (!(await isOpfsAvailable())) {
+      // 没有 OPFS 时目标句柄也用不上（数据无法跨刷新保留），退回常规 Sink
+      if (saveTarget) await removeSaveTarget(downloadId);
+      return openSink(downloadId, fileName);
+    }
     const root = await getOpfsRoot();
     const store = await createIndexedDbStagingStore();
     const staging = await openStaging({ root, store }, downloadId, {
@@ -99,7 +120,11 @@ async function openStagedSink(
       ...(identity.etag ? { etag: identity.etag } : {}),
       ...(identity.lastModified ? { lastModified: identity.lastModified } : {}),
     });
-    return createDownloadSink({ fileName, opfsStaging: staging });
+    return createDownloadSink({
+      fileName,
+      opfsStaging: staging,
+      ...(saveTarget ? { saveTarget } : {}),
+    });
   } catch (err) {
     logger.info('OPFS 暂存不可用，使用常规下载 Sink', err);
     return openSink(downloadId, fileName);
@@ -175,6 +200,14 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
   const download = store.activeDownloads.find((d) => d.id === payload.requestId);
   // 不是本标签页发起的请求（或已被清理）——忽略；已完成的下载不再重复消费迟到响应
   if (!download || download.status === 'completed' || settledDownloads.has(download.id)) return;
+
+  // 用户在保存位置对话框点了取消：视为取消本次下载，不开始拉数据
+  if (isSaveTargetCancelled(download.id)) {
+    clearSaveTargetCancellation(download.id);
+    settledDownloads.add(download.id);
+    useAppStore.getState().updateDownload(download.id, { status: 'error', error: '下载已取消' });
+    return;
+  }
 
   const existing = resumeStates.get(download.id);
   if (existing?.handling) {
@@ -373,6 +406,7 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
     await state.sink.finish();
     clearResumeState(download.id);
     removePersistedDownload(download.id);
+    void removeSaveTarget(download.id);
     useAppStore.getState().updateDownload(download.id, {
       status: 'completed',
       progress: 100,
@@ -447,4 +481,65 @@ class IncompleteDownloadError extends Error {
     super(`下载不完整: received=${received}, expected=${expected}`);
     this.name = 'IncompleteDownloadError';
   }
+}
+
+// ===== 暂存容量与清理 =====
+
+/** 打开浏览器默认的暂存环境；OPFS 不可用时返回 null */
+async function openDefaultStagingEnv(): Promise<StagingEnv | null> {
+  if (!(await isOpfsAvailable())) return null;
+  const root = await getOpfsRoot();
+  const store = await createIndexedDbStagingStore();
+  return { root, store };
+}
+
+/**
+ * 启动时的暂存清理。
+ *
+ * 只清理超过 TTL 的记录：未过期的暂存可能对应刷新后仍可恢复的下载，
+ * 删除会让恢复彻底失败。返回清理条数，失败时静默返回 0（清理不是前提）。
+ */
+export async function pruneExpiredStaging(now: number = Date.now()): Promise<number> {
+  try {
+    const env = await openDefaultStagingEnv();
+    if (!env) return 0;
+    const removed = await pruneStaging(env, now);
+    await pruneSaveTargets(now).catch(() => 0);
+    return removed;
+  } catch (err) {
+    logger.info('清理过期下载暂存失败', err);
+    return 0;
+  }
+}
+
+/** 当前下载暂存占用；OPFS 不可用时返回 null */
+export async function getDownloadStagingUsage(): Promise<StagingUsage | null> {
+  try {
+    const env = await openDefaultStagingEnv();
+    if (!env) return null;
+    return await getStagingUsage(env);
+  } catch (err) {
+    logger.info('读取下载暂存占用失败', err);
+    return null;
+  }
+}
+
+/**
+ * 清空全部下载暂存与恢复记录。
+ *
+ * 这是用户显式操作（设置页按钮）：进行中的下载会被取消，因为它们的
+ * Sink 指向的暂存已被删除。
+ */
+export async function clearDownloadStaging(): Promise<number> {
+  for (const id of [...resumeStates.keys()]) {
+    cancelDownload(id);
+  }
+  const env = await openDefaultStagingEnv();
+  let removed = 0;
+  if (env) {
+    removed = await clearAllStaging(env);
+  }
+  clearPersistedDownloads();
+  await clearAllSaveTargets().catch(() => 0);
+  return removed;
 }

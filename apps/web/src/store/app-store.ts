@@ -28,12 +28,23 @@ import {
   removePersistedDownload,
 } from '@/lib/download/download-resume-store';
 import {
+  beginSaveTargetPick,
+  clearSaveTargetCancellation,
+} from '@/lib/download/save-target-store';
+import {
   clearPersistedUploads,
   loadPersistedUploads,
   matchesPersistedUpload,
   persistPendingUpload,
   removePersistedUpload,
 } from '@/lib/upload-resume-store';
+import {
+  getSourceHandle,
+  loadSourceHandle,
+  persistSourceHandle,
+  removeSourceHandle,
+  restoreSourceFile,
+} from '@/lib/upload/source-handle-store';
 
 export interface SendFileOptions {
   /** 保存到 Host 的哪个配置目录；缺省按文件类型 */
@@ -210,11 +221,19 @@ export interface AppState {
   retryUpload: (uploadId: string) => boolean;
   /** 页面刷新后，用用户重新选择的文件恢复暂停的上传 */
   resumePersistedUpload: (uploadId: string, file: File) => { ok: boolean; reason?: string };
+  /** 用持久化的 File System Access 句柄自动恢复上传；返回恢复条数 */
+  restoreUploadSources: () => Promise<number>;
   connect: (pin: string, clientLabel: string) => Promise<void>;
   disconnect: () => void;
   listAllowed: () => void;
   listDir: (path: string) => void;
-  requestDownload: (filePath: string) => void;
+  /**
+   * 请求下载。
+   *
+   * `promptSaveTarget` 为 true（默认）时在本次调用栈内同步弹出保存位置选择，
+   * 拿到可在刷新后复用的目标句柄；批量下载应传 false，避免连续弹出多个对话框。
+   */
+  requestDownload: (filePath: string, options?: { promptSaveTarget?: boolean }) => void;
   /** 以原 downloadId 作为 requestId 重新申请下载授权，用于断点续传 */
   requestDownloadResume: (downloadId: string) => boolean;
   /** 页面刷新后把未完成的下载放回列表并重新申请授权 */
@@ -245,6 +264,7 @@ export function pendingUploadCountForTests(): number {
 export function finishPendingUpload(uploadId: string): void {
   pendingUploads.delete(uploadId);
   removePersistedUpload(uploadId);
+  void removeSourceHandle(uploadId);
   releaseUploadAckTracker(uploadId);
 }
 
@@ -252,6 +272,7 @@ export function finishPendingUpload(uploadId: string): void {
 export function cancelPendingUpload(uploadId: string): void {
   pendingUploads.delete(uploadId);
   removePersistedUpload(uploadId);
+  void removeSourceHandle(uploadId);
   releaseUploadAckTracker(uploadId);
 }
 
@@ -863,6 +884,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       sessionId: sessionId || '',
       createdAt: Date.now(),
     });
+    // 通过 File System Access 选出的文件带句柄：存下来，刷新后可尝试自动续传
+    const sourceHandle = getSourceHandle(file);
+    if (sourceHandle) {
+      void persistSourceHandle({
+        uploadId,
+        fileName: file.name,
+        fileSize: file.size,
+        handle: sourceHandle,
+      });
+    }
 
     // 通道已就绪则优先 P2P；失败会携带 Host 确认 offset 自动回退 WS。
     const peerSession = getWebPeerSession();
@@ -1047,6 +1078,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     return true;
   },
 
+  /**
+   * 刷新后自动恢复上传：用持久化句柄重新拿到同一个文件。
+   *
+   * 仅在句柄权限仍为 `granted` 时生效（浏览器重启后通常是 `prompt`，
+   * 申请权限必须发生在用户手势里，由 ResumeUploadsPrompt 的按钮完成）。
+   * 返回恢复的条数。
+   */
+  restoreUploadSources: async () => {
+    const { sessionId } = get();
+    if (!sessionId) return 0;
+    let restored = 0;
+    for (const record of loadPersistedUploads(sessionId)) {
+      if (pendingUploads.has(record.uploadId)) continue;
+      const stored = await loadSourceHandle(record.uploadId);
+      if (!stored) continue;
+      const file = await restoreSourceFile(stored);
+      if (!file) continue;
+      const result = get().resumePersistedUpload(record.uploadId, file);
+      if (result.ok) restored++;
+    }
+    return restored;
+  },
+
   resumePersistedUpload: (uploadId, file) => {
     if (pendingUploads.has(uploadId)) {
       return { ok: false, reason: '该上传正在恢复中' };
@@ -1214,7 +1268,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   // 请求下载（V2: P1-04 — relay 签发 opaque resourceId，URL 中不再出现 filePath）
-  requestDownload: (filePath) => {
+  requestDownload: (filePath, options) => {
     const { wsInstance, sessionId } = get();
     if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
       showErrorToast('下载失败', '未连接到远程主机');
@@ -1222,16 +1276,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const downloadId = crypto.randomUUID();
+    const fileName = filePath.split(/[\/\\]/).pop() || 'unknown';
 
     get().addDownload({
       id: downloadId,
-      fileName: filePath.split(/[\/\\]/).pop() || 'unknown',
+      fileName,
       filePath,
       fileSize: 0,
       progress: 0,
       status: 'pending',
       startedAt: Date.now(),
     });
+
+    // 保存位置选择必须在用户点击的同步调用栈里发起，不能等到 READY 到达
+    if (options?.promptSaveTarget !== false) {
+      clearSaveTargetCancellation(downloadId);
+      beginSaveTargetPick(downloadId, fileName);
+    }
 
     const message: WSMessage = {
       id: crypto.randomUUID(),
