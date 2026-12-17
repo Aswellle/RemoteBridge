@@ -64,10 +64,44 @@ export const CREATE_ACCESS_LOGS = `
   );
 `;
 
+// transfers：传输 Journal。只记录可跨进程/断电续传的恢复点，
+// 每个 chunk 不落库，按检查点间隔更新 durable_offset（见 transfer/journal.ts）。
+export const CREATE_TRANSFERS = `
+  CREATE TABLE IF NOT EXISTS transfers (
+    transfer_id        TEXT PRIMARY KEY,
+    session_id         TEXT NOT NULL,
+    owner_device_id    TEXT NOT NULL,
+    direction          TEXT NOT NULL,
+    file_name          TEXT NOT NULL,
+    mime_type          TEXT NOT NULL,
+    total_size         INTEGER NOT NULL,
+    expected_sha256    TEXT,
+    source_fingerprint TEXT NOT NULL,
+    temp_path          TEXT,
+    final_path         TEXT,
+    state              TEXT NOT NULL,
+    received_offset    INTEGER NOT NULL DEFAULT 0,
+    durable_offset     INTEGER NOT NULL DEFAULT 0,
+    next_expected_seq  INTEGER NOT NULL DEFAULT 0,
+    last_attempt_id    TEXT,
+    expires_at         INTEGER NOT NULL,
+    created_at         INTEGER NOT NULL,
+    updated_at         INTEGER NOT NULL,
+    error_code         TEXT
+  );
+`;
+
+export const CREATE_TRANSFERS_INDEXES = `
+  CREATE INDEX IF NOT EXISTS transfers_owner_state_idx ON transfers(owner_device_id, state);
+  CREATE INDEX IF NOT EXISTS transfers_expiry_idx ON transfers(expires_at);
+`;
+
 export const ALL_TABLES = [
   CREATE_ALLOWED_DIRECTORIES,
   CREATE_CONNECTED_CLIENTS,
   CREATE_DOWNLOAD_TOKENS,
   CREATE_LOCAL_MESSAGES,
   CREATE_ACCESS_LOGS,
+  CREATE_TRANSFERS,
+  CREATE_TRANSFERS_INDEXES,
 ].join('\n');
