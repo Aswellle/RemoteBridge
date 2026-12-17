@@ -16,7 +16,9 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   Range 的统一状态机；v1 帧与解码器保留，按 magic 分派并可协商版本。
 - **Host 传输 Journal**：本地 SQLite 新增 `transfers` 表记录 `received_offset` 与
   `durable_offset`，上传按字节/时间阈值 fsync 后单事务提交检查点；暂停、完成、取消
-  都会写入终态，断电或重启后只信任 `durable_offset`。
+  都会写入终态，断电或重启后只信任 `durable_offset`。进程重启扫描 sidecar 时优先读
+  Journal，把临时文件截断到 `durable_offset` 后再登记续传点，崩溃前未落盘的尾部字节
+  会被丢弃；Journal 无检查点时回退到 sidecar + 文件大小。
 - **下载路径回退保留续传点**：P2P 失败改用 Relay HTTP 时，sink 已确认写入的字节作为
   Range 续传点，不会因切换数据路径而丢弃已下载内容。
 
