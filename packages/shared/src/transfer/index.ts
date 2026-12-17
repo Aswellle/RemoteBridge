@@ -14,3 +14,4 @@ export * from './flow-control';
 export * from './receiver';
 export * from './compat';
 export * from './sender';
+export * from './session';
