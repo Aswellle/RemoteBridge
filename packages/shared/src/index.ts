@@ -28,3 +28,5 @@ export * from './transfer';
 export * from './connection-profile';
 export * from './protocol/schemas';
 export * from './protocol/errors';
+
+export * from './telemetry';
