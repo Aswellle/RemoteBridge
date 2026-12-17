@@ -30,6 +30,17 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Changed
 
+- **P2P 连接生命周期统一**：Host 与浏览器共用一套 Peer 状态机（`idle` /
+  `negotiating` / `checking` / `connected` / `degraded` / `restarting` /
+  `failed` / `closed`）与封闭的失败码（TURN 未配置、凭证过期、区域不可用、
+  relay 策略缺 TURN 等）。`RTC_SIGNAL` 携带 `peerGeneration`/`signalSeq`，
+  旧代迟到信令在两端都被丢弃；重启改为显式握手（`restart` →
+  `restart-accepted` → 新代 offer → `restart-complete`/`restart-failed`）。
+  控制面短暂断开时保留已建立的 DataChannel（15 秒宽限期），不再立即打断
+  正在传输的文件。
+- **P2P 灰度开关**：`RTC_KILL_SWITCH` 可立即全量关闭 P2P，`RTC_ROLLOUT_PERCENT`
+  按身份稳定分桶逐步放量；结论随 ICE 配置下发（`p2pEnabled`/`cohort`），
+  Host 与浏览器都会遵守，未配置时行为不变。
 - **桌面端默认不再内置本地 Relay**：默认安装包与发布流程不再复制 Relay server
   bundle 与 `@node-rs/bcrypt` 原生依赖；`bundle-relay.mjs` 仅在显式 opt-in 的
   `package:*:local-relay` 构建（`electron-builder.local-relay.config.js`）中执行。
