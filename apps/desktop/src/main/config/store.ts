@@ -12,6 +12,10 @@ import {
   resolveConnectionProfile,
   type ProfileResolution,
 } from './connection-profile';
+import {
+  LOCAL_RELAY_OPT_IN_MIGRATION_VERSION,
+  planLocalRelayOptInMigration,
+} from './local-relay-migration';
 
 // ===== 文件上传保存路径 =====
 export interface UploadPaths {
@@ -39,6 +43,8 @@ interface ConfigSchema {
   uploadPaths: UploadPaths | null;
   localRelayPort: number;
   localRelayAutoStart: boolean;
+  /** 本地 Relay opt-in 迁移版本（一次性把旧「本机」用户的自动启动意图写入 localRelayAutoStart） */
+  localRelayOptInMigrationVersion: number;
   localRelayJwtSecret: string;
   localRelayJwtRefreshSecret: string;
   localRelayAllowedOrigins: string;
@@ -70,6 +76,7 @@ const defaults: ConfigSchema = {
   uploadPaths: null,
   localRelayPort: 3002,
   localRelayAutoStart: false,
+  localRelayOptInMigrationVersion: 0,
   localRelayJwtSecret: '',
   localRelayJwtRefreshSecret: '',
   localRelayAllowedOrigins: '',
@@ -173,6 +180,28 @@ function syncConnectionProfileFromLegacy(): void {
     ...(current?.webOrigin ? { webOrigin: current.webOrigin } : {}),
   });
 }
+
+// ===== 本地 Relay opt-in 迁移 =====
+// 旧版本每次启动（首次启动或版本变化）都会无条件拉起本地 Relay。改为显式
+// opt-in 后，对已经完成首次启动且仍连接本机回环 Relay 的旧用户一次性写入
+// localRelayAutoStart=true，保持其原有连接行为与 Relay 地址不变。
+function migrateLocalRelayOptIn(): void {
+  const currentVersion = configStore.get('localRelayOptInMigrationVersion', 0);
+  if (currentVersion >= LOCAL_RELAY_OPT_IN_MIGRATION_VERSION) return;
+  const plan = planLocalRelayOptInMigration({
+    migrationVersion: currentVersion,
+    firstLaunchDone: configStore.get('firstLaunchDone', defaults.firstLaunchDone),
+    connectionMode: readConnectionProfile().profile.mode,
+    localRelayAutoStart: configStore.get('localRelayAutoStart', defaults.localRelayAutoStart),
+  });
+  if (plan.autoStart) configStore.set('localRelayAutoStart', plan.autoStart);
+  configStore.set('localRelayOptInMigrationVersion', plan.migrationVersion);
+  if (plan.migrated) {
+    log.info('已迁移本地 Relay 自动启动配置：保持原有本机 Relay 连接行为');
+  }
+}
+
+migrateLocalRelayOptIn();
 
 // ===== 导出配置操作 =====
 export const config = {
