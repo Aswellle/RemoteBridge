@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/main/logger', () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -14,6 +14,7 @@ vi.mock('../src/main/config/store', () => ({
 
 import {
   fetchHostIceConfig,
+  isHostP2pEnabled,
   resetHostIceConfigForTests,
   resolveHostIceConfig,
   startHostIceRefresh,
@@ -137,5 +138,41 @@ describe('desktop ICE config client', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('host P2P rollout', () => {
+  afterEach(() => {
+    resetHostIceConfigForTests();
+  });
+
+  it('treats a missing p2pEnabled field as allowed', async () => {
+    const fetchMock = vi.fn(async () => response({
+      success: true,
+      data: {
+        iceServers: [{ urls: ['turn:turn.example.test:3478'], username: 'u', credential: 'c' }],
+        policy: 'all',
+        expiresAt: Date.now() + 600_000,
+      },
+    }));
+    const result = await fetchHostIceConfig('http://relay/api/v1', 'token', fetchMock as any);
+    expect(result.p2pAllowed).toBe(true);
+    expect(isHostP2pEnabled()).toBe(true);
+  });
+
+  it('records the server decision when P2P is disabled', async () => {
+    const fetchMock = vi.fn(async () => response({
+      success: true,
+      data: {
+        iceServers: [{ urls: ['turn:turn.example.test:3478'], username: 'u', credential: 'c' }],
+        policy: 'all',
+        expiresAt: Date.now() + 600_000,
+        p2pEnabled: false,
+        cohort: null,
+      },
+    }));
+    const result = await fetchHostIceConfig('http://relay/api/v1', 'token', fetchMock as any);
+    expect(result.p2pAllowed).toBe(false);
+    expect(isHostP2pEnabled()).toBe(false);
   });
 });

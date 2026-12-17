@@ -29,6 +29,7 @@ import {
 } from '../ws-client/handlers';
 import { isIceConfigUsable, type RtcIceConfig } from './ice-config';
 import {
+  isHostP2pEnabled,
   resolveHostIceConfig,
   startHostIceRefresh,
   stopHostIceRefresh,
@@ -95,6 +96,10 @@ async function initializePeerManager(generation: number): Promise<void> {
     // 优先使用 Server 下发的短时 TURN 凭证；失败时退回本地 STUN-only。
     const iceConfig = await resolveHostIceConfig();
     if (generation !== setupGeneration) return;
+    if (!isHostP2pEnabled()) {
+      log.info('服务端灰度未启用 P2P，Host 保持 Legacy WSS');
+      return;
+    }
     if (!isIceConfigUsable(iceConfig)) {
       log.error('ICE 配置不可用（relay-only 但无 TURN），RTC 关闭，继续使用 Legacy WSS');
       return;

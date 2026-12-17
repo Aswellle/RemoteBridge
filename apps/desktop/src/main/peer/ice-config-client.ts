@@ -27,19 +27,42 @@ interface CacheEntry {
 
 let cached: CacheEntry | null = null;
 let inflight: Promise<RtcIceConfig> | null = null;
+/** 最近一次服务端灰度结论；未拿到时视为允许 */
+let lastP2pAllowed = true;
 let refreshTimer: NodeJS.Timeout | null = null;
 let refreshTarget: ((config: RtcIceConfig) => void) | null = null;
 
 export interface HostIceConfigResponse {
   success?: boolean;
-  data?: IceConfigApiData & { expiresAt?: number };
+  data?: IceConfigApiData & {
+    expiresAt?: number;
+    /** 服务端灰度结论；false 表示本 Host 不应启用 P2P */
+    p2pEnabled?: boolean;
+    cohort?: string;
+  };
+}
+
+/** 服务端灰度结论；缺省视为允许，保持旧服务端行为 */
+export function isHostP2pAllowed(data: HostIceConfigResponse['data'] | undefined): boolean {
+  if (!data) return true;
+  return data.p2pEnabled !== false;
+}
+
+/**
+ * 最近一次 ICE 配置请求得到的灰度结论。
+ *
+ * 单独保存而不是塞进 RtcIceConfig：灰度是部署策略，与 ICE 服务器列表
+ * 无关；混在一起会让每个调用方都要解构一次。
+ */
+export function isHostP2pEnabled(): boolean {
+  return lastP2pAllowed;
 }
 
 export async function fetchHostIceConfig(
   apiUrl: string,
   hostToken: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ config: RtcIceConfig; refreshAt: number }> {
+): Promise<{ config: RtcIceConfig; refreshAt: number; p2pAllowed: boolean }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -61,7 +84,9 @@ export async function fetchHostIceConfig(
     const refreshAt = expiresAt > 0
       ? Math.max(Date.now() + 30_000, expiresAt - REFRESH_MARGIN_MS)
       : Date.now() + NO_TURN_CACHE_MS;
-    return { config: ice, refreshAt };
+    const p2pAllowed = isHostP2pAllowed(body.data);
+    lastP2pAllowed = p2pAllowed;
+    return { config: ice, refreshAt, p2pAllowed };
   } finally {
     clearTimeout(timer);
   }
@@ -125,4 +150,5 @@ export function resetHostIceConfigForTests(): void {
   stopHostIceRefresh();
   cached = null;
   inflight = null;
+  lastP2pAllowed = true;
 }
