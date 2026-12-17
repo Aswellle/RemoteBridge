@@ -38,6 +38,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   `restart-accepted` → 新代 offer → `restart-complete`/`restart-failed`）。
   控制面短暂断开时保留已建立的 DataChannel（15 秒宽限期），不再立即打断
   正在传输的文件。
+- **Web 下载暂存（OPFS）**：浏览器把下载数据写入 Origin Private File System
+  的中间文件，元数据（文件名、大小、ETag、已写字节）存 IndexedDB；页面刷新
+  后可读到真实续传点继续下载。文件身份（名称/大小/ETag/Last-Modified）变化
+  或记录超过 24 小时时丢弃暂存重新下载，避免拼接出损坏文件。OPFS 不可用时
+  保持原有的 File System Access / Blob 路径。
 - **P2P 灰度开关**：`RTC_KILL_SWITCH` 可立即全量关闭 P2P，`RTC_ROLLOUT_PERCENT`
   按身份稳定分桶逐步放量；结论随 ICE 配置下发（`p2pEnabled`/`cohort`），
   Host 与浏览器都会遵守，未配置时行为不变。
