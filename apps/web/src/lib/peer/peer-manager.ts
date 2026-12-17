@@ -316,11 +316,49 @@ export class BrowserPeerManager {
       case 'restart':
         await this.handleRestart(payload);
         break;
+      case 'restart-accepted':
+        await this.handleRestartAccepted(payload);
+        break;
+      case 'restart-complete':
+      case 'restart-failed':
+        this.handleRestartResult(payload);
+        break;
       case 'close':
         await this.close('remote close');
         break;
       case 'ice-complete':
         break;
+    }
+  }
+
+  /**
+   * 对端接受重启：用对端给出的代数重新协商。
+   *
+   * 代数由接受方决定，避免双方各自加 1 导致代际过滤误判；对端未给出
+   * nextGeneration 时退回自增。
+   */
+  private async handleRestartAccepted(payload: RtcSignalPayload): Promise<void> {
+    const next = payload.restart?.nextGeneration;
+    const generation = next === undefined
+      ? this.peerGeneration + 1
+      : Math.max(this.peerGeneration + 1, next);
+    await this.rebuildPeer(generation);
+  }
+
+  private handleRestartResult(payload: RtcSignalPayload): void {
+    if (payload.kind === 'restart-complete') {
+      const path = payload.restart?.selectedPath;
+      if (path) {
+        this.path = path;
+        this.lifecycle.setPath(path);
+      }
+      this.lifecycle.transition('connected');
+      return;
+    }
+    const code = payload.restart?.code;
+    this.lifecycle.noteFailure(code === 'TURN_UNAVAILABLE' ? 'TURN_UNAVAILABLE' : 'RESTART_FAILED');
+    if (payload.restart?.fallbackAllowed !== false) {
+      this.options.onError?.(new Error(`重启失败: ${code ?? 'unknown'}`));
     }
   }
 
@@ -410,18 +448,16 @@ export class BrowserPeerManager {
   }
 
   /**
-   * 统一 restart：重建 Peer 并重新协商。
-   *
-   * Host 的 libdatachannel 不支持 ICE restart，只能在内部重建 PeerConnection；
-   * 为了让两端对外协议一致，浏览器也走同一条路径——递增 generation、丢弃旧
-   * PeerConnection/DataChannel、重新发 offer。旧代的迟到信令由 acceptSignal
-   * 按 generation 丢弃，不需要对端猜测本端是否已经重建。
+   * 主动发起重启：先发 restart 请求，等 Host 回 restart-accepted 拿到新代数
+   * 后再重建。Host 的 libdatachannel 只能重建 PeerConnection，因此不能像
+   * 原生浏览器那样在本端 restartIce() 后自行继续。
    */
   async restart(reason = 'restart requested'): Promise<void> {
     if (this.closed) return;
-    void reason;
-    this.lifecycle.beginRestart();
-    await this.rebuildPeer(this.peerGeneration + 1);
+    this.lifecycle.markRestarting();
+    this.sendSignal('restart', {
+      restart: { reason, nonce: generateIdentityChallenge() },
+    });
   }
 
   /**

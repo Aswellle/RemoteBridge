@@ -153,6 +153,18 @@ export class PeerLifecycle {
     return this.generation;
   }
 
+  /**
+   * 已发出重启请求、等待对端确认：只进入 restarting 并清空路径/通道，
+   * 代数由对端在 restart-accepted 中给出（见 adoptGeneration）。
+   */
+  markRestarting(): void {
+    this.restartAttempts += 1;
+    this.selectedPath = null;
+    this.dataChannelState = 'none';
+    this.state = 'restarting';
+    this.lastStateAt = this.clock();
+  }
+
   /** 对端已建立新一代：同步代数但不计为本端重启 */
   adoptGeneration(generation: number): void {
     if (generation <= this.generation) return;

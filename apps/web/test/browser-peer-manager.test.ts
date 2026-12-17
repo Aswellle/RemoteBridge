@@ -356,17 +356,67 @@ describe('BrowserPeerManager lifecycle', () => {
     expect(manager.getPeerState().lastFailureCode).toBe('ICE_FAILED');
   });
 
-  it('increments the generation and restart count when restarting locally', async () => {
-    const { manager } = createManager();
+  it('sends a restart request and waits for the host to accept it', async () => {
+    const { manager, sent, getPc } = createManager();
     await manager.connect();
     expect(manager.getPeerState().peerGeneration).toBe(0);
 
     await manager.restart('manual');
+    const request = sent.at(-1)!;
+    expect(request.kind).toBe('restart');
+    expect(request.restart?.nonce).toBeTruthy();
+    // 请求发出后尚未重建：等待 Host 给出新代数
     expect(manager.getPeerState()).toMatchObject({
-      peerGeneration: 1,
+      peerGeneration: 0,
       restartAttempts: 1,
-      state: 'negotiating',
+      state: 'restarting',
     });
+    expect(getPc().closed).toBe(false);
+  });
+
+  it('rebuilds with the generation the host accepted', async () => {
+    const { manager, sent, getPc } = createManager();
+    await manager.connect();
+    const firstPc = getPc();
+    await manager.restart('manual');
+
+    await manager.handleSignal({
+      version: 1,
+      kind: 'restart-accepted',
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      signalId: 'sig-accepted',
+      peerGeneration: 0,
+      signalSeq: 1,
+      restart: { nextGeneration: 5 },
+      sentAt: Date.now(),
+    });
+
+    expect(firstPc.closed).toBe(true);
+    expect(manager.getPeerState().peerGeneration).toBe(5);
+    expect(sent.at(-1)).toMatchObject({ kind: 'offer', peerGeneration: 5 });
+  });
+
+  it('records restart-failed without rebuilding', async () => {
+    const { manager, getPc } = createManager();
+    await manager.connect();
+    const firstPc = getPc();
+    await manager.restart('manual');
+
+    await manager.handleSignal({
+      version: 1,
+      kind: 'restart-failed',
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      signalId: 'sig-failed',
+      peerGeneration: 0,
+      signalSeq: 1,
+      restart: { code: 'RESTART_FAILED', retryAfterMs: 1000, fallbackAllowed: true },
+      sentAt: Date.now(),
+    });
+
+    expect(firstPc.closed).toBe(false);
+    expect(manager.getPeerState().lastFailureCode).toBe('RESTART_FAILED');
   });
 
   it('clears the path and data channel state when the peer is rebuilt', async () => {
@@ -374,6 +424,17 @@ describe('BrowserPeerManager lifecycle', () => {
     await manager.connect();
     getPc().triggerConnectionState('connected');
     await manager.restart('manual');
+    await manager.handleSignal({
+      version: 1,
+      kind: 'restart-accepted',
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      signalId: 'sig-accepted',
+      peerGeneration: 0,
+      signalSeq: 1,
+      restart: { nextGeneration: 1 },
+      sentAt: Date.now(),
+    });
 
     const state = manager.getPeerState();
     expect(state.selectedPath).toBeNull();

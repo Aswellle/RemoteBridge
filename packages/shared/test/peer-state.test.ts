@@ -164,3 +164,31 @@ describe('classifyIceFailure', () => {
     expect(classifyIceFailure({ relayPolicy: true, hasTurn: true })).toBeNull();
   });
 });
+
+describe('PeerLifecycle.markRestarting', () => {
+  it('enters restarting without advancing the generation', () => {
+    const { peer } = lifecycle();
+    peer.transition('negotiating');
+    peer.transition('connected');
+    peer.setPath('direct');
+    peer.setDataChannelState('open');
+
+    peer.markRestarting();
+    expect(peer.snapshot()).toMatchObject({
+      state: 'restarting',
+      peerGeneration: 0,
+      restartAttempts: 1,
+      selectedPath: null,
+      dataChannelState: 'none',
+    });
+  });
+
+  it('adopts the generation announced by the peer', () => {
+    const { peer } = lifecycle();
+    peer.transition('negotiating');
+    peer.markRestarting();
+    peer.adoptGeneration(4);
+    expect(peer.peerGeneration).toBe(4);
+    expect(peer.snapshot().restartAttempts).toBe(2);
+  });
+});
