@@ -561,3 +561,52 @@ describe('PeerManager', () => {
     expect(manager.size).toBe(0);
   });
 });
+
+describe('PeerManager restart negotiation', () => {
+  it('accepts a restart request and advertises the next generation', () => {
+    const { manager, sent, pcs } = createManager();
+    manager.handleSignal(offerPayload({ peerGeneration: 2, signalSeq: 1 }));
+    manager.handleSignal({
+      ...offerPayload({ peerGeneration: 2, signalSeq: 2 }),
+      kind: 'restart',
+      description: undefined,
+      restart: { reason: 'ice failed', nonce: 'nonce_12345' },
+    });
+
+    const accepted = sent.find((signal) => signal.kind === 'restart-accepted');
+    expect(accepted).toBeDefined();
+    expect(accepted!.restart?.nextGeneration).toBe(3);
+    // 应答仍用对端能接受的当前代数
+    expect(accepted!.peerGeneration).toBe(2);
+    expect(pcs[0].closed).toBe(true);
+    expect(manager.hasPeer('session-1')).toBe(false);
+  });
+
+  it('reports restart-failed when there is no peer to restart', () => {
+    const { manager, sent } = createManager();
+    manager.handleSignal({
+      ...offerPayload({ sessionId: 'missing' }),
+      kind: 'restart',
+      description: undefined,
+      restart: { reason: 'ice failed' },
+    });
+
+    const failed = sent.find((signal) => signal.kind === 'restart-failed');
+    expect(failed).toBeDefined();
+    expect(failed!.restart).toMatchObject({ retryAfterMs: 1000, fallbackAllowed: true });
+  });
+
+  it('ignores restart result messages from the browser', () => {
+    const { manager, pcs } = createManager();
+    manager.handleSignal(offerPayload({ peerGeneration: 1, signalSeq: 1 }));
+    manager.handleSignal({
+      ...offerPayload({ peerGeneration: 1, signalSeq: 2 }),
+      kind: 'restart-complete',
+      description: undefined,
+      restart: { nextGeneration: 2, selectedPath: 'turn' },
+    });
+
+    expect(manager.hasPeer('session-1')).toBe(true);
+    expect(pcs[0].closed).toBe(false);
+  });
+});

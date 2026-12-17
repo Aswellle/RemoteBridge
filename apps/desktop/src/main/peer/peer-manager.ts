@@ -238,12 +238,65 @@ export class PeerManager {
         this.closePeer(payload.sessionId, 'remote close');
         break;
       case 'restart':
-        // libdatachannel 不支持 ICE restart；关闭后等待对端重新 offer
-        this.closePeer(payload.sessionId, 'restart requested');
+        this.handleRestartRequest(payload);
+        break;
+      case 'restart-accepted':
+      case 'restart-complete':
+      case 'restart-failed':
+        // Host 是应答方：浏览器发起重启并负责收尾，这里只记录结果
+        this.options.logger?.debug?.('收到重启协商消息', {
+          sessionId: payload.sessionId,
+          kind: payload.kind,
+          restart: payload.restart,
+        });
         break;
       case 'ice-complete':
         break;
     }
+  }
+
+  /**
+   * 处理浏览器的重启请求。
+   *
+   * libdatachannel 不支持 ICE restart，只能重建 PeerConnection。为了不让
+   * 浏览器靠推断猜本端是否已重建，这里显式回应 restart-accepted 并给出
+   * 新代数：浏览器随后用该代数发新 offer，旧代的迟到信令按代际被丢弃。
+   */
+  private handleRestartRequest(payload: RtcSignalPayload): void {
+    const sessionId = payload.sessionId;
+    const entry = this.peers.get(sessionId);
+    if (!entry) {
+      // 没有现存 Peer：请求本端重建也无从谈起，让对端直接重新 offer
+      this.sendSignal({
+        version: 1,
+        kind: 'restart-failed',
+        sessionId,
+        clientId: payload.clientId,
+        signalId: randomUUID(),
+        peerGeneration: payload.peerGeneration ?? 0,
+        signalSeq: 0,
+        restart: { code: 'RESTART_FAILED', retryAfterMs: 1000, fallbackAllowed: true },
+        sentAt: Date.now(),
+      });
+      return;
+    }
+
+    // 应答仍用当前代数（对端才能接受），新代数放在 restart.nextGeneration
+    const currentGeneration = entry.peerGeneration;
+    const nextGeneration = entry.lifecycle.beginRestart();
+    this.sendSignal({
+      version: 1,
+      kind: 'restart-accepted',
+      sessionId,
+      clientId: payload.clientId,
+      signalId: randomUUID(),
+      peerGeneration: currentGeneration,
+      signalSeq: nextSignalSeq(entry),
+      restart: { nextGeneration },
+      sentAt: Date.now(),
+    });
+    // 关闭旧 Peer，等待浏览器用 nextGeneration 重新 offer
+    this.closePeer(sessionId, 'restart accepted');
   }
 
   get size(): number {
