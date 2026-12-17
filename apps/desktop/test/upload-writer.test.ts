@@ -2,7 +2,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { closeWriteStream, writeChunkToStream } from '../src/main/transfer/upload-writer';
+import {
+  UploadWriteError,
+  closeWriteStream,
+  uploadWriteErrorCode,
+  writeChunkToStream,
+} from '../src/main/transfer/upload-writer';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -50,9 +55,50 @@ describe('upload-writer', () => {
     stream.destroy();
     await waitForClose(stream);
 
-    await expect(writeChunkToStream(stream, Buffer.from([1]))).rejects.toThrow(
-      '上传写入流不可用',
-    );
+    await expect(writeChunkToStream(stream, Buffer.from([1]))).rejects.toMatchObject({
+      code: 'WRITE_STREAM_CLOSED',
+    });
+  });
+
+  it('rejects when the stream closes while waiting for drain', async () => {
+    const stream = fs.createWriteStream(tempFile(), { flags: 'wx', mode: 0o600 });
+    // 强制 write() 返回 false，进入 drain 等待分支
+    Object.defineProperty(stream, 'write', {
+      value: () => {
+        setImmediate(() => stream.emit('close'));
+        return false;
+      },
+    });
+
+    const err = await writeChunkToStream(stream, Buffer.from([1])).catch((e) => e);
+    expect(err).toBeInstanceOf(UploadWriteError);
+    expect(err.code).toBe('WRITE_STREAM_CLOSED');
+  });
+
+  it('rejects when the stream errors while waiting for drain', async () => {
+    const stream = fs.createWriteStream(tempFile(), { flags: 'wx', mode: 0o600 });
+    Object.defineProperty(stream, 'write', {
+      value: () => {
+        setImmediate(() => stream.emit('error', new Error('ENOSPC')));
+        return false;
+      },
+    });
+
+    const err = await writeChunkToStream(stream, Buffer.from([1])).catch((e) => e);
+    expect(err).toBeInstanceOf(UploadWriteError);
+    expect(err.code).toBe('WRITE_STREAM_ERROR');
+    expect(String(err.cause)).toContain('ENOSPC');
+  });
+
+  it('rejects with WRITE_BACKPRESSURE_TIMEOUT when drain never fires', async () => {
+    const stream = fs.createWriteStream(tempFile(), { flags: 'wx', mode: 0o600 });
+    Object.defineProperty(stream, 'write', { value: () => false });
+
+    const err = await writeChunkToStream(stream, Buffer.from([1]), { drainTimeoutMs: 20 })
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(UploadWriteError);
+    expect(err.code).toBe('WRITE_BACKPRESSURE_TIMEOUT');
+    stream.destroy();
   });
 
   it('treats closing an already-destroyed stream as a no-op', async () => {
@@ -61,5 +107,11 @@ describe('upload-writer', () => {
     await waitForClose(stream);
 
     await expect(closeWriteStream(stream)).resolves.toBeUndefined();
+  });
+
+  it('classifies write errors for callers', () => {
+    expect(uploadWriteErrorCode(new UploadWriteError('WRITE_BACKPRESSURE_TIMEOUT', 'x')))
+      .toBe('WRITE_BACKPRESSURE_TIMEOUT');
+    expect(uploadWriteErrorCode(new Error('other'))).toBeUndefined();
   });
 });
