@@ -194,6 +194,8 @@ export interface AppState {
     peerPath?: 'direct' | 'turn';
     /** P2P 失败自动回退到中继时的原因（展示给用户） */
     fallbackReason?: string;
+    /** 刷新后从暂存恢复的任务（UI 标出恢复来源） */
+    resumed?: boolean;
     startedAt: number;
   }>;
 
@@ -1358,6 +1360,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         fileSize: record.fileSize,
         progress: 0,
         status: 'pending',
+        resumed: true,
         startedAt: Date.now(),
       });
       if (get().requestDownloadResume(record.downloadId)) {

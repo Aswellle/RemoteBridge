@@ -206,6 +206,15 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm text-foreground truncate">{transfer.fileName}</span>
             <div className="flex items-center gap-1 shrink-0">
+              {transfer.resumed && (
+                <span
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                  title="刷新后从上次中断处继续"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  恢复
+                </span>
+              )}
               <TransportBadge
                 transport={transfer.transport}
                 peerPath={transfer.peerPath}

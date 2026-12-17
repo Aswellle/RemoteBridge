@@ -66,6 +66,18 @@ describe('buildTransferRows — downloads', () => {
   });
 });
 
+describe('buildTransferRows — resumed downloads', () => {
+  it('marks downloads restored after a refresh', () => {
+    const rows = buildTransferRows([download({ id: 'd-resumed', resumed: true })], []);
+    expect(rows[0].resumed).toBe(true);
+  });
+
+  it('leaves freshly started downloads unmarked', () => {
+    const rows = buildTransferRows([download({ id: 'd-new' })], []);
+    expect(rows[0].resumed).toBeUndefined();
+  });
+});
+
 describe('buildTransferRows — uploads', () => {
   it('maps in-flight upload messages and ignores history without live status', () => {
     const rows = buildTransferRows([], [

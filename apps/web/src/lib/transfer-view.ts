@@ -25,6 +25,8 @@ export interface TransferRow {
   peerPath?: 'direct' | 'turn';
   /** 自动回退原因（P2P 失败后展示） */
   fallbackReason?: string;
+  /** 刷新后从暂存恢复的任务 */
+  resumed?: boolean;
   startedAt: number;
 }
 
@@ -61,6 +63,7 @@ export function buildTransferRows(
       transport: record.transport,
       peerPath: record.peerPath,
       fallbackReason: record.fallbackReason,
+      resumed: record.resumed,
       startedAt: record.startedAt,
     };
   });
