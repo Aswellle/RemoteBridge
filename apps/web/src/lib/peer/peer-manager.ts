@@ -524,6 +524,18 @@ export class BrowserPeerManager {
     }
   }
 
+  /**
+   * 当前区域连不通时切换到下一个区域重试。
+   *
+   * 只在服务端配置了多个区域时才有意义；切换次数有上限，避免在两个
+   * 都不可用的区域之间来回重连。调用方（WebPeerSession）负责决定时机。
+   */
+  async switchRegion(nextConfig: BrowserIceConfig): Promise<void> {
+    this.options.iceConfig = nextConfig;
+    this.lifecycle.noteFailure('TURN_REGION_UNAVAILABLE');
+    await this.rebuildPeer(this.peerGeneration + 1);
+  }
+
   private attachPeer(pc: RTCPeerConnection): void {
     pc.onicecandidate = (event) => {
       const candidate = event.candidate;
@@ -555,6 +567,7 @@ export class BrowserPeerManager {
         void this.close(`peer state ${state}`);
       }
     };
+
 
     pc.ondatachannel = (event) => {
       if (this.pc !== pc) return;

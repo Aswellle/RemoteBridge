@@ -19,6 +19,11 @@ export interface WebPeerSessionOptions {
   iceConfig?: BrowserIceConfig;
   /** 重建 Peer 前重新拉取 ICE 配置（TURN 凭证到期/切换区域） */
   refreshIceConfig?: () => Promise<BrowserIceConfig | null>;
+  /**
+   * 当前区域连不通时请求下一个区域的配置；返回 null 表示没有可切换的区域。
+   * 由调用方决定「下一个区域」是谁，本模块只负责触发与重建。
+   */
+  requestRegionFailover?: () => Promise<BrowserIceConfig | null>;
   onPathChange?: (path: PeerPath) => void;
   onError?: (err: unknown) => void;
   /** 连接路径/候选统计上报（Relay 聚合，不转发） */
@@ -27,12 +32,17 @@ export interface WebPeerSessionOptions {
 
 type ProgressListener = (info: P2pProgressInfo) => void;
 
+/** 单个会话最多切换几次 TURN 区域；再多只会放大失败 */
+const MAX_REGION_SWITCH_ATTEMPTS = 1;
+
 export class WebPeerSession {
   private readonly peer: BrowserPeerManager;
   private readonly client: P2pTransferClient;
   private readonly progressListeners = new Set<ProgressListener>();
   private closed = false;
   private lastReportKey = '';
+  /** 已尝试的区域切换次数；连接成功后清零，避免在坏区域间来回重连 */
+  private regionSwitchAttempts = 0;
 
   constructor(private readonly options: WebPeerSessionOptions) {
     this.peer = new BrowserPeerManager({
@@ -48,12 +58,14 @@ export class WebPeerSession {
       },
       onStateChange: (state) => {
         if (state === 'connected') {
+          this.regionSwitchAttempts = 0;
           this.reportDiagnostics();
         } else if (state === 'failed' && !this.isChannelOpen()) {
           this.reportStats({
             path: 'failed',
             fallbackReason: 'peer connection failed',
           });
+          void this.tryRegionFailover();
         }
       },
       onError: options.onError,
@@ -71,6 +83,26 @@ export class WebPeerSession {
 
   getSessionId(): string {
     return this.options.sessionId;
+  }
+
+  /**
+   * PeerConnection 失败后切换到下一个 TURN 区域重试。
+   *
+   * 只在服务端配置了多个区域时才有意义，且每个会话最多切换一次：
+   * 两个区域都不可用时继续重连只会放大负载，此时应回退 Legacy WSS。
+   */
+  private async tryRegionFailover(): Promise<void> {
+    if (this.closed) return;
+    if (!this.options.requestRegionFailover) return;
+    if (this.regionSwitchAttempts >= MAX_REGION_SWITCH_ATTEMPTS) return;
+    this.regionSwitchAttempts += 1;
+    try {
+      const next = await this.options.requestRegionFailover();
+      if (!next || this.closed) return;
+      await this.peer.switchRegion(next);
+    } catch (err) {
+      this.options.onError?.(err);
+    }
   }
 
   /** 发起 offer；不等待通道 open（由使用方按需检查） */

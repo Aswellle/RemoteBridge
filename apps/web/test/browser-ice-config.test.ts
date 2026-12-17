@@ -7,6 +7,7 @@ import {
   hasTurnServer,
   isBrowserIceConfigUsable,
   parseStunUrls,
+  pickNextRegion,
 } from '../src/lib/peer/ice-config';
 
 function response(body: unknown, status = 200): Response {
@@ -193,5 +194,53 @@ describe('getBrowserIceConfigAsync rollout', () => {
       vi.unstubAllGlobals();
       vi.resetModules();
     }
+  });
+});
+
+describe('TURN region failover', () => {
+  it('picks the next region and wraps around', () => {
+    expect(pickNextRegion('cn', ['cn', 'us', 'eu'])).toBe('us');
+    expect(pickNextRegion('us', ['cn', 'us', 'eu'])).toBe('eu');
+    expect(pickNextRegion('eu', ['cn', 'us', 'eu'])).toBe('cn');
+  });
+
+  it('returns null when there is nothing to switch to', () => {
+    expect(pickNextRegion('cn', ['cn'])).toBeNull();
+    expect(pickNextRegion(null, [])).toBeNull();
+  });
+
+  it('starts from the first region when the current one is unknown', () => {
+    expect(pickNextRegion('ap', ['cn', 'us'])).toBe('cn');
+    expect(pickNextRegion(null, ['cn', 'us'])).toBe('cn');
+  });
+
+  it('reads region and availableRegions from the server response', async () => {
+    const fetchMock = vi.fn(async () => response({
+      success: true,
+      data: {
+        iceServers: [],
+        expiresAt: 0,
+        policy: 'all',
+        turnEnabled: false,
+        ttlSeconds: 0,
+        region: 'us',
+        availableRegions: ['cn', 'us'],
+      },
+    }));
+    const result = await fetchBrowserIceConfig('http://relay/api/v1', fetchMock as any);
+    expect(result.region).toBe('us');
+    expect(result.availableRegions).toEqual(['cn', 'us']);
+  });
+
+  it('requests the overridden region when one is passed', async () => {
+    const fetchMock = vi.fn(async () => response({
+      success: true,
+      data: { iceServers: [], expiresAt: 0, policy: 'all', turnEnabled: false, ttlSeconds: 0 },
+    }));
+    await fetchBrowserIceConfig('http://relay/api/v1', fetchMock as any, 'us');
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://relay/api/v1/network/ice-config?region=us',
+      expect.anything(),
+    );
   });
 });

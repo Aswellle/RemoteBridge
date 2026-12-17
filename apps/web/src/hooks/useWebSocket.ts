@@ -20,6 +20,7 @@ import {
   classifyBrowserIceFailure,
   getBrowserIceConfigAsync,
   isBrowserIceConfigUsable,
+  pickNextRegion,
 } from '@/lib/peer/ice-config';
 import {
   closeWebPeerSession,
@@ -169,6 +170,18 @@ export class WebSocketManager {
                 return next.p2pAllowed && isBrowserIceConfigUsable(next.config)
                   ? next.config
                   : null;
+              },
+              // 当前区域连不通：按服务端下发的区域列表换一个再试
+              requestRegionFailover: async () => {
+                const current = await getBrowserIceConfigAsync(true);
+                const next = pickNextRegion(current.region, current.availableRegions);
+                if (!next) return null;
+                const switched = await getBrowserIceConfigAsync(true, next);
+                if (!switched.p2pAllowed || !isBrowserIceConfigUsable(switched.config)) {
+                  return null;
+                }
+                logger.info('P2P TURN 区域切换', { from: current.region, to: next });
+                return switched.config;
               },
               sendSignal: (payload) => {
                 this.send({ type: WSMessageType.RTC_SIGNAL, payload, sessionId });

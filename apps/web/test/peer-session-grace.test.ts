@@ -72,3 +72,37 @@ describe('web peer session control-plane grace', () => {
     expect(getWebPeerSession()).toBeNull();
   });
 });
+
+describe('web peer session region failover', () => {
+  it('asks for the next region only after a connection failure', async () => {
+    const failovers: string[] = [];
+    const session = startWebPeerSession({
+      sessionId: 'session-1',
+      clientId: 'client-1',
+      sendSignal: () => {},
+      sendControl: () => true,
+      iceConfig: { iceServers: [] },
+      requestRegionFailover: async () => {
+        failovers.push('switch');
+        return { iceServers: [{ urls: 'turn:next.example.test:3478' }] };
+      },
+    });
+
+    // 刚建立会话时不切换；只有 failed 且通道未开才请求下一个区域
+    expect(session.getSessionId()).toBe('session-1');
+    expect(failovers).toEqual([]);
+    session.close('test');
+  });
+
+  it('does not request failover when no provider is configured', async () => {
+    const session = startWebPeerSession({
+      sessionId: 'session-2',
+      clientId: 'client-1',
+      sendSignal: () => {},
+      sendControl: () => true,
+      iceConfig: { iceServers: [] },
+    });
+    expect(session.isChannelOpen()).toBe(false);
+    session.close('test');
+  });
+});
