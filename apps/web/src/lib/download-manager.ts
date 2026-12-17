@@ -6,6 +6,10 @@ import { useAppStore } from '@/store/app-store';
 import { RELAY_API_URL as RELAY_API_BASE } from './env';
 import { anchorDownload, createDownloadSink, type DownloadSink } from './download/download-sink';
 import {
+  persistDownload,
+  removePersistedDownload,
+} from './download/download-resume-store';
+import {
   createIndexedDbStagingStore,
   getOpfsRoot,
   isOpfsAvailable,
@@ -185,6 +189,20 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
     status: 'downloading',
   });
 
+  // 记录恢复元数据：刷新后要能按原 downloadId 重新申请授权继续下载
+  const sessionId = store.sessionId;
+  if (sessionId) {
+    persistDownload({
+      downloadId: download.id,
+      fileName,
+      filePath: download.filePath,
+      fileSize: payload.fileSize || existing?.expectedSize || 0,
+      ...(payload.etag ? { etag: payload.etag } : {}),
+      ...(payload.lastModified ? { lastModified: payload.lastModified } : {}),
+      sessionId,
+    });
+  }
+
   // Host 返回的是它本机文件服务器的地址（127.0.0.1）。浏览器与 Host 不在同一台
   // 机器时该地址不可达，必须改走 Relay 代理（代理会向 Host 转发并流式传回）。
   const isHostLocalUrl = /127\.0\.0\.1|localhost/.test(payload.downloadUrl);
@@ -354,6 +372,7 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
 
     await state.sink.finish();
     clearResumeState(download.id);
+    removePersistedDownload(download.id);
     useAppStore.getState().updateDownload(download.id, {
       status: 'completed',
       progress: 100,
@@ -369,6 +388,7 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
       // 用户主动取消 —— 不弹错误提示，仅标记取消状态
       void state.sink.abort('cancelled').catch(() => {});
       clearResumeState(download.id);
+      removePersistedDownload(download.id);
       useAppStore.getState().updateDownload(download.id, { status: 'error', error: '下载已取消' });
       return;
     }
