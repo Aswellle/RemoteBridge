@@ -26,14 +26,8 @@ module.exports = {
     releaseType: 'release',
   },
 
-  // relay/ 目录是本地 Relay 的 esbuild 包（bundle.js + wrapper.js + native deps）。
-  extraResources: [
-    {
-      // 本地 Relay bundle（由 scripts/bundle-relay.mjs 生成，package:* 前自动运行）
-      from: path.resolve(__dirname, 'resources', 'relay'),
-      to: 'relay',
-    },
-  ],
+  // 默认安装包不包含本地 Relay（可选高级能力）。需要内置本地 Relay 的构建
+  // 使用 electron-builder.local-relay.config.js（package:*:local-relay 脚本）。
 
   win: {
     target: [
