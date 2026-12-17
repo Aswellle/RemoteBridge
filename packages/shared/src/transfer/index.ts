@@ -7,3 +7,6 @@ export * from './model';
 export * from './manager';
 export * from './transport';
 export * from './p2p-frame-codec';
+export * from './crc32c';
+export * from './identity';
+export * from './frame-v2';
