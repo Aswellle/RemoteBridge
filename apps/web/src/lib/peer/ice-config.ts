@@ -8,7 +8,12 @@
  *
  * 长期 TURN shared secret 永不下发到浏览器。
  */
-import type { IceConfigData, IceServerConfig } from '@remotebridge/shared';
+import {
+  classifyIceFailure,
+  type IceConfigData,
+  type IceServerConfig,
+  type PeerFailureCode,
+} from '@remotebridge/shared';
 import { RELAY_API_URL } from '@/lib/env';
 import { logger } from '@/lib/logger';
 
@@ -107,6 +112,21 @@ export function hasTurnServer(config: BrowserIceConfigResult): boolean {
 
 export function isBrowserIceConfigUsable(config: BrowserIceConfigResult): boolean {
   return config.iceTransportPolicy !== 'relay' || hasTurnServer(config);
+}
+
+/**
+ * 把 ICE 配置问题映射成两端共用的失败码。
+ *
+ * P2P 不可用时 UI 与日志需要区分「部署没配 TURN」和「凭证/区域故障」，
+ * 否则用户只能看到一句笼统的「P2P 不可用」。
+ */
+export function classifyBrowserIceFailure(
+  config: BrowserIceConfigResult,
+): PeerFailureCode | null {
+  const relayPolicy = config.iceTransportPolicy === 'relay';
+  const hasTurn = hasTurnServer(config);
+  if (!relayPolicy && hasTurn) return null;
+  return classifyIceFailure({ relayPolicy, hasTurn });
 }
 
 interface CacheEntry {

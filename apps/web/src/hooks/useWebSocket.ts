@@ -17,6 +17,7 @@ import { resolveUploadAck } from '@/lib/upload-ack';
 import { logger } from '@/lib/logger';
 import { RELAY_WS_URL, APP_VERSION, RTC_ENABLED } from '@/lib/env';
 import {
+  classifyBrowserIceFailure,
   getBrowserIceConfigAsync,
   isBrowserIceConfigUsable,
 } from '@/lib/peer/ice-config';
@@ -146,7 +147,11 @@ export class WebSocketManager {
             const iceConfig = await getBrowserIceConfigAsync();
             if (this.ws?.readyState !== WebSocket.OPEN) return;
             if (!isBrowserIceConfigUsable(iceConfig)) {
-              logger.warn('ICE 配置不可用（relay-only 但无 TURN），P2P 关闭，继续使用 Legacy WSS');
+              // 明确失败原因：relay-only 缺 TURN 与「完全没有 TURN」要区分，
+              // 否则运维只能看到笼统的「P2P 不可用」。
+              logger.warn('ICE 配置不可用，P2P 关闭，继续使用 Legacy WSS', {
+                reason: classifyBrowserIceFailure(iceConfig) ?? 'ICE_CONFIG_UNAVAILABLE',
+              });
               return;
             }
             startWebPeerSession({

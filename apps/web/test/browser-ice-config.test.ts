@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   buildBrowserIceConfig,
   buildBrowserIceConfigFromApi,
+  classifyBrowserIceFailure,
   fetchBrowserIceConfig,
   hasTurnServer,
   isBrowserIceConfigUsable,
@@ -123,5 +124,24 @@ describe('web ICE config', () => {
     } finally {
       delete process.env.NEXT_PUBLIC_RTC_TURN_REGION;
     }
+  });
+});
+
+describe('classifyBrowserIceFailure', () => {
+  it('returns null when TURN is present', () => {
+    expect(classifyBrowserIceFailure({
+      iceServers: [{ urls: 'turn:turn.example.test:3478', username: 'u', credential: 'c' }],
+    })).toBeNull();
+  });
+
+  it('reports RELAY_POLICY_NO_TURN for relay-only without TURN', () => {
+    expect(classifyBrowserIceFailure({
+      iceServers: [{ urls: 'stun:stun.example.test:3478' }],
+      iceTransportPolicy: 'relay',
+    })).toBe('RELAY_POLICY_NO_TURN');
+  });
+
+  it('reports TURN_UNAVAILABLE when nothing is configured', () => {
+    expect(classifyBrowserIceFailure({ iceServers: [] })).toBe('TURN_UNAVAILABLE');
   });
 });
