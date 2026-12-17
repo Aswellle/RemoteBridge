@@ -30,6 +30,17 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Changed
 
+- **Web 保存位置在点击时选定**：下载数据要等 Relay 响应后才开始流动，那时浏览器
+  用户激活已过期，`showSaveFilePicker` 会被拒绝。改为在点击下载的同步调用栈内
+  发起选择，句柄存入 IndexedDB（`downloadId` 键，24 小时 TTL），完成后把暂存内容
+  逐块写入该句柄，权限失效或写入失败时退回浏览器保存。批量下载不逐个弹窗，数据
+  先进暂存。
+- **Web 上传源句柄**：文件选择优先走 File System Access，选出的文件附带持久化
+  句柄并随上传一起保存（`uploadId` 键，1 小时 TTL）；连接建立后权限仍在的上传
+  自动续传，权限退回 `prompt` 时由恢复面板在点击手势内申请。句柄不可用时保持
+  「重新选择同一文件」的原有流程。
+- **下载暂存容量与清理**：设置页展示未完成下载的条数、字节数与浏览器存储配额
+  占用，并提供清理入口；连接建立时自动清理超过 TTL 的暂存。
 - **P2P 连接生命周期统一**：Host 与浏览器共用一套 Peer 状态机（`idle` /
   `negotiating` / `checking` / `connected` / `degraded` / `restarting` /
   `failed` / `closed`）与封闭的失败码（TURN 未配置、凭证过期、区域不可用、
