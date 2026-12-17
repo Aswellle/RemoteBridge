@@ -133,7 +133,10 @@ class FileSystemDownloadSink implements DownloadSink {
  */
 class OpfsDownloadSink implements DownloadSink {
   readonly kind = 'opfs' as const;
-  constructor(private readonly staging: StagingHandle) {}
+  constructor(
+    private readonly staging: StagingHandle,
+    private readonly fileName: string,
+  ) {}
 
   get bytesWritten(): number {
     return this.staging.bytesWritten();
@@ -143,9 +146,16 @@ class OpfsDownloadSink implements DownloadSink {
     await this.staging.write(chunk);
   }
 
+  /**
+   * 提交：把暂存内容交给浏览器保存，成功后删除暂存。
+   *
+   * 只有走到这里才认为文件「交付给用户」；中途失败时暂存保留，刷新后可
+   * 按 durable offset 继续，不会出现「下载完成但文件是半截」的情况。
+   */
   async finish(): Promise<void> {
-    // 暂存本身不提交：调用方负责把内容拷到目标位置后再 discard
-    await this.staging.readAll();
+    const chunks = await this.staging.readAll();
+    saveBlob(new Blob(chunks as BlobPart[]), this.fileName);
+    await this.staging.discard();
   }
 
   async abort(reason: string): Promise<void> {
@@ -197,7 +207,7 @@ export async function createDownloadSink(
 async function defaultCreateDownloadSink(
   options: CreateDownloadSinkOptions,
 ): Promise<DownloadSink> {
-  if (options.opfsStaging) return new OpfsDownloadSink(options.opfsStaging);
+  if (options.opfsStaging) return new OpfsDownloadSink(options.opfsStaging, options.fileName);
 
   const picker = typeof window !== 'undefined'
     ? (window as unknown as WindowWithPicker).showSaveFilePicker

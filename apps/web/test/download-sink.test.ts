@@ -150,11 +150,13 @@ describe('OPFS download sink', () => {
     expect(state().discarded).toBe(true);
   });
 
-  it('returns the staged chunks on finish', async () => {
-    const { handle } = stagingHandle();
+  it('delivers the staged content and discards it on finish', async () => {
+    const { handle, state } = stagingHandle();
     const sink = await createDownloadSink({ fileName: 'a.bin', opfsStaging: handle });
     await sink.write(new Uint8Array([7, 8]));
     await sink.finish();
     expect(handle.bytesWritten()).toBe(2);
+    // 只有交付成功才删除暂存，避免出现「完成但文件是半截」
+    expect(state().discarded).toBe(true);
   });
 });
