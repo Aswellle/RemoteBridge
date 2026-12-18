@@ -188,6 +188,8 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
   const isCancelled = transfer.status === 'cancelled';
   const isSkipped = transfer.status === 'skipped';
   const isPaused = transfer.status === 'paused';
+  // 下一步动作：只有存在重试入口时才提示，避免指向不存在的按钮
+  const canRetry = isError && (transfer.kind === 'download' || hasRetryableUpload(transfer.id));
 
   return (
     <div className="px-4 py-3 hover:bg-secondary/30 transition-colors">
@@ -283,7 +285,12 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
           {!isActive && (
             <div className="mt-1 text-xs text-muted-foreground">
               {isCompleted && <span>已完成 · {formatFileSize(transfer.fileSize)}</span>}
-              {isError && <span className="text-destructive">{transfer.error || '传输失败'}</span>}
+              {isError && (
+                <span className="text-destructive">
+                  {transfer.error || '传输失败'}
+                  {canRetry && <span className="text-muted-foreground"> · 可点击右侧重试</span>}
+                </span>
+              )}
               {isCancelled && <span>已取消</span>}
               {isSkipped && <span>已跳过 · {transfer.error || '同名文件已存在'}</span>}
             </div>
