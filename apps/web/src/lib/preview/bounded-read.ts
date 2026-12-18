@@ -25,7 +25,6 @@ export async function readBoundedResponse(response: Response, limit: number): Pr
       const remaining = limit - received;
       if (value.byteLength >= remaining) {
         chunks.push(value.subarray(0, remaining));
-        received = limit;
         break;
       }
       chunks.push(value);

@@ -812,7 +812,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         clientTimestamp: now,
       },
       timestamp: now,
-      sessionId: sessionId || undefined,
+      sessionId,
     };
 
     wsInstance.send(JSON.stringify(message));
