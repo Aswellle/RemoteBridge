@@ -14,7 +14,8 @@ function respond(init: {
   headers?: Record<string, string>;
 }): Response {
   const headers = new Headers(init.headers ?? {});
-  return new Response(init.body ?? new Uint8Array(0), { status: init.status, headers });
+  const body = init.body ?? new Uint8Array(0);
+  return new Response(body as unknown as BodyInit, { status: init.status, headers });
 }
 
 describe('parseContentRange', () => {
