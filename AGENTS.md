@@ -278,6 +278,18 @@ Coverage gates: **shared** (v8: statements 80, branches 75, functions 85, lines 
 
 Recent fixes covered by tests: PIN atomic consumption (`pin-race.test.ts`), CORS whitelist (`cors-whitelist.test.ts`), upload quota enforcement (`upload-quota.test.ts`), path-guard symlink resolution (`path-guard-symlink.test.ts`), proxy rate limiting (`proxy-ratelimit.test.ts`), clientid validation (`clientid-validation.test.ts`), session lifetime expiry (`session-lifetime.test.ts`).
 
+### Browser tests (Playwright + axe-core)
+
+`pnpm test:e2e` runs `e2e/a11y-smoke.spec.ts` in real Chromium against a `next dev`
+started by Playwright's `webServer` (no backend needed — the pages render their
+disconnected state). It checks axe-core `wcag2a`/`wcag2aa` violations at
+critical/serious impact on the connect, dashboard and privacy pages, asserts the
+connect page is reachable with Tab alone, and compares the connect page against
+dark/light screenshot baselines (`e2e/a11y-smoke.spec.ts-snapshots/`, platform-
+suffixed). `pnpm test:e2e:update` regenerates the baselines; `test-results/` and
+`playwright-report/` are gitignored. This is the only place colour contrast is
+verified — happy-dom cannot compute rendered pixels.
+
 ### Backpressure soak (opt-in)
 
 `test/soak-backpressure.test.ts` is skipped unless `RB_SOAK=1`. Each cycle pauses a fake Host's socket, streams 256 KB upload frames until the relay enforces its 8 MB host buffer (client closed with 4008/4009), then samples `/health.memory`. Run:
