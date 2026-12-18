@@ -42,6 +42,12 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Changed
 
+- **Web 文本预览窗口化**：只渲染视口附近的行（上下各 40 行缓冲），其余用占位
+  撑出滚动高度，DOM 节点数与文件行数解耦；服务器忽略 Range 返回整份文件时，
+  读取到 1MB 即取消流，内存占用不再随文件大小增长。
+- **浏览器端无障碍与视觉回归**：新增 Playwright 用例在真实 Chromium 里运行
+  axe-core（wcag2a/2aa）与连接页深/浅双主题截图基线；首次运行即发现并修复了
+  侧栏「返回连接页」按钮的对比度问题。
 - **Web 预览改为区间流式**：视频与 PDF 预览先探测代理是否透传 `Range`，支持时
   把代理 URL 直接交给浏览器原生控件按需拉取，不再把整份文件读进内存；不支持
   （Host 离线、令牌过期、代理返回完整响应）时退回原有完整下载路径。
