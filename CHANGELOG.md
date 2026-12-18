@@ -10,6 +10,14 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **消息 outbox 与投递状态**：`MSG_TEXT` 现在先落库再投递——Relay 在事务里分配
+  会话内单调序号（`seq`），成功后才转发并回 `MSG_ACCEPTED`；写库失败回
+  `MESSAGE_PERSIST_FAILED` 且不投递，避免对端收到却拉不到历史。发送端带
+  `idempotencyKey`（与消息 id 相同），重发命中已有行时不会重复落库。接收端本地
+  持久化后回 `MSG_DELIVERED`，Relay 转发为 `MSG_DELIVERY_RECEIPT`，发送端据此
+  区分「已保存」与「已送达」。Web 端在断线期间把消息写入本地 outbox，重连后
+  按幂等键重发，并用本地最大 `seq` 作为 cursor 增量补齐断线期间的消息。
+  新增 `POST /messages/:sessionId/read` 同步已读状态。
 - **传输协议 v2 与持久化恢复点**：`packages/shared` 新增 `TransferIdentityV2` /
   `TransferManifestV2` / `TransferAckV2`、带 magic + CRC32C 的 v2 二进制帧、接收端
   序号/偏移/generation 校验与分级 ACK、发送端 credit 窗口，以及跨 P2P / WSS / HTTP
