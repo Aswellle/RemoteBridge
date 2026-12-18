@@ -38,6 +38,13 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Changed
 
+- **Web 预览改为区间流式**：视频与 PDF 预览先探测代理是否透传 `Range`，支持时
+  把代理 URL 直接交给浏览器原生控件按需拉取，不再把整份文件读进内存；不支持
+  （Host 离线、令牌过期、代理返回完整响应）时退回原有完整下载路径。
+- **Web 无障碍与交互修复**：视频进度条与音量条补 `role="slider"` 与方向键/
+  Home/End 操作，键盘用户可定位播放位置；消息列表只在用户停在底部时自动跟随，
+  向上浏览历史不再被新消息拽回；主色降至满足正文 AA 对比度的色值；文件列表
+  翻页按钮扩大触控命中区；预览对话框补充可访问名称。
 - **Web 保存位置在点击时选定**：下载数据要等 Relay 响应后才开始流动，那时浏览器
   用户激活已过期，`showSaveFilePicker` 会被拒绝。改为在点击下载的同步调用栈内
   发起选择，句柄存入 IndexedDB（`downloadId` 键，24 小时 TTL），完成后把暂存内容
