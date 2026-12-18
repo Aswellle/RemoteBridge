@@ -228,7 +228,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
   // 通过 REST 发送消息（降级备用，优先走 WebSocket）
   fastify.post<{
     Params: { sessionId: string };
-    Body: { content: string; type?: string };
+    Body: { content: string; type?: string; idempotencyKey?: string };
   }>('/messages/:sessionId', async (request, reply) => {
     // 验证 JWT
     const token = extractTokenFromRequest(request.headers);
@@ -255,7 +255,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
     }
 
     const { sessionId } = request.params;
-    const { content, type = 'text' } = request.body;
+    const { content, type = 'text', idempotencyKey } = request.body;
 
     if (!content || content.trim().length === 0) {
       return reply.code(400).send({
@@ -335,22 +335,36 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
     const messageId = randomUUID();
     const direction = isHost ? 'host_to_client' : 'client_to_host';
 
+    // 幂等键来自发送端（与 WS 路径同语义）：REST 回退重试不会写出重复消息。
+    // 只接受 URL 安全字符，且不能长到撑爆索引
+    const normalizedKey = typeof idempotencyKey === 'string'
+      && idempotencyKey.length > 0
+      && idempotencyKey.length <= 128
+      && /^[A-Za-z0-9_-]+$/.test(idempotencyKey)
+      ? idempotencyKey
+      : undefined;
+
     const record = insertMessageRecord({
       id: messageId,
       sessionId,
       direction,
       content: content.trim(),
       type: type as Message['type'],
+      ...(normalizedKey ? { idempotencyKey: normalizedKey } : {}),
     });
 
+    // 幂等命中时 insertMessageRecord 返回的是原行 id：推送与响应都必须用它，
+    // 否则重发会广播出一个表里不存在的 messageId，对端按它去重就对不上。
+    const storedId = record.id;
+
     // 通过 WebSocket 实时推送
-    // id/payload.messageId 必须与上面写入 messages 表的 messageId 一致 ——
+    // id/payload.messageId 必须与 messages 表里的行 id 一致 ——
     // 两端据此做去重主键（见 RelayRoutingFields 路由字段约定），否则会与正常
     // WS 中继路径产生不同的去重键，导致桌面端/Web 端重复持久化同一条消息。
     const senderType = isHost ? 'host' : 'client';
     if (isHost) {
       sendToClient(session[0].clientId, {
-        id: messageId,
+        id: storedId,
         type: WSMessageType.MSG_TEXT,
         payload: {
           content: content.trim(),
@@ -358,7 +372,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
           senderType,
           clientId: session[0].clientId,
           sessionId,
-          messageId,
+          messageId: storedId,
           seq: record.seq,
         },
         timestamp: Date.now(),
@@ -366,7 +380,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
       });
     } else {
       sendToHost(session[0].hostId, {
-        id: messageId,
+        id: storedId,
         type: WSMessageType.MSG_TEXT,
         payload: {
           content: content.trim(),
@@ -374,7 +388,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
           senderType,
           clientId: payload.sub,
           sessionId,
-          messageId,
+          messageId: storedId,
           seq: record.seq,
         },
         timestamp: Date.now(),
@@ -385,7 +399,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
     const response: ApiResponse<Message> = {
       success: true,
       data: {
-        id: messageId,
+        id: storedId,
         sessionId,
         direction,
         content: content.trim(),
