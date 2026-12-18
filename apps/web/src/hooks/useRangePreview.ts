@@ -26,6 +26,8 @@ export function useRangePreview(filePath: string | null) {
   const [streamUrl, setStreamUrl] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  // 首次渲染的初始值就是 probing；这里不再同步 setState，避免 effect 内
+  // 直接改状态触发级联渲染。手动重试时由 retry 先置回 probing。
   const probe = useCallback(async () => {
     if (!filePath || !sessionId) {
       setMode('fallback');
@@ -34,7 +36,6 @@ export function useRangePreview(filePath: string | null) {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    setMode('probing');
 
     const url = buildPreviewProxyUrl(sessionId, filePath);
     try {
