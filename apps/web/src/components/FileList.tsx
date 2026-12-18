@@ -258,7 +258,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
                 <button
                   onClick={() => setPage(paged.page - 1)}
                   disabled={paged.page === 0}
-                  className="p-1 rounded border border-border hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] rounded border border-border hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed"
                   aria-label="上一页"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -266,7 +266,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
                 <button
                   onClick={() => setPage(paged.page + 1)}
                   disabled={paged.page >= paged.totalPages - 1}
-                  className="p-1 rounded border border-border hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] rounded border border-border hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed"
                   aria-label="下一页"
                 >
                   <ChevronRight className="w-4 h-4" />
