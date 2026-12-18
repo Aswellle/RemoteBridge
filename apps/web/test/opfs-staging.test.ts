@@ -3,7 +3,6 @@ import {
   STAGING_TTL_MS,
   clearAllStaging,
   createMemoryStagingStore,
-  discardStaging,
   getStagingUsage,
   isSameIdentity,
   isStagingExpired,
