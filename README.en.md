@@ -128,6 +128,13 @@ pnpm --filter @remotebridge/web dev        # web only
 pnpm --filter @remotebridge/desktop dev    # desktop Host only
 ```
 
+Tests:
+
+```sh
+pnpm --filter @remotebridge/<pkg> test     # unit tests (shared / server / desktop / web)
+pnpm test:e2e                              # browser a11y and visual regression (Playwright + axe-core)
+```
+
 > **Desktop native module note**: `better-sqlite3` must match the Electron ABI. If the desktop app crashes with a `NODE_MODULE_VERSION` mismatch, run `.\scripts\dev-desktop.ps1` on Windows, or `cd apps/desktop && npx @electron/rebuild -f -w better-sqlite3` on macOS / Linux.
 
 ---
@@ -266,7 +273,9 @@ docker compose up -d
 
 **Production hardening**: non-root (uid 1001) · server ≤1 CPU / 512 MB, web ≤0.5 CPU / 256 MB · log rotation `max-size: 10m` · `no-new-privileges` blocks privilege escalation · `depends_on: service_healthy` accepts traffic only when ready · Caddy completes HSTS / X-Content-Type-Options / X-Frame-Options / Referrer-Policy / Permissions-Policy
 
-**Optional TURN fallback** (when RTC direct transfer is enabled): set `ICE_STUN_URLS` / `ICE_TURN_URLS` / `TURN_SHARED_SECRET` in `.env` alongside a coturn instance for a relay path on restricted networks. Multi-region deployments can use `TURN_REGIONS` (JSON) and `TURN_DEFAULT_REGION`; multi-instance deployments can set `RB_REDIS_URL` to forward control-plane messages over Redis Pub/Sub (single-instance stays the default).
+**Optional TURN fallback** (when RTC direct transfer is enabled): set `ICE_STUN_URLS` / `ICE_TURN_URLS` / `TURN_SHARED_SECRET` in `.env` alongside a coturn instance for a relay path on restricted networks. Multi-region deployments can use `TURN_REGIONS` (JSON) and `TURN_DEFAULT_REGION`.
+
+**Multi-instance deployments**: setting `RB_REDIS_URL` forwards RTC signaling, control messages and session revocation between instances over Redis Pub/Sub (single-instance stays the default). Binary file frames, however, **only travel between WebSockets on the same instance**, so a session's Host and Client connections must land on the same instance — the reverse proxy needs session-affinity routing. Without it, file requests return `503 HOST_ON_OTHER_INSTANCE` (distinct from a real `502 HOST_OFFLINE`), and the `cluster` block in `/health` reports `dataPlane: "local-socket"` with the requirement spelled out.
 
 ### Bare Metal
 

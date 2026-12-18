@@ -1706,11 +1706,19 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
   // --- MSG_TEXT: 文本消息 ---
   client.on(WSMessageType.MSG_TEXT, (payload: MsgTextPayload) => {
     // Relay 运行时注入 messageId/sessionId，但 shared 类型中为可选字段 — 此处断言访问
-    const msgPayload = payload as MsgTextPayload & { messageId?: string; sessionId?: string; senderId?: string; senderLabel?: string };
+    const msgPayload = payload as MsgTextPayload & {
+      messageId?: string;
+      sessionId?: string;
+      senderId?: string;
+      senderLabel?: string;
+      clientId?: string;
+      seq?: number;
+    };
+    const messageId = msgPayload.messageId || randomUUID();
 
     try {
       db.insertMessage({
-        id: msgPayload.messageId || randomUUID(),
+        id: messageId,
         sessionId: msgPayload.sessionId || '',
         direction: 'host_to_client',
         content: msgPayload.content || '',
@@ -1721,6 +1729,18 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
     } catch (err) {
       log.error('持久化收到的消息失败:', err);
     }
+
+    // 本地已持久化：回送达确认，发送端据此把状态从「已保存」推进到「已送达」。
+    // 持久化失败也照常回执——消息已交给渲染进程展示，重发只会产生重复气泡。
+    client.send({
+      type: WSMessageType.MSG_DELIVERED,
+      payload: {
+        messageId,
+        deliveredAt: Date.now(),
+        ...(msgPayload.clientId ? { clientId: msgPayload.clientId } : {}),
+        ...(msgPayload.sessionId ? { sessionId: msgPayload.sessionId } : {}),
+      },
+    });
 
     // 通知渲染进程
     getMainWindow()?.webContents.send('event:new-message', payload);

@@ -10,6 +10,18 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **消息 outbox 与投递状态**：`MSG_TEXT` 现在先落库再投递——Relay 在事务里分配
+  会话内单调序号（`seq`），成功后才转发并回 `MSG_ACCEPTED`；写库失败回
+  `MESSAGE_PERSIST_FAILED` 且不投递，避免对端收到却拉不到历史。发送端带
+  `idempotencyKey`（与消息 id 相同），重发命中已有行时不会重复落库。接收端本地
+  持久化后回 `MSG_DELIVERED`，Relay 转发为 `MSG_DELIVERY_RECEIPT`，发送端据此
+  区分「已保存」与「已送达」。Web 端在断线期间把消息写入本地 outbox，重连后
+  按幂等键重发，并用本地最大 `seq` 作为 cursor 增量补齐断线期间的消息。
+  新增 `POST /messages/:sessionId/read` 同步已读状态。
+- **多实例部署自检**：`RB_REDIS_URL` 启用跨实例控制面后，启动时会记录数据面
+  约束（二进制文件帧只走本地 socket，多实例需要粘性路由），并把结论写入
+  `/health` 的 `cluster` 块（`dataPlane: "local-socket"` + 要求说明）。总线未连上
+  或部署形态为多实例时输出启动警告，避免配置问题拖到第一次文件传输才暴露。
 - **传输协议 v2 与持久化恢复点**：`packages/shared` 新增 `TransferIdentityV2` /
   `TransferManifestV2` / `TransferAckV2`、带 magic + CRC32C 的 v2 二进制帧、接收端
   序号/偏移/generation 校验与分级 ACK、发送端 credit 窗口，以及跨 P2P / WSS / HTTP
@@ -30,6 +42,30 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Changed
 
+- **Web 文本预览窗口化**：只渲染视口附近的行（上下各 40 行缓冲），其余用占位
+  撑出滚动高度，DOM 节点数与文件行数解耦；服务器忽略 Range 返回整份文件时，
+  读取到 1MB 即取消流，内存占用不再随文件大小增长。
+- **浏览器端无障碍与视觉回归**：新增 Playwright 用例在真实 Chromium 里运行
+  axe-core（wcag2a/2aa）与连接页深/浅双主题截图基线；首次运行即发现并修复了
+  侧栏「返回连接页」按钮的对比度问题。
+- **Web 预览改为区间流式**：视频与 PDF 预览先探测代理是否透传 `Range`，支持时
+  把代理 URL 直接交给浏览器原生控件按需拉取，不再把整份文件读进内存；不支持
+  （Host 离线、令牌过期、代理返回完整响应）时退回原有完整下载路径。
+- **Web 无障碍与交互修复**：视频进度条与音量条补 `role="slider"` 与方向键/
+  Home/End 操作，键盘用户可定位播放位置；消息列表只在用户停在底部时自动跟随，
+  向上浏览历史不再被新消息拽回；主色降至满足正文 AA 对比度的色值；文件列表
+  翻页按钮扩大触控命中区；预览对话框补充可访问名称。
+- **Web 保存位置在点击时选定**：下载数据要等 Relay 响应后才开始流动，那时浏览器
+  用户激活已过期，`showSaveFilePicker` 会被拒绝。改为在点击下载的同步调用栈内
+  发起选择，句柄存入 IndexedDB（`downloadId` 键，24 小时 TTL），完成后把暂存内容
+  逐块写入该句柄，权限失效或写入失败时退回浏览器保存。批量下载不逐个弹窗，数据
+  先进暂存。
+- **Web 上传源句柄**：文件选择优先走 File System Access，选出的文件附带持久化
+  句柄并随上传一起保存（`uploadId` 键，1 小时 TTL）；连接建立后权限仍在的上传
+  自动续传，权限退回 `prompt` 时由恢复面板在点击手势内申请。句柄不可用时保持
+  「重新选择同一文件」的原有流程。
+- **下载暂存容量与清理**：设置页展示未完成下载的条数、字节数与浏览器存储配额
+  占用，并提供清理入口；连接建立时自动清理超过 TTL 的暂存。
 - **P2P 连接生命周期统一**：Host 与浏览器共用一套 Peer 状态机（`idle` /
   `negotiating` / `checking` / `connected` / `degraded` / `restarting` /
   `failed` / `closed`）与封闭的失败码（TURN 未配置、凭证过期、区域不可用、

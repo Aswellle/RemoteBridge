@@ -11,6 +11,10 @@
  */
 import { logger } from '../logger';
 import type { StagingHandle } from './opfs-staging';
+import {
+  querySaveTargetPermission,
+  type SaveTargetHandle,
+} from './save-target-store';
 
 export const BLOB_SINK_MAX_BYTES = 256 * 1024 * 1024;
 
@@ -136,6 +140,7 @@ class OpfsDownloadSink implements DownloadSink {
   constructor(
     private readonly staging: StagingHandle,
     private readonly fileName: string,
+    private readonly saveTarget?: SaveTargetHandle,
   ) {}
 
   get bytesWritten(): number {
@@ -147,15 +152,51 @@ class OpfsDownloadSink implements DownloadSink {
   }
 
   /**
-   * 提交：把暂存内容交给浏览器保存，成功后删除暂存。
+   * 提交：把暂存内容交给用户可见的目标，成功后删除暂存。
    *
+   * 优先写入用户在点击下载时选好的 File System Access 句柄——逐块导出，
+   * 大文件不驻留内存；句柄权限失效或不存在时退回 Blob 导出。
    * 只有走到这里才认为文件「交付给用户」；中途失败时暂存保留，刷新后可
    * 按 durable offset 继续，不会出现「下载完成但文件是半截」的情况。
    */
   async finish(): Promise<void> {
+    if (this.saveTarget && await this.writeToSaveTarget()) {
+      await this.staging.discard();
+      return;
+    }
     const chunks = await this.staging.readAll();
     saveBlob(new Blob(chunks as BlobPart[]), this.fileName);
     await this.staging.discard();
+  }
+
+  /**
+   * 写入已持久化的目标句柄。
+   *
+   * 只查询权限、不申请：申请必须在用户手势里进行，这里没有手势，直接退回
+   * Blob 导出并由恢复面板提示重新授权。
+   */
+  private async writeToSaveTarget(): Promise<boolean> {
+    const handle = this.saveTarget!;
+    const permission = await querySaveTargetPermission(handle);
+    if (permission !== 'granted') {
+      logger.info('保存目标句柄权限已失效，改用浏览器保存', { permission });
+      return false;
+    }
+    let writable: Awaited<ReturnType<SaveTargetHandle['createWritable']>> | null = null;
+    try {
+      writable = await handle.createWritable();
+      await this.staging.exportTo((chunk) => writable!.write(chunk));
+      await writable.close();
+      return true;
+    } catch (err) {
+      logger.warn('写入保存目标失败，改用浏览器保存', err);
+      try {
+        await writable?.abort?.('write failed');
+      } catch {
+        // abort 失败不影响回退
+      }
+      return false;
+    }
   }
 
   async abort(reason: string): Promise<void> {
@@ -186,6 +227,8 @@ export interface CreateDownloadSinkOptions {
   blobLimit?: number;
   /** 已打开的 OPFS 暂存；提供时优先于 File System Access */
   opfsStaging?: StagingHandle;
+  /** 用户在点击下载时选好的保存目标（与 OPFS 暂存配合使用） */
+  saveTarget?: SaveTargetHandle;
 }
 
 export type DownloadSinkFactory = (
@@ -209,7 +252,9 @@ export async function createDownloadSink(
 async function defaultCreateDownloadSink(
   options: CreateDownloadSinkOptions,
 ): Promise<DownloadSink> {
-  if (options.opfsStaging) return new OpfsDownloadSink(options.opfsStaging, options.fileName);
+  if (options.opfsStaging) {
+    return new OpfsDownloadSink(options.opfsStaging, options.fileName, options.saveTarget);
+  }
 
   const picker = typeof window !== 'undefined'
     ? (window as unknown as WindowWithPicker).showSaveFilePicker

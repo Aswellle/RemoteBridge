@@ -6,6 +6,7 @@ import { WSMessageType, type RespPreviewReadyPayload, type RespPreviewErrorPaylo
 import { useAppStore } from '@/store/app-store';
 import { RELAY_API_URL as RELAY_API_BASE } from '@/lib/env';
 import { isImageTooLarge, readImageDimensions } from '@/lib/preview-limits';
+import { readBoundedResponse } from '@/lib/preview/bounded-read';
 
 
 // ===== 预览状态 =====
@@ -134,8 +135,14 @@ export function usePreview() {
 
 
 
-              .then(res => {
+              .then(async res => {
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                // 请求了 Range 却拿到 200：服务器忽略了区间，响应体是整份文件。
+                // 此时不能直接 blob()——100MB+ 的文本会整份进内存。只读前
+                // PREVIEW_PARTIAL_BYTES 字节然后取消，保证内存占用与文件大小无关。
+                if (isLargeFile && res.status === 200 && res.body) {
+                  return readBoundedResponse(res, PREVIEW_PARTIAL_BYTES);
+                }
                 return res.blob();
               })
               .then(async blob => {

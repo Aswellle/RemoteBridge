@@ -2,10 +2,11 @@ import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { db } from '../db/client';
 import { messages, sessions } from '../db/schema';
-import { eq, and, desc, gt } from 'drizzle-orm';
+import { eq, and, desc, gt, asc } from 'drizzle-orm';
 import { extractTokenFromRequest, verifyAccessToken } from '../utils/jwt';
 import { verifyHostTokenActive } from '../utils/host-token-check';
 import { sendToClient, sendToHost } from '../ws/relay';
+import { insertMessageRecord, markSessionMessagesRead } from '../ws/message-outbox';
 import { WSMessageType, MESSAGE_TYPES , MAX_MESSAGE_TEXT_LENGTH } from '@remotebridge/shared';
 import type { ApiResponse, Message } from '@remotebridge/shared';
 
@@ -19,7 +20,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
   // 拉取消息历史（分页）
   fastify.get<{
     Params: { sessionId: string };
-    Querystring: { page?: string; limit?: string; since?: string };
+    Querystring: { page?: string; limit?: string; since?: string; sinceSeq?: string };
   }>('/messages/:sessionId', async (request, reply) => {
     // 验证 JWT
     const token = extractTokenFromRequest(request.headers);
@@ -95,29 +96,28 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
       });
     }
 
-    // 查询消息
-    let query = db.select()
-      .from(messages)
-      .where(eq(messages.sessionId, sessionId))
-      .orderBy(desc(messages.createdAt))
-      .limit(limit)
-      .offset((page - 1) * limit);
+    // sinceSeq：outbox cursor 增量同步。序号单调，比 createdAt（秒级）更精确：
+    // 同一秒内多条消息用 since 过滤会漏。历史行 seq 为 NULL，不在增量结果里。
+    const sinceSeqRaw = request.query.sinceSeq ? parseInt(request.query.sinceSeq, 10) : undefined;
+    const sinceSeq = sinceSeqRaw !== undefined && Number.isFinite(sinceSeqRaw) && sinceSeqRaw >= 0
+      ? sinceSeqRaw
+      : undefined;
 
-    if (since) {
-      query = db.select()
-        .from(messages)
-        .where(
-          and(
-            eq(messages.sessionId, sessionId),
-            gt(messages.createdAt, since)
-          )
-        )
-        .orderBy(desc(messages.createdAt))
-        .limit(limit)
-        .offset((page - 1) * limit);
+    // 查询消息
+    const conditions = [eq(messages.sessionId, sessionId)];
+    if (sinceSeq !== undefined) {
+      conditions.push(gt(messages.seq, sinceSeq));
+    } else if (since) {
+      conditions.push(gt(messages.createdAt, since));
     }
 
-    const result = await query;
+    // 增量同步按 seq 升序（cursor 语义），分页/全量按时间倒序（最新在前）
+    const result = await db.select()
+      .from(messages)
+      .where(and(...conditions))
+      .orderBy(sinceSeq !== undefined ? asc(messages.seq) : desc(messages.createdAt))
+      .limit(limit)
+      .offset(sinceSeq !== undefined ? 0 : (page - 1) * limit);
 
     const response: ApiResponse<Message[]> = {
       success: true,
@@ -129,6 +129,8 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
         type: m.type as Message['type'],
         createdAt: m.createdAt,
         readAt: m.readAt || undefined,
+        ...(m.seq !== null && m.seq !== undefined ? { seq: m.seq } : {}),
+        ...(m.acceptedAt !== null && m.acceptedAt !== undefined ? { acceptedAt: m.acceptedAt } : {}),
       })),
       error: null,
       timestamp: Date.now(),
@@ -189,6 +191,8 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
       type: messages.type,
       createdAt: messages.createdAt,
       readAt: messages.readAt,
+      seq: messages.seq,
+      acceptedAt: messages.acceptedAt,
     })
       .from(messages)
       .innerJoin(sessions, eq(messages.sessionId, sessions.id))
@@ -210,6 +214,8 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
         type: m.type as Message['type'],
         createdAt: m.createdAt,
         readAt: m.readAt || undefined,
+        ...(m.seq !== null && m.seq !== undefined ? { seq: m.seq } : {}),
+        ...(m.acceptedAt !== null && m.acceptedAt !== undefined ? { acceptedAt: m.acceptedAt } : {}),
       })),
       error: null,
       timestamp: Date.now(),
@@ -222,7 +228,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
   // 通过 REST 发送消息（降级备用，优先走 WebSocket）
   fastify.post<{
     Params: { sessionId: string };
-    Body: { content: string; type?: string };
+    Body: { content: string; type?: string; idempotencyKey?: string };
   }>('/messages/:sessionId', async (request, reply) => {
     // 验证 JWT
     const token = extractTokenFromRequest(request.headers);
@@ -249,7 +255,7 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
     }
 
     const { sessionId } = request.params;
-    const { content, type = 'text' } = request.body;
+    const { content, type = 'text', idempotencyKey } = request.body;
 
     if (!content || content.trim().length === 0) {
       return reply.code(400).send({
@@ -324,28 +330,41 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
       });
     }
 
-    // 创建消息记录
+    // 创建消息记录（REST 回退与 WS 路径共用 outbox，序号与幂等语义一致）
     const now = Math.floor(Date.now() / 1000);
     const messageId = randomUUID();
     const direction = isHost ? 'host_to_client' : 'client_to_host';
 
-    await db.insert(messages).values({
+    // 幂等键来自发送端（与 WS 路径同语义）：REST 回退重试不会写出重复消息。
+    // 只接受 URL 安全字符，且不能长到撑爆索引
+    const normalizedKey = typeof idempotencyKey === 'string'
+      && idempotencyKey.length > 0
+      && idempotencyKey.length <= 128
+      && /^[A-Za-z0-9_-]+$/.test(idempotencyKey)
+      ? idempotencyKey
+      : undefined;
+
+    const record = insertMessageRecord({
       id: messageId,
       sessionId,
       direction,
       content: content.trim(),
       type: type as Message['type'],
-      createdAt: now,
+      ...(normalizedKey ? { idempotencyKey: normalizedKey } : {}),
     });
 
+    // 幂等命中时 insertMessageRecord 返回的是原行 id：推送与响应都必须用它，
+    // 否则重发会广播出一个表里不存在的 messageId，对端按它去重就对不上。
+    const storedId = record.id;
+
     // 通过 WebSocket 实时推送
-    // id/payload.messageId 必须与上面写入 messages 表的 messageId 一致 ——
+    // id/payload.messageId 必须与 messages 表里的行 id 一致 ——
     // 两端据此做去重主键（见 RelayRoutingFields 路由字段约定），否则会与正常
     // WS 中继路径产生不同的去重键，导致桌面端/Web 端重复持久化同一条消息。
     const senderType = isHost ? 'host' : 'client';
     if (isHost) {
       sendToClient(session[0].clientId, {
-        id: messageId,
+        id: storedId,
         type: WSMessageType.MSG_TEXT,
         payload: {
           content: content.trim(),
@@ -353,14 +372,15 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
           senderType,
           clientId: session[0].clientId,
           sessionId,
-          messageId,
+          messageId: storedId,
+          seq: record.seq,
         },
         timestamp: Date.now(),
         sessionId,
       });
     } else {
       sendToHost(session[0].hostId, {
-        id: messageId,
+        id: storedId,
         type: WSMessageType.MSG_TEXT,
         payload: {
           content: content.trim(),
@@ -368,7 +388,8 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
           senderType,
           clientId: payload.sub,
           sessionId,
-          messageId,
+          messageId: storedId,
+          seq: record.seq,
         },
         timestamp: Date.now(),
         sessionId,
@@ -378,12 +399,14 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
     const response: ApiResponse<Message> = {
       success: true,
       data: {
-        id: messageId,
+        id: storedId,
         sessionId,
         direction,
         content: content.trim(),
         type: type as Message['type'],
         createdAt: now,
+        seq: record.seq,
+        acceptedAt: record.acceptedAt,
       },
       error: null,
       timestamp: Date.now(),
@@ -391,4 +414,76 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
 
     return reply.code(201).send(response);
   });
+
+  // --- POST /messages/:sessionId/read ---
+  // 标记会话内 Host → Client 的消息为已读。
+  // 已读状态属于「谁读的」：只允许该会话的 Client 调用，Host 不需要已读语义。
+  fastify.post<{ Params: { sessionId: string } }>(
+    '/messages/:sessionId/read',
+    async (request, reply) => {
+      const token = extractTokenFromRequest(request.headers);
+      if (!token) {
+        return reply.code(401).send({
+          success: false,
+          data: null,
+          error: { code: 'UNAUTHORIZED', message: '缺少认证令牌' },
+          timestamp: Date.now(),
+        });
+      }
+
+      let payload: any;
+      try {
+        payload = verifyAccessToken(token);
+      } catch {
+        return reply.code(401).send({
+          success: false,
+          data: null,
+          error: { code: 'INVALID_TOKEN', message: '认证令牌无效或已过期' },
+          timestamp: Date.now(),
+        });
+      }
+
+      if (payload.type !== 'client') {
+        return reply.code(403).send({
+          success: false,
+          data: null,
+          error: { code: 'FORBIDDEN', message: '仅客户端可标记已读' },
+          timestamp: Date.now(),
+        });
+      }
+
+      const { sessionId } = request.params;
+      const session = await db.select()
+        .from(sessions)
+        .where(eq(sessions.id, sessionId))
+        .limit(1);
+
+      if (!session.length) {
+        return reply.code(404).send({
+          success: false,
+          data: null,
+          error: { code: 'SESSION_NOT_FOUND', message: '会话不存在' },
+          timestamp: Date.now(),
+        });
+      }
+
+      // 只允许会话自身的 Client 标记，避免任意客户端改写他人已读状态
+      if (session[0].clientId !== payload.sub) {
+        return reply.code(403).send({
+          success: false,
+          data: null,
+          error: { code: 'FORBIDDEN', message: '无权操作此会话' },
+          timestamp: Date.now(),
+        });
+      }
+
+      const updated = markSessionMessagesRead(sessionId);
+      return reply.send({
+        success: true,
+        data: { updated },
+        error: null,
+        timestamp: Date.now(),
+      });
+    },
+  );
 }

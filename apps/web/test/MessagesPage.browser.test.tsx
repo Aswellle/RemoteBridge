@@ -14,6 +14,7 @@ const { mockState } = vi.hoisted(() => {
       direction: 'host_to_client' | 'client_to_host';
       type: string;
       timestamp: number;
+      deliveryState?: 'queued' | 'accepted' | 'delivered' | 'read' | 'failed';
     }>,
     sendMessage: vi.fn(),
     sendFile: vi.fn(),
@@ -113,6 +114,31 @@ describe('MessagesPage (component)', () => {
     expect(mockState.markMessagesRead).toHaveBeenCalled();
     expect(container.textContent).toContain('from host');
   });
+  it('shows the delivery state only on messages sent by this client', () => {
+    mockState.messages = [
+      { id: 'a', content: 'mine', direction: 'client_to_host', type: 'text', timestamp: 1000, deliveryState: 'accepted' },
+      { id: 'b', content: 'theirs', direction: 'host_to_client', type: 'text', timestamp: 2000 },
+    ];
+
+    const container = render(<MessagesPage />);
+
+    // 自己发的消息标出服务端已保存；对端消息没有 outbox 状态，
+    // 因此整个列表里只出现一次状态文案
+    const labels = Array.from(container.querySelectorAll('[aria-label]'))
+      .map((el) => el.getAttribute('aria-label'))
+      .filter((label) => label?.includes('服务端已保存') || label?.includes('对端已'));
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toContain('服务端已保存');
+  });
+
+  it('marks a failed delivery visibly', () => {
+    mockState.messages = [
+      { id: 'f', content: 'lost', direction: 'client_to_host', type: 'text', timestamp: 1000, deliveryState: 'failed' },
+    ];
+    const container = render(<MessagesPage />);
+    expect(container.textContent).toContain('发送失败');
+  });
+
   it('does not throw when messages change repeatedly (regression: effect must not loop)', () => {
     // 模拟 effect 依赖 messages 变化时的重渲染 —— 如果 effect 错误地 setState 触发
     // 无限循环，flushSync 内的渲染会抛出 "Maximum update depth exceeded"

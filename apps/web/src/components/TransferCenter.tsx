@@ -188,6 +188,8 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
   const isCancelled = transfer.status === 'cancelled';
   const isSkipped = transfer.status === 'skipped';
   const isPaused = transfer.status === 'paused';
+  // 下一步动作：只有存在重试入口时才提示，避免指向不存在的按钮
+  const canRetry = isError && (transfer.kind === 'download' || hasRetryableUpload(transfer.id));
 
   return (
     <div className="px-4 py-3 hover:bg-secondary/30 transition-colors">
@@ -206,6 +208,15 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm text-foreground truncate">{transfer.fileName}</span>
             <div className="flex items-center gap-1 shrink-0">
+              {transfer.resumed && (
+                <span
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                  title="刷新后从上次中断处继续"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  恢复
+                </span>
+              )}
               <TransportBadge
                 transport={transfer.transport}
                 peerPath={transfer.peerPath}
@@ -257,6 +268,12 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
               <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
                 <span>
                   <span className="tabular-nums">{formatFileSize(transfer.transferredBytes)} / {formatFileSize(transfer.fileSize)}</span>
+                  {/* 续传起点是固定值（暂存里已有的字节），不会随进度增长 */}
+                  {transfer.resumeFrom !== undefined && transfer.resumeFrom > 0 && (
+                    <span className="ml-2 text-amber-600" title="本次从中断处继续，未从头下载">
+                      续传自 {formatFileSize(transfer.resumeFrom)}
+                    </span>
+                  )}
                 </span>
                 <span className="flex items-center gap-2 tabular-nums">
                   {isPaused && <span className="text-amber-600">等待重连</span>}
@@ -274,7 +291,12 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
           {!isActive && (
             <div className="mt-1 text-xs text-muted-foreground">
               {isCompleted && <span>已完成 · {formatFileSize(transfer.fileSize)}</span>}
-              {isError && <span className="text-destructive">{transfer.error || '传输失败'}</span>}
+              {isError && (
+                <span className="text-destructive">
+                  {transfer.error || '传输失败'}
+                  {canRetry && <span className="text-muted-foreground"> · 可点击右侧重试</span>}
+                </span>
+              )}
               {isCancelled && <span>已取消</span>}
               {isSkipped && <span>已跳过 · {transfer.error || '同名文件已存在'}</span>}
             </div>

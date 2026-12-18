@@ -362,6 +362,9 @@ describe('validator registry — every message type validates a sample', () => {
     [WSMessageType.MSG_TEXT, { content: 'hello' }],
     [WSMessageType.MSG_SYSTEM, { content: 'hello', level: 'info' }],
     [WSMessageType.MSG_NOTIFICATION, { message: 'hello', level: 'warning' }],
+    [WSMessageType.MSG_ACCEPTED, { messageId: 'm1', seq: 1, acceptedAt: 1_700_000_000_000 }],
+    [WSMessageType.MSG_DELIVERED, { messageId: 'm1', deliveredAt: 1_700_000_000_000 }],
+    [WSMessageType.MSG_DELIVERY_RECEIPT, { messageId: 'm1', deliveredAt: 1_700_000_000_000 }],
     [WSMessageType.CMD_CANCEL_TRANSFER, { transferId: 't1' }],
     [WSMessageType.RESP_TRANSFER_STATE, {
       transferId: 't1',

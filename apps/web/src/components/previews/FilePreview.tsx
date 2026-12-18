@@ -182,6 +182,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
           className="bg-background rounded-2xl shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden"
           role="dialog"
           aria-modal="true"
+          aria-labelledby="file-preview-title"
           ref={modalRef}
           initial={{ opacity: 0, scale: 0.9, y: 20 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -193,7 +194,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
           <div className="flex items-center justify-between px-4 py-3 sm:px-6 sm:py-4 border-b border-border">
             <div className="flex items-center min-w-0">
               <CategoryIcon className="w-5 h-5 mr-2 sm:mr-3 text-muted-foreground shrink-0" />
-              <h2 className="text-base sm:text-lg font-semibold text-foreground truncate">{fileName}</h2>
+              <h2 id="file-preview-title" className="text-base sm:text-lg font-semibold text-foreground truncate">{fileName}</h2>
             </div>
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 ml-2 sm:ml-4">
               <button

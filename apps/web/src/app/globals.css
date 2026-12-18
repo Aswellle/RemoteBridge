@@ -75,7 +75,9 @@
     --card-foreground: 210 40% 96%;
     --popover: 217 33% 12%;
     --popover-foreground: 210 40% 96%;
-    --primary: 217 91% 60%;        /* blue-500 */
+    /* 50% 而非 blue-500：按钮与气泡用白字压在 primary 上，blue-500 的对比度
+       约 3.7:1，不满足 AA 正文 4.5:1；降到 blue-600 后约 5.1:1 */
+    --primary: 217 91% 50%;        /* blue-600 */
     --primary-foreground: 210 40% 98%;
     --secondary: 217 33% 17%;      /* gray-700 */
     --secondary-foreground: 210 40% 96%;
@@ -101,7 +103,8 @@
     --card-foreground: 222 47% 11%;
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
-    --primary: 217 91% 55%;
+    /* 与深色主题同理：白字需要 AA 级对比度 */
+    --primary: 217 91% 45%;
     --primary-foreground: 210 40% 98%;
     --secondary: 214 32% 91%;
     --secondary-foreground: 222 47% 11%;

@@ -171,8 +171,8 @@ function SidebarContent({
         ) : (
           <button
             onClick={() => connectionStatus === 'connected' ? setConfirmingReturn(true) : onReturnToConnect()}
-            className={`mt-2 w-full px-3 py-2 text-primary text-sm rounded-lg transition-colors ${
-              connectionStatus === 'connected' ? 'bg-primary/10 hover:bg-primary/20' : 'bg-primary/20 hover:bg-primary/40'
+            className={`mt-2 w-full px-3 py-2 text-foreground text-sm rounded-lg border border-primary/30 transition-colors ${
+              connectionStatus === 'connected' ? 'bg-primary/10 hover:bg-primary/20' : 'bg-primary/20 hover:bg-primary/30'
             }`}
           >
             返回连接页

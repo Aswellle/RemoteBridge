@@ -143,6 +143,76 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
     setCurrentTime(t);
   }, [duration]);
 
+  // 键盘操作进度条：原生 div 不是 slider，必须自己处理方向键，
+  // 否则只有鼠标/触控用户能定位播放位置
+  const handleProgressKeyDown = (e: React.KeyboardEvent) => {
+    const video = videoRef.current;
+    if (!video || !duration) return;
+    switch (e.key) {
+      case 'ArrowLeft':
+      case 'ArrowDown':
+        e.preventDefault();
+        e.stopPropagation();
+        seekToFraction((video.currentTime - SEEK_STEP) / duration);
+        break;
+      case 'ArrowRight':
+      case 'ArrowUp':
+        e.preventDefault();
+        e.stopPropagation();
+        seekToFraction((video.currentTime + SEEK_STEP) / duration);
+        break;
+      case 'Home':
+        e.preventDefault();
+        e.stopPropagation();
+        seekToFraction(0);
+        break;
+      case 'End':
+        e.preventDefault();
+        e.stopPropagation();
+        seekToFraction(1);
+        break;
+      case 'PageUp':
+        e.preventDefault();
+        e.stopPropagation();
+        seekToFraction((video.currentTime + SEEK_STEP * 6) / duration);
+        break;
+      case 'PageDown':
+        e.preventDefault();
+        e.stopPropagation();
+        seekToFraction((video.currentTime - SEEK_STEP * 6) / duration);
+        break;
+    }
+    handleActivity();
+  };
+
+  const handleVolumeKeyDown = (e: React.KeyboardEvent) => {
+    switch (e.key) {
+      case 'ArrowLeft':
+      case 'ArrowDown':
+        e.preventDefault();
+        e.stopPropagation();
+        handleVolumeChange(effectiveVolume - VOLUME_STEP);
+        break;
+      case 'ArrowRight':
+      case 'ArrowUp':
+        e.preventDefault();
+        e.stopPropagation();
+        handleVolumeChange(effectiveVolume + VOLUME_STEP);
+        break;
+      case 'Home':
+        e.preventDefault();
+        e.stopPropagation();
+        handleVolumeChange(0);
+        break;
+      case 'End':
+        e.preventDefault();
+        e.stopPropagation();
+        handleVolumeChange(1);
+        break;
+    }
+    handleActivity();
+  };
+
   const handleProgressPointerDown = (e: React.PointerEvent) => {
     e.preventDefault();
     setIsSeeking(true);
@@ -433,8 +503,17 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
         {/* Progress bar */}
         <div
           ref={progressBarRef}
-          className="group relative h-2 mb-3 cursor-pointer rounded-full bg-white/25 hover:h-3 transition-[height]"
+          role="slider"
+          tabIndex={0}
+          aria-label="播放进度"
+          aria-valuemin={0}
+          aria-valuemax={Math.max(0, Math.round(duration))}
+          aria-valuenow={Math.round(currentTime)}
+          aria-valuetext={`${formatTime(currentTime)} / ${formatTime(duration)}`}
+          aria-orientation="horizontal"
+          className="group relative h-2 mb-3 cursor-pointer rounded-full bg-white/25 hover:h-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground transition-[height]"
           onPointerDown={handleProgressPointerDown}
+          onKeyDown={handleProgressKeyDown}
         >
           {/* Buffered */}
           <div
@@ -483,8 +562,17 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
               </button>
               <div
                 ref={volumeBarRef}
-                className="group relative w-20 h-1.5 cursor-pointer rounded-full bg-white/25 hover:h-2.5 transition-[height]"
+                role="slider"
+                tabIndex={0}
+                aria-label="音量"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(effectiveVolume * 100)}
+                aria-valuetext={`${Math.round(effectiveVolume * 100)}%`}
+                aria-orientation="horizontal"
+                className="group relative w-20 h-1.5 cursor-pointer rounded-full bg-white/25 hover:h-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground transition-[height]"
                 onPointerDown={handleVolumePointerDown}
+                onKeyDown={handleVolumeKeyDown}
               >
                 <div
                   className="absolute inset-y-0 left-0 rounded-full bg-foreground"

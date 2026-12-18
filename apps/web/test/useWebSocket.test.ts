@@ -15,6 +15,7 @@ vi.mock('@/store/app-store', () => ({
 vi.mock('@/lib/download-manager', () => ({
   handleDownloadReady: vi.fn(),
   handleDownloadError: vi.fn(),
+  pruneExpiredStaging: vi.fn(async () => 0),
 }));
 vi.mock('sonner', () => ({
   toast: { error: vi.fn(), warning: vi.fn(), success: vi.fn() },
@@ -79,7 +80,13 @@ interface MockState {
   setCurrentPath: ReturnType<typeof vi.fn>;
   listAllowed: ReturnType<typeof vi.fn>;
   resumePendingUploads: ReturnType<typeof vi.fn>;
+  messages: Array<{ id: string }>;
   restorePersistedDownloads: ReturnType<typeof vi.fn>;
+  restoreUploadSources: ReturnType<typeof vi.fn>;
+  flushMessageOutbox: ReturnType<typeof vi.fn>;
+  updateMessageDelivery: ReturnType<typeof vi.fn>;
+  reportMessageDelivered: ReturnType<typeof vi.fn>;
+  syncMessagesSinceSeq: ReturnType<typeof vi.fn>;
 }
 
 function createMockStore(sessionId: string | null = 'test-session') {
@@ -99,7 +106,13 @@ function createMockStore(sessionId: string | null = 'test-session') {
     setCurrentPath: vi.fn(),
     listAllowed: vi.fn(),
     resumePendingUploads: vi.fn(),
+    messages: [],
     restorePersistedDownloads: vi.fn(),
+    restoreUploadSources: vi.fn(async () => 0),
+    flushMessageOutbox: vi.fn(() => 0),
+    updateMessageDelivery: vi.fn(),
+    reportMessageDelivered: vi.fn(),
+    syncMessagesSinceSeq: vi.fn(async () => 0),
   };
   return { getState: () => state, state };
 }
@@ -385,6 +398,73 @@ describe('WebSocketManager', () => {
       expect(store.state.addMessage).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'm1', content: 'hello from host', direction: 'host_to_client', type: 'text' })
       );
+    });
+
+    it('reports delivery after storing an inbound host message', async () => {
+      const { store, ws } = await openConnectedSocket();
+
+      dispatchMessage(ws, {
+        id: 'm2',
+        type: 'MSG_TEXT',
+        senderType: 'host',
+        payload: { content: 'hi', messageId: 'm2' },
+        timestamp: 1700000000000,
+        sessionId: 'test-session',
+      });
+
+      expect(store.state.reportMessageDelivered).toHaveBeenCalledWith('m2');
+    });
+
+    it('does not re-insert an own message echoed by the relay', async () => {
+      const { store, ws } = await openConnectedSocket();
+      store.state.messages = [{ id: 'own-1' }];
+
+      dispatchMessage(ws, {
+        id: 'own-1',
+        type: 'MSG_TEXT',
+        senderType: 'client',
+        payload: { content: 'mine', messageId: 'own-1', seq: 7 },
+        timestamp: 1700000000000,
+        sessionId: 'test-session',
+      });
+
+      expect(store.state.addMessage).not.toHaveBeenCalled();
+      expect(store.state.updateMessageDelivery).toHaveBeenCalledWith('own-1', 'accepted', 7);
+      expect(store.state.reportMessageDelivered).not.toHaveBeenCalled();
+    });
+
+    it('marks the message accepted on MSG_ACCEPTED', async () => {
+      const { store, ws } = await openConnectedSocket();
+
+      dispatchMessage(ws, {
+        id: 'acc1',
+        type: 'MSG_ACCEPTED',
+        payload: { messageId: 'own-2', seq: 12, acceptedAt: 1700000000000 },
+        timestamp: 1700000000000,
+        sessionId: 'test-session',
+      });
+
+      expect(store.state.updateMessageDelivery).toHaveBeenCalledWith('own-2', 'accepted', 12);
+    });
+
+    it('marks the message delivered on MSG_DELIVERY_RECEIPT', async () => {
+      const { store, ws } = await openConnectedSocket();
+
+      dispatchMessage(ws, {
+        id: 'rcpt1',
+        type: 'MSG_DELIVERY_RECEIPT',
+        payload: { messageId: 'own-3', deliveredAt: 1700000000000 },
+        timestamp: 1700000000000,
+        sessionId: 'test-session',
+      });
+
+      expect(store.state.updateMessageDelivery).toHaveBeenCalledWith('own-3', 'delivered');
+    });
+
+    it('flushes the outbox and syncs by cursor when the socket opens', async () => {
+      const { store } = await openConnectedSocket();
+      expect(store.state.flushMessageOutbox).toHaveBeenCalled();
+      expect(store.state.syncMessagesSinceSeq).toHaveBeenCalledWith('test-session');
     });
 
     it('updates the file message to completed on RESP_UPLOAD_ACK', async () => {

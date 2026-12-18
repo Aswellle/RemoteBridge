@@ -11,6 +11,7 @@ import {
   RespP2pUploadStoppedPayload,
   MAX_UPLOAD_FILE_BYTES,
   MessageType,
+  MessageDeliveryState,
   TransferTransportError,
 } from '@remotebridge/shared';
 import api from '@/lib/api';
@@ -28,12 +29,30 @@ import {
   removePersistedDownload,
 } from '@/lib/download/download-resume-store';
 import {
+  beginSaveTargetPick,
+  clearSaveTargetCancellation,
+} from '@/lib/download/save-target-store';
+import {
   clearPersistedUploads,
   loadPersistedUploads,
   matchesPersistedUpload,
   persistPendingUpload,
   removePersistedUpload,
 } from '@/lib/upload-resume-store';
+import {
+  getSourceHandle,
+  loadSourceHandle,
+  persistSourceHandle,
+  removeSourceHandle,
+  restoreSourceFile,
+} from '@/lib/upload/source-handle-store';
+import {
+  getOutboxEntry,
+  listPendingOutboxEntries,
+  noteSendAttempt,
+  putOutboxEntry,
+  updateOutboxEntry,
+} from '@/lib/message-outbox';
 
 export interface SendFileOptions {
   /** 保存到 Host 的哪个配置目录；缺省按文件类型 */
@@ -162,6 +181,10 @@ export interface AppState {
     peerPath?: 'direct' | 'turn';
     /** P2P 失败自动回退到 Legacy WS 时的原因 */
     fallbackReason?: string;
+    /** 消息投递状态（文本消息的 outbox 跟踪） */
+    deliveryState?: MessageDeliveryState;
+    /** 服务端分配的会话序号（收到 MSG_ACCEPTED 后写入） */
+    seq?: number;
   }>;
   unreadCount: number;
 
@@ -183,6 +206,10 @@ export interface AppState {
     peerPath?: 'direct' | 'turn';
     /** P2P 失败自动回退到中继时的原因（展示给用户） */
     fallbackReason?: string;
+    /** 刷新后从暂存恢复的任务（UI 标出恢复来源） */
+    resumed?: boolean;
+    /** 本次续传的起始字节（暂存里已有的内容长度） */
+    resumeFrom?: number;
     startedAt: number;
   }>;
 
@@ -203,6 +230,14 @@ export interface AppState {
   updateDownload: (id: string, updates: Partial<AppState['activeDownloads'][0]>) => void;
   clearCompletedDownloads: () => void;
   sendMessage: (content: string) => void;
+  /** 重连后重发仍为 queued 的消息；返回重发条数 */
+  flushMessageOutbox: () => number;
+  /** 回写消息投递状态 */
+  updateMessageDelivery: (messageId: string, state: MessageDeliveryState, seq?: number) => void;
+  /** 向 Relay 上报已本地持久化的消息 */
+  reportMessageDelivered: (messageId: string) => void;
+  /** 读取本地 outbox 中该消息的投递状态 */
+  getOutboxState: (messageId: string) => MessageDeliveryState | undefined;
   sendFile: (file: File, options?: SendFileOptions) => Promise<void>;
   /** WebSocket 重连后，从 Host 已写入字节处继续暂停的上传 */
   resumePendingUploads: () => void;
@@ -210,16 +245,31 @@ export interface AppState {
   retryUpload: (uploadId: string) => boolean;
   /** 页面刷新后，用用户重新选择的文件恢复暂停的上传 */
   resumePersistedUpload: (uploadId: string, file: File) => { ok: boolean; reason?: string };
+  /** 用持久化的 File System Access 句柄自动恢复上传；返回恢复条数 */
+  restoreUploadSources: () => Promise<number>;
   connect: (pin: string, clientLabel: string) => Promise<void>;
   disconnect: () => void;
   listAllowed: () => void;
   listDir: (path: string) => void;
-  requestDownload: (filePath: string) => void;
+  /**
+   * 请求下载。
+   *
+   * `promptSaveTarget` 为 true（默认）时在本次调用栈内同步弹出保存位置选择，
+   * 拿到可在刷新后复用的目标句柄；批量下载应传 false，避免连续弹出多个对话框。
+   */
+  requestDownload: (filePath: string, options?: { promptSaveTarget?: boolean }) => void;
   /** 以原 downloadId 作为 requestId 重新申请下载授权，用于断点续传 */
   requestDownloadResume: (downloadId: string) => boolean;
   /** 页面刷新后把未完成的下载放回列表并重新申请授权 */
   restorePersistedDownloads: () => number;
   loadMessageHistory: (sessionId: string, page?: number) => Promise<void>;
+  /**
+   * 按会话序号增量拉取历史（outbox cursor）。
+   *
+   * 断线期间对端发出的消息不会实时到达，重连后用本地最大 seq 补齐；
+   * 返回新增条数。没有本地序号时退化为完整历史加载。
+   */
+  syncMessagesSinceSeq: (sessionId: string) => Promise<number>;
 }
 
 // ===== 上传发送与断点续传 =====
@@ -245,6 +295,7 @@ export function pendingUploadCountForTests(): number {
 export function finishPendingUpload(uploadId: string): void {
   pendingUploads.delete(uploadId);
   removePersistedUpload(uploadId);
+  void removeSourceHandle(uploadId);
   releaseUploadAckTracker(uploadId);
 }
 
@@ -252,6 +303,7 @@ export function finishPendingUpload(uploadId: string): void {
 export function cancelPendingUpload(uploadId: string): void {
   pendingUploads.delete(uploadId);
   removePersistedUpload(uploadId);
+  void removeSourceHandle(uploadId);
   releaseUploadAckTracker(uploadId);
 }
 
@@ -693,8 +745,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
     }),
 
-  // 标记消息已读
-  markMessagesRead: () => set({ unreadCount: 0 }),
+  // 标记消息已读：本地未读数清零，同时把服务端 readAt 同步过去，
+  // 这样换设备/重装后历史里的已读状态仍然正确
+  markMessagesRead: () => {
+    set({ unreadCount: 0 });
+    const { sessionId } = get();
+    if (!sessionId) return;
+    // 失败不影响本地已读（离线时也允许阅读），下次进入会话再补
+    void api.post(`/messages/${sessionId}/read`).catch(() => {});
+  },
 
   // 更新文件传输消息（按 uploadId 匹配）
   updateFileMessage: (uploadId, updates) =>
@@ -727,13 +786,32 @@ export const useAppStore = create<AppState>((set, get) => ({
   // 发送消息
   sendMessage: (content) => {
     const { wsInstance, sessionId } = get();
+    if (!sessionId) return;
     if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return;
 
+    const messageId = crypto.randomUUID();
+    const now = Date.now();
+
+    // 先入 outbox：断线后重连仍能重发，且服务端按幂等键只落库一次
+    putOutboxEntry({
+      id: messageId,
+      sessionId,
+      content,
+      createdAt: now,
+      state: 'queued',
+      attempts: 0,
+    });
+
     const message: WSMessage = {
-      id: crypto.randomUUID(),
+      id: messageId,
       type: WSMessageType.MSG_TEXT,
-      payload: { content },
-      timestamp: Date.now(),
+      payload: {
+        content,
+        // 幂等键与消息 id 相同：重发保持不变，服务端据此去重
+        idempotencyKey: messageId,
+        clientTimestamp: now,
+      },
+      timestamp: now,
       sessionId: sessionId || undefined,
     };
 
@@ -741,13 +819,78 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // 添加到本地消息列表
     get().addMessage({
-      id: message.id,
+      id: messageId,
       content,
       direction: 'client_to_host',
       type: 'text',
-      timestamp: message.timestamp,
+      timestamp: now,
+      deliveryState: 'queued',
     });
   },
+
+  /**
+   * 重连后重发仍为 queued 的消息。
+   *
+   * 幂等键保证服务端不会重复落库；返回重发条数，供调用方决定是否提示。
+   */
+  flushMessageOutbox: () => {
+    const { wsInstance, sessionId } = get();
+    if (!sessionId) return 0;
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return 0;
+
+    let sent = 0;
+    for (const entry of listPendingOutboxEntries(sessionId)) {
+      if (!noteSendAttempt(entry.id)) {
+        // 超过重发上限：本地标记失败，不再无限重试
+        get().updateMessageDelivery(entry.id, 'failed');
+        continue;
+      }
+      wsInstance.send(JSON.stringify({
+        id: entry.id,
+        type: WSMessageType.MSG_TEXT,
+        payload: {
+          content: entry.content,
+          idempotencyKey: entry.id,
+          clientTimestamp: entry.createdAt,
+        },
+        timestamp: entry.createdAt,
+        sessionId,
+      }));
+      sent++;
+    }
+    return sent;
+  },
+
+  /** 回写消息投递状态（MSG_ACCEPTED / MSG_DELIVERY_RECEIPT / 失败） */
+  updateMessageDelivery: (messageId, state, seq) => {
+    updateOutboxEntry(messageId, {
+      state,
+      ...(seq !== undefined ? { seq } : {}),
+    });
+    set((prev) => ({
+      messages: prev.messages.map((m) =>
+        m.id === messageId
+          ? { ...m, deliveryState: state, ...(seq !== undefined ? { seq } : {}) }
+          : m,
+      ),
+    }));
+  },
+
+  /** 确认对端送达时上报（收到 Host 消息并本地持久化后调用） */
+  reportMessageDelivered: (messageId) => {
+    const { wsInstance, sessionId } = get();
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return;
+    wsInstance.send(JSON.stringify({
+      id: crypto.randomUUID(),
+      type: WSMessageType.MSG_DELIVERED,
+      payload: { messageId, deliveredAt: Date.now(), sessionId: sessionId || undefined },
+      timestamp: Date.now(),
+      sessionId: sessionId || undefined,
+    }));
+  },
+
+  /** 读取本地 outbox 条目（用于刷新后恢复列表状态） */
+  getOutboxState: (messageId) => getOutboxEntry(messageId)?.state,
 
   // 发送文件至桌面端（V2 Binary Streaming, P1-01）
   sendFile: async (file: File, options?: SendFileOptions) => {
@@ -863,6 +1006,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       sessionId: sessionId || '',
       createdAt: Date.now(),
     });
+    // 通过 File System Access 选出的文件带句柄：存下来，刷新后可尝试自动续传
+    const sourceHandle = getSourceHandle(file);
+    if (sourceHandle) {
+      void persistSourceHandle({
+        uploadId,
+        fileName: file.name,
+        fileSize: file.size,
+        handle: sourceHandle,
+      });
+    }
 
     // 通道已就绪则优先 P2P；失败会携带 Host 确认 offset 自动回退 WS。
     const peerSession = getWebPeerSession();
@@ -1047,6 +1200,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     return true;
   },
 
+  /**
+   * 刷新后自动恢复上传：用持久化句柄重新拿到同一个文件。
+   *
+   * 仅在句柄权限仍为 `granted` 时生效（浏览器重启后通常是 `prompt`，
+   * 申请权限必须发生在用户手势里，由 ResumeUploadsPrompt 的按钮完成）。
+   * 返回恢复的条数。
+   */
+  restoreUploadSources: async () => {
+    const { sessionId } = get();
+    if (!sessionId) return 0;
+    let restored = 0;
+    for (const record of loadPersistedUploads(sessionId)) {
+      if (pendingUploads.has(record.uploadId)) continue;
+      const stored = await loadSourceHandle(record.uploadId);
+      if (!stored) continue;
+      const file = await restoreSourceFile(stored);
+      if (!file) continue;
+      const result = get().resumePersistedUpload(record.uploadId, file);
+      if (result.ok) restored++;
+    }
+    return restored;
+  },
+
   resumePersistedUpload: (uploadId, file) => {
     if (pendingUploads.has(uploadId)) {
       return { ok: false, reason: '该上传正在恢复中' };
@@ -1214,7 +1390,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   // 请求下载（V2: P1-04 — relay 签发 opaque resourceId，URL 中不再出现 filePath）
-  requestDownload: (filePath) => {
+  requestDownload: (filePath, options) => {
     const { wsInstance, sessionId } = get();
     if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
       showErrorToast('下载失败', '未连接到远程主机');
@@ -1222,16 +1398,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const downloadId = crypto.randomUUID();
+    const fileName = filePath.split(/[\/\\]/).pop() || 'unknown';
 
     get().addDownload({
       id: downloadId,
-      fileName: filePath.split(/[\/\\]/).pop() || 'unknown',
+      fileName,
       filePath,
       fileSize: 0,
       progress: 0,
       status: 'pending',
       startedAt: Date.now(),
     });
+
+    // 保存位置选择必须在用户点击的同步调用栈里发起，不能等到 READY 到达
+    if (options?.promptSaveTarget !== false) {
+      clearSaveTargetCancellation(downloadId);
+      beginSaveTargetPick(downloadId, fileName);
+    }
 
     const message: WSMessage = {
       id: crypto.randomUUID(),
@@ -1297,6 +1480,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         fileSize: record.fileSize,
         progress: 0,
         status: 'pending',
+        resumed: true,
         startedAt: Date.now(),
       });
       if (get().requestDownloadResume(record.downloadId)) {
@@ -1367,6 +1551,66 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err) {
       logger.error('加载消息历史失败:', err);
       showErrorToast('加载消息历史失败');
+    }
+  },
+
+  syncMessagesSinceSeq: async (sessionId) => {
+    if (!sessionId) return 0;
+
+    // 本地已知的最大序号；历史行 seq 可能为空（升级前的旧消息）
+    const maxSeq = get().messages.reduce(
+      (max, m) => (typeof m.seq === 'number' && m.seq > max ? m.seq : max),
+      0,
+    );
+    if (maxSeq === 0) {
+      // 没有任何序号锚点：只能按时间拉一页，后续靠实时消息推进
+      await get().loadMessageHistory(sessionId);
+      return 0;
+    }
+
+    try {
+      const response = await api.get(`/messages/${sessionId}`, {
+        params: { sinceSeq: maxSeq, limit: 200 },
+      });
+      const rows = response.data.data as Array<{
+        id: string;
+        content: string;
+        direction: 'host_to_client' | 'client_to_host';
+        type: MessageType;
+        createdAt: number;
+        seq?: number;
+        readAt?: number;
+      }>;
+      if (!Array.isArray(rows) || rows.length === 0) return 0;
+
+      let added = 0;
+      set((state) => {
+        const existing = new Set(state.messages.map((m) => m.id));
+        const fresh = rows
+          .filter((row) => !existing.has(row.id))
+          .map((row) => ({
+            id: row.id,
+            content: row.content,
+            direction: row.direction,
+            type: row.type,
+            // 服务端 createdAt 是 Unix 秒；实时消息是毫秒
+            timestamp: row.createdAt < 1e12 ? row.createdAt * 1000 : row.createdAt,
+            ...(row.seq !== undefined ? { seq: row.seq } : {}),
+            ...(row.type === 'file' ? { fileName: row.content, uploadStatus: 'completed' as const } : {}),
+          }));
+        added = fresh.length;
+        if (fresh.length === 0) return {};
+        return {
+          messages: [...fresh, ...state.messages]
+            .sort((a, b) => a.timestamp - b.timestamp)
+            .slice(-500),
+        };
+      });
+      return added;
+    } catch (err) {
+      // 增量同步失败不阻塞连接：实时消息仍可到达
+      logger.info('增量同步消息失败', err);
+      return 0;
     }
   },
 }));

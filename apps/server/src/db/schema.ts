@@ -66,6 +66,12 @@ export const messages = sqliteTable('messages', {
     .notNull()
     .default(sql`(unixepoch())`),
   readAt: integer('read_at'),
+  /** outbox cursor：会话内单调递增；历史遗留行为 NULL */
+  seq: integer('seq'),
+  /** 发送端幂等键：重发时保持不变，配合唯一索引防止重复落库 */
+  idempotencyKey: text('idempotency_key'),
+  /** 服务端落库时间（毫秒） */
+  acceptedAt: integer('accepted_at'),
 }, (table) => ({
   sessionCreatedIdx: index('idx_messages_session_created').on(table.sessionId, table.createdAt),
 }));

@@ -23,6 +23,9 @@ const CONNECT_SRC = ["'self'", API_ORIGIN, WS_ORIGIN].filter(Boolean).join(' ');
 
 const nextConfig = {
   reactStrictMode: true,
+  // Playwright 以 127.0.0.1 访问开发服务器（IPv4），Next 默认只信任 localhost，
+  // 不声明会拦掉 HMR 等开发资源；生产构建不受影响。
+  allowedDevOrigins: ['127.0.0.1'],
   transpilePackages: ['@remotebridge/shared'],
   output: 'standalone',
   // Web 端版本号：构建时从 package.json 注入，客户端上报给 Relay 供 Host 端展示。

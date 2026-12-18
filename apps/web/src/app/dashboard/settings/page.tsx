@@ -3,11 +3,14 @@
 import { useState, useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useRouter } from 'next/navigation';
-import { Settings as SettingsIcon, Monitor, Palette, Unlink, Sun, Moon, Save, Info, Activity, RefreshCw } from 'lucide-react';
+import { Settings as SettingsIcon, Monitor, Palette, Unlink, Sun, Moon, Save, Info, Activity, RefreshCw, HardDrive, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { formatFileSize } from '@remotebridge/shared';
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { applyTheme, getSavedTheme } from '@/lib/theme';
+import { clearDownloadStaging, getDownloadStagingUsage } from '@/lib/download-manager';
+import { getStorageEstimate, STAGING_TTL_MS, type StagingUsage } from '@/lib/download/opfs-staging';
 import api from '@/lib/api';
 
 interface OverviewData {
@@ -44,6 +47,9 @@ export default function SettingsPage() {
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(false);
+  const [stagingUsage, setStagingUsage] = useState<StagingUsage | null>(null);
+  const [stagingQuota, setStagingQuota] = useState<{ usage: number; quota: number } | null>(null);
+  const [stagingLoading, setStagingLoading] = useState(false);
 
   const loadOverview = () => {
     setOverviewLoading(true);
@@ -74,6 +80,35 @@ export default function SettingsPage() {
       cancelled = true;
     };
   }, []);
+
+  const loadStaging = () => {
+    setStagingLoading(true);
+    Promise.all([getDownloadStagingUsage(), getStorageEstimate()])
+      .then(([usage, estimate]) => {
+        setStagingUsage(usage);
+        setStagingQuota(estimate);
+      })
+      .catch(() => {
+        setStagingUsage(null);
+        setStagingQuota(null);
+      })
+      .finally(() => setStagingLoading(false));
+  };
+
+  useEffect(() => {
+    loadStaging();
+  }, []);
+
+  const handleClearStaging = () => {
+    void clearDownloadStaging()
+      .then((removed) => {
+        toast.success('已清理下载暂存', {
+          description: removed > 0 ? `删除 ${removed} 个未完成的下载暂存` : '没有需要清理的暂存',
+        });
+        loadStaging();
+      })
+      .catch(() => toast.error('清理下载暂存失败'));
+  };
 
   // Load saved values from localStorage
   useEffect(() => {
@@ -245,6 +280,53 @@ export default function SettingsPage() {
           ) : (
             <p className="text-sm text-muted-foreground">正在加载…</p>
           )}
+        </section>
+
+        {/* 下载暂存 */}
+        <section className="bg-card rounded-lg p-5 border border-border">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide flex items-center gap-2">
+              <HardDrive className="w-4 h-4" />
+              下载暂存
+            </h2>
+            <button
+              onClick={loadStaging}
+              disabled={stagingLoading}
+              aria-label="刷新下载暂存占用"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-xs text-foreground transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${stagingLoading ? 'animate-spin' : ''}`} />
+              刷新
+            </button>
+          </div>
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-muted-foreground">未完成的下载</span>
+              <span className="text-sm text-foreground tabular-nums">
+                {stagingUsage ? `${stagingUsage.count} 个 · ${formatFileSize(stagingUsage.bytes)}` : '不可用'}
+              </span>
+            </div>
+            {stagingQuota && (
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-muted-foreground">浏览器存储占用</span>
+                <span className="text-sm text-foreground tabular-nums">
+                  {formatFileSize(stagingQuota.usage)} / {formatFileSize(stagingQuota.quota)}
+                </span>
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground">
+              下载中的数据先写入浏览器私有存储，刷新或断线后可从中断处继续；
+              超过 {Math.round(STAGING_TTL_MS / (60 * 60 * 1000))} 小时未更新的暂存会自动清理。
+            </p>
+            <button
+              onClick={handleClearStaging}
+              disabled={!stagingUsage || stagingUsage.count === 0}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-secondary hover:bg-secondary/80 disabled:opacity-50 disabled:cursor-not-allowed border border-border rounded-lg text-xs text-foreground transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              清理下载暂存
+            </button>
+          </div>
         </section>
 
         {/* Theme */}

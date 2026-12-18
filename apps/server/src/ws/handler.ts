@@ -22,6 +22,8 @@ import {
   relayToClientFromHost,
   notifyHost,
   broadcastToHostClients,
+  sendToClient,
+  sendToHost,
 } from './relay';
 import {
   ConnectionMeta,
@@ -41,6 +43,7 @@ import {
   setConnMeta,
 } from './connection-registry';
 import { resolvePendingRequest, rejectPendingRequestsForHost, rejectAllPendingRequests } from './pending-requests';
+import { insertMessageRecord, type OutboxRecord } from './message-outbox';
 import { connectionLimiter, type ConnectionLease } from './connection-limits';
 import { MessageTokenBucket } from './message-rate-limit';
 import { handleRtcSignal } from './rtc-signaling';
@@ -545,13 +548,17 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
         }
       }
 
-      // 消息持久化：将聊天消息写入 messages 表。
-      // 主键优先用发送端的原始消息 id（relay 注入的 messageId / 顶层 id）——
-      // Web/桌面端本地列表用的是同一个 id，历史拉取时才能按 id 去重，
-      // 否则"在线收到 + 历史加载"会出现同一条消息两个 id 的重复。
-      // PERF-M2: 持久化与中继解耦——fire-and-forget，不阻塞 relay 路径
-      const payload = message.payload as { content?: string; messageId?: string };
-      const now = Math.floor(Date.now() / 1000);
+      // 消息持久化：先落库再投递（outbox）。主键优先用发送端的原始消息 id
+      // （relay 注入的 messageId / 顶层 id）——Web/桌面端本地列表用的是同一个 id，
+      // 历史拉取时才能按 id 去重，否则"在线收到 + 历史加载"会出现同一条消息两个 id。
+      // 顺序不能反过来：先投递再落库的话，进程在写库前退出就会「对端已收到、
+      // 历史里没有」，重连后拉不到这条消息。
+      const payload = message.payload as {
+        content?: string;
+        messageId?: string;
+        idempotencyKey?: string;
+        clientTimestamp?: number;
+      };
       const direction = meta.type === 'host' ? 'host_to_client' : 'client_to_host';
       const sessionId = meta.sessionId || message.sessionId || '';
 
@@ -565,17 +572,79 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
           });
           return;
         }
-        void db.insert(messages).values({
-          id: payload.messageId || message.id || randomUUID(),
-          sessionId,
-          direction,
-          content: payload.content,
-          type: 'text',
-          createdAt: now,
-        }).onConflictDoNothing().catch((err: unknown) => logger.error({ err }, '持久化消息失败'));
+
+        let record: OutboxRecord;
+        try {
+          record = insertMessageRecord({
+            id: payload.messageId || message.id || randomUUID(),
+            sessionId,
+            direction,
+            content: payload.content,
+            type: 'text',
+            ...(payload.idempotencyKey ? { idempotencyKey: payload.idempotencyKey } : {}),
+          });
+        } catch (err) {
+          // 落库失败不能静默继续投递：那会让对端看到一条永远拉不到的消息
+          logger.error({ err }, '消息落库失败，拒绝投递');
+          sendWSMessage(socket, {
+            type: WSMessageType.ERROR,
+            payload: { code: 'MESSAGE_PERSIST_FAILED', message: '消息未能保存，请重试' },
+            timestamp: Date.now(),
+          });
+          return;
+        }
+
+        // 发送端据此把本地状态从 queued 改为 accepted，并记下会话序号
+        sendWSMessage(socket, {
+          type: WSMessageType.MSG_ACCEPTED,
+          payload: {
+            messageId: record.id,
+            seq: record.seq,
+            acceptedAt: record.acceptedAt,
+          },
+          timestamp: Date.now(),
+        });
+
+        // 把序号带进 payload，接收端按 seq 排序与去重
+        (message.payload as Record<string, unknown>).seq = record.seq;
       }
-      // 继续中继消息给对方
+      // 落库成功后才投递
       relayMessage(socket, message, meta);
+      break;
+    }
+
+    case WSMessageType.MSG_DELIVERED: {
+      // 接收端确认已本地持久化：转发给原发送端作为送达回执。
+      // 只做转发，不改库——送达语义属于两端，服务端不记录。
+      const delivered = message.payload as {
+        messageId?: string;
+        deliveredAt?: number;
+        clientId?: string;
+        sessionId?: string;
+      };
+      if (!delivered?.messageId) break;
+
+      const receipt = {
+        type: WSMessageType.MSG_DELIVERY_RECEIPT,
+        payload: {
+          messageId: delivered.messageId,
+          deliveredAt: delivered.deliveredAt ?? Date.now(),
+        },
+        timestamp: Date.now(),
+      };
+
+      if (meta.type === 'host') {
+        // Host 发的送达确认针对 Client 发来的消息 → 回给该 Client
+        if (delivered.clientId) {
+          sendToClient(delivered.clientId, receipt);
+        }
+      } else {
+        // Client 发的送达确认针对 Host 发来的消息 → 回给该 Client 所属 Host
+        const hostId = meta.hostId || getClientHost(meta.id);
+        if (hostId) {
+          sendToHost(hostId, receipt);
+        }
+      }
       break;
     }
 

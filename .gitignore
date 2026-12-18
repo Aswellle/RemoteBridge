@@ -72,3 +72,7 @@ CLAUDE.md
 .omc/
 .gstack/
 AGENTS.md
+
+# Playwright 运行产物（截图基线需要提交，其余不提交）
+test-results/
+playwright-report/

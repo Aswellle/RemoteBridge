@@ -128,6 +128,13 @@ pnpm --filter @remotebridge/web dev        # 仅网页客户端
 pnpm --filter @remotebridge/desktop dev    # 仅桌面 Host
 ```
 
+测试：
+
+```sh
+pnpm --filter @remotebridge/<pkg> test     # 单元测试（shared / server / desktop / web）
+pnpm test:e2e                              # 浏览器端无障碍与视觉回归（Playwright + axe-core）
+```
+
 > **桌面端 Native 模块说明**：`better-sqlite3` 需与 Electron ABI 匹配。若桌面应用崩溃提示 `NODE_MODULE_VERSION` 不匹配，Windows 下运行 `.\scripts\dev-desktop.ps1`，macOS / Linux 下运行 `cd apps/desktop && npx @electron/rebuild -f -w better-sqlite3`。
 
 ---
@@ -266,7 +273,9 @@ docker compose up -d
 
 **生产加固**：非 root 运行（uid 1001）· server ≤1 CPU / 512 MB、web ≤0.5 CPU / 256 MB · 日志轮转 `max-size: 10m` · `no-new-privileges` 阻止提权 · `depends_on: service_healthy` 就绪后才收流量 · Caddy 补全 HSTS / X-Content-Type-Options / X-Frame-Options / Referrer-Policy / Permissions-Policy
 
-**可选：TURN 兜底**（启用 RTC 直传时）：在 `.env` 配置 `ICE_STUN_URLS` / `ICE_TURN_URLS` / `TURN_SHARED_SECRET`，配合 coturn 提供复杂网络下的中继路径。多区域部署可用 `TURN_REGIONS`（JSON）与 `TURN_DEFAULT_REGION`；多实例部署可设置 `RB_REDIS_URL` 通过 Redis Pub/Sub 转发控制面消息（单实例默认不启用）。
+**可选：TURN 兜底**（启用 RTC 直传时）：在 `.env` 配置 `ICE_STUN_URLS` / `ICE_TURN_URLS` / `TURN_SHARED_SECRET`，配合 coturn 提供复杂网络下的中继路径。多区域部署可用 `TURN_REGIONS`（JSON）与 `TURN_DEFAULT_REGION`。
+
+**多实例部署**：设置 `RB_REDIS_URL` 后，RTC 信令、控制消息与会话吊销经 Redis Pub/Sub 在实例间转发（单实例默认不启用）。但**二进制文件帧只在本地 WebSocket 之间流动**，因此同一会话的 Host 与 Client 连接必须落在同一实例——反向代理需要按会话做粘性路由。缺少粘性路由时，文件请求会返回 `503 HOST_ON_OTHER_INSTANCE`（与真正的 `502 HOST_OFFLINE` 区分），`/health` 的 `cluster` 块也会给出 `dataPlane: "local-socket"` 与对应要求说明。
 
 ### 裸机部署
 

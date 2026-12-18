@@ -8,7 +8,7 @@ import NotConnected from '@/components/ui/NotConnected';
 import UploadDialog from '@/components/UploadDialog';
 import type { UploadPlan } from '@/lib/upload-plan';
 import { useAppStore } from '@/store/app-store';
-import { formatRelativeTime, formatFileSize, type MessageType } from '@remotebridge/shared';
+import { formatRelativeTime, formatFileSize, type MessageType, type MessageDeliveryState } from '@remotebridge/shared';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { logger } from '@/lib/logger';
 
@@ -42,6 +42,8 @@ export default function MessagesPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /** 用户是否停在底部附近：向上翻历史时新消息不应劫持滚动位置 */
+  const pinnedToBottomRef = useRef(true);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     // 必须先复制 FileList：把 input.value 置空会同步清空 e.target.files，
@@ -52,6 +54,43 @@ export default function MessagesPage() {
     if (selected.length === 0) return;
     // 先在弹窗里确认保存位置与同名文件策略，再开始发送
     setPendingFiles(selected);
+  };
+
+  /**
+   * 优先用 File System Access 选择文件：选出的 File 带持久化句柄，
+   * 页面刷新后可以自动续传。不支持时退回隐藏 input（无句柄，刷新后需重选）。
+   */
+  const handlePickFiles = async () => {
+    const picker = (window as unknown as {
+      showOpenFilePicker?: (options?: {
+        multiple?: boolean;
+        types?: Array<{ description?: string; accept: Record<string, string[]> }>;
+      }) => Promise<Array<{ getFile(): Promise<File> }>>;
+    }).showOpenFilePicker;
+    if (typeof picker !== 'function') {
+      fileInputRef.current?.click();
+      return;
+    }
+    try {
+      const handles = await picker.call(window, { multiple: true });
+      // 把句柄挂到 File 上：sendFile 据此把句柄持久化，刷新后可自动续传
+      const selected = await Promise.all(handles.map(async (handle) => {
+        const file = await handle.getFile();
+        try {
+          Object.defineProperty(file, 'handle', { value: handle, configurable: true });
+        } catch {
+          // 部分环境 File 不可扩展；没有句柄时退回「刷新后重选文件」的流程
+        }
+        return file;
+      }));
+      if (selected.length === 0) return;
+      setPendingFiles(selected);
+    } catch (err) {
+      // AbortError = 用户取消；其它错误（不支持/无权限）退回 input
+      if ((err as { name?: string } | null)?.name !== 'AbortError') {
+        fileInputRef.current?.click();
+      }
+    }
   };
 
   const handleUploadConfirm = async (plan: UploadPlan) => {
@@ -73,20 +112,20 @@ export default function MessagesPage() {
     }
   };
 
-  // 自动滚动到底部：仅在用户已接近底部（< 100px）时才滚动，
-  // 避免用户向上浏览历史时被新消息劫持滚动位置
-  useEffect(() => {
+  // 记录用户是否停在底部。只看滚动位置，不看消息数量：
+  // 之前按「当前是否接近底部」判断，但新消息插入后容器已经变高，
+  // 距离底部自然超过阈值，于是每条新消息都把用户从历史里拽回底部。
+  const handleScroll = () => {
     const container = scrollContainerRef.current;
-    if (container) {
-      const distanceFromBottom =
-        container.scrollHeight - container.scrollTop - container.clientHeight;
-      if (distanceFromBottom <= 100) {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-        return;
-      }
-    }
-    // 容器不可见或首次加载时直接滚动
-    messagesEndRef.current?.scrollIntoView();
+    if (!container) return;
+    pinnedToBottomRef.current =
+      container.scrollHeight - container.scrollTop - container.clientHeight <= 100;
+  };
+
+  // 自动滚动到底部：仅当用户原本就在底部时才跟随新消息
+  useEffect(() => {
+    if (!pinnedToBottomRef.current) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
   // 仅在最新消息来自主机时清零未读：用户自己发的消息不会使未读+1，
@@ -135,7 +174,14 @@ export default function MessagesPage() {
       </div>
 
       {/* 消息列表 */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-3 py-3 sm:px-6 sm:py-4 space-y-4" role="log" aria-live="polite" aria-label="消息列表">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto px-3 py-3 sm:px-6 sm:py-4 space-y-4"
+        role="log"
+        aria-live="polite"
+        aria-label="消息列表"
+      >
         {isLoadingHistory && (
           <div className="space-y-4">
             {[0, 1, 2, 3, 4].map((i) => (
@@ -184,7 +230,7 @@ export default function MessagesPage() {
         <form onSubmit={handleSend} className="flex gap-2">
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => void handlePickFiles()}
             title="发送文件"
             className="shrink-0 flex items-center justify-center w-12 h-12 bg-card border border-border rounded-lg text-muted-foreground hover:text-primary hover:border-primary/50 transition-colors"
           >
@@ -227,8 +273,27 @@ interface MessageBubbleProps {
     uploadProgress?: number;
     uploadError?: string;
     savedPath?: string;
+    deliveryState?: MessageDeliveryState;
   };
 }
+
+// 投递状态文案：区分「服务端已收下」与「对端已收到」，
+// 前者断线也不会丢（可重发），后者才是真正的送达
+const DELIVERY_STATE_LABELS: Record<MessageDeliveryState, string> = {
+  queued: '待发送',
+  accepted: '已保存',
+  delivered: '已送达',
+  read: '已读',
+  failed: '发送失败',
+};
+
+const DELIVERY_STATE_HINTS: Record<MessageDeliveryState, string> = {
+  queued: '尚未确认服务端已保存，重连后会自动重发',
+  accepted: '服务端已保存，对端上线后可拉取',
+  delivered: '对端已收到并保存在本地',
+  read: '对端已读',
+  failed: '多次重发失败，请检查连接后重试',
+};
 
 function MessageBubble({ message }: MessageBubbleProps) {
   const isMe = message.direction === 'client_to_host';
@@ -341,8 +406,18 @@ function MessageBubble({ message }: MessageBubbleProps) {
             时间戳之前用 text-primary/70（primary 色叠加透明度）盖在同色背景上，
             几乎不可读；改成 text-white/70，和正文同一套白字配色，仅降低透明度
             做层级区分 */}
-        <p className={`text-xs mt-1 ${isMe ? 'text-white/70' : 'text-muted-foreground'}`}>
-          {formatRelativeTime(message.timestamp)}
+        <p className={`text-xs mt-1 flex items-center gap-1.5 ${isMe ? 'text-white/85' : 'text-muted-foreground'}`}>
+          <span>{formatRelativeTime(message.timestamp)}</span>
+          {/* 只在自己发出的消息上显示投递状态；Host 发来的消息没有 outbox 跟踪 */}
+          {isMe && message.deliveryState && (
+            <span
+              className={message.deliveryState === 'failed' ? 'text-red-200' : undefined}
+              title={DELIVERY_STATE_HINTS[message.deliveryState]}
+              aria-label={DELIVERY_STATE_HINTS[message.deliveryState]}
+            >
+              {DELIVERY_STATE_LABELS[message.deliveryState]}
+            </span>
+          )}
         </p>
       </div>
     </div>

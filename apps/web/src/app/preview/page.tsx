@@ -3,6 +3,7 @@
 import { useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useFileStream } from '@/hooks/useFileStream';
+import { useRangePreview } from '@/hooks/useRangePreview';
 import { getFileCategory } from '@remotebridge/shared';
 import ImageViewer from '@/components/previews/ImageViewer';
 import VideoViewer from '@/components/previews/VideoViewer';
@@ -17,11 +18,18 @@ function PreviewContent() {
   const fileName = params.get('name') || 'file';
   const fileExt = params.get('ext') || '';
   const category = getFileCategory(fileExt);
-  const { blobUrl, loading, error, progress, fetchFile } = useFileStream(filePath);
+  // 视频与 PDF 由浏览器原生控件按需拉区间：只要代理透传 Range 就不必把整份
+  // 文件读进内存。探测失败（或类型不适用）时退回完整下载到 Blob 的旧路径。
+  const streamable = category === 'video' || category === 'pdf';
+  const range = useRangePreview(streamable ? filePath : null);
+  const shouldDownloadWhole = !streamable || range.mode === 'fallback';
+  const { blobUrl, loading, error, progress, fetchFile } = useFileStream(
+    shouldDownloadWhole ? filePath : null,
+  );
 
   useEffect(() => {
-    if (filePath) fetchFile();
-  }, [filePath, fetchFile]);
+    if (filePath && shouldDownloadWhole) fetchFile();
+  }, [filePath, fetchFile, shouldDownloadWhole]);
 
   if (!filePath) {
     return (
@@ -29,6 +37,25 @@ function PreviewContent() {
         <div className="text-center text-muted-foreground">
           <AlertTriangle className="w-12 h-12 mx-auto mb-3" />
           <p>缺少文件路径参数</p>
+        </div>
+      </div>
+    );
+  }
+
+  // 流式路径：探测中或已确认支持 Range 时，直接把代理 URL 交给原生控件
+  if (streamable && range.mode === 'stream' && range.streamUrl) {
+    if (category === 'video') {
+      return <VideoViewer url={range.streamUrl} fileName={fileName} />;
+    }
+    return <PdfViewer url={range.streamUrl} fileName={fileName} />;
+  }
+
+  if (streamable && range.mode === 'probing') {
+    return (
+      <div className="flex items-center justify-center h-dvh bg-background">
+        <div className="text-center">
+          <Loader2 className="animate-spin h-10 w-10 text-primary mx-auto mb-4" />
+          <p className="text-muted-foreground">正在准备 {fileName}…</p>
         </div>
       </div>
     );

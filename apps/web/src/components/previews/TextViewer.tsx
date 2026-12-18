@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Loader2, Hash, WrapText, ZoomIn, ZoomOut } from 'lucide-react';
+import { computeLineWindow, splitLines, DEFAULT_OVERSCAN } from '@/lib/text-window';
 
 interface TextViewerProps {
   // 原始文件字节（BOM 未剥离），由 usePreview 直接传入，无需二次 fetch blob URL
@@ -39,6 +40,10 @@ function decodeBytes(bytes: Uint8Array, enc: string): string {
 
 export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }: TextViewerProps) {
   const [content, setContent]             = useState('');
+  // 行数组单独持有：窗口化渲染需要按行下标取内容
+  const [lines, setLines]                   = useState<string[]>([]);
+  const [scrollTop, setScrollTop]           = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
 
 
   const [encoding, setEncoding]           = useState<TextEncoding>('utf-8');
@@ -62,6 +67,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
     setBodyBytes(body);
     const text = decodeBytes(body, enc);
     setContent(text);
+    setLines(splitLines(text));
     setLineCount(text.split('\n').length);
   }, [rawBytes]);
 
@@ -70,6 +76,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
     if (!bodyBytes) return;
     const text = decodeBytes(bodyBytes, encoding);
     setContent(text);
+    setLines(splitLines(text));
     setLineCount(text.split('\n').length);
   // bodyBytes 变化由上面的 effect 处理（那里同时设置了 encoding），
   // 此 effect 只响应用户手动改 encoding，不需要把 bodyBytes 列为依赖
@@ -78,6 +85,43 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
 
   const handleZoomIn  = () => setFontSize(p => Math.min(p + 2, 28));
   const handleZoomOut = () => setFontSize(p => Math.max(p - 2, 10));
+
+  // 单行高度：字号 × 行高倍数（与下面 pre 的 lineHeight 一致）
+  const lineHeight = fontSize * 1.6;
+
+  // 只渲染视口附近的行：DOM 节点数只与视口高度有关，与文件行数无关
+  const lineWindow = useMemo(
+    () => computeLineWindow({
+      totalLines: lines.length,
+      lineHeight,
+      scrollTop,
+      viewportHeight,
+      overscan: DEFAULT_OVERSCAN,
+    }),
+    [lines.length, lineHeight, scrollTop, viewportHeight],
+  );
+
+  const visibleLines = useMemo(
+    () => lines.slice(lineWindow.start, lineWindow.end),
+    [lines, lineWindow.start, lineWindow.end],
+  );
+
+  // 关闭窗口化（行数很少）时仍走同一条路径：区间恰好覆盖全部行
+  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    setScrollTop(e.currentTarget.scrollTop);
+  }, []);
+
+  // 视口高度变化（窗口缩放、工具栏折叠）需要重新计算窗口
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setViewportHeight(el.clientHeight);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setViewportHeight(el.clientHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   // rawBytes 为空时显示加载中（通常不会出现，因为父组件仅在 rawBytes 存在时渲染本组件）
   if (!rawBytes) {
@@ -139,34 +183,48 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
         </div>
       </div>
 
-      {/* 代码区 */}
-      <div className="flex-1 overflow-auto bg-background">
+      {/* 代码区：只渲染视口附近的行，其余用上下占位撑出滚动高度 */}
+      <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-auto bg-background">
         <div className="flex">
           {showLineNumbers && (
-            <div className="shrink-0 text-right pr-4 py-4 select-none border-r border-border bg-background/50">
-              {Array.from({ length: lineCount }, (_, i) => (
+            <div
+              className="shrink-0 text-right pr-4 select-none border-r border-border bg-background/50"
+              aria-hidden="true"
+              style={{ paddingTop: lineWindow.paddingTop, paddingBottom: lineWindow.paddingBottom }}
+            >
+              {visibleLines.map((_, offset) => (
                 <div
-                  key={i + 1}
+                  key={lineWindow.start + offset + 1}
                   className="text-muted-foreground"
-                  style={{ fontSize: `${fontSize}px`, fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace' }}
+                  style={{
+                    fontSize: `${fontSize}px`,
+                    lineHeight: 1.6,
+                    height: lineHeight,
+                    fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+                  }}
                 >
-                  {i + 1}
+                  {lineWindow.start + offset + 1}
                 </div>
               ))}
             </div>
           )}
           <pre
             ref={preRef}
-            className="flex-1 p-4 overflow-x-auto"
+            className="flex-1 px-4 overflow-x-auto"
             style={{
               fontSize: `${fontSize}px`,
               fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
               whiteSpace: wordWrap ? 'pre-wrap' : 'pre',
               wordBreak: wordWrap ? 'break-all' : 'normal',
               tabSize: 2,
+              margin: 0,
+              paddingTop: `calc(1rem + ${lineWindow.paddingTop}px)`,
+              paddingBottom: `calc(1rem + ${lineWindow.paddingBottom}px)`,
             }}
           >
-            <code className="text-foreground" style={{ lineHeight: 1.6 }}>{content}</code>
+            <code className="text-foreground" style={{ lineHeight: 1.6 }}>
+              {visibleLines.join('\n')}
+            </code>
           </pre>
         </div>
       </div>

@@ -15,6 +15,13 @@ if (!fs.existsSync(dataDir)) {
 const dbPath = path.join(dataDir, 'remotebridge.db');
 const sqlite = new Database(dbPath);
 
+/**
+ * 原生句柄：outbox 的 seq 分配需要事务 + `MAX(seq)+1` 读取，
+ * Drizzle 的查询构建器无法在单个事务里安全表达，故对这类模块暴露原始连接。
+ * 只读/写 messages 表，不得用于其他表的结构变更。
+ */
+export { sqlite };
+
 // 启用 WAL 模式提高并发性能
 sqlite.pragma('journal_mode = WAL');
 sqlite.pragma('foreign_keys = ON');
@@ -114,7 +121,12 @@ export function initDatabase(): void {
       content       TEXT NOT NULL,
       type          TEXT NOT NULL DEFAULT 'text',
       created_at    INTEGER NOT NULL DEFAULT (unixepoch()),
-      read_at       INTEGER
+      read_at       INTEGER,
+      -- outbox cursor：会话内单调递增，接收端按 seq > cursor 增量拉取。
+      -- 历史遗留行保持 NULL，按 created_at 排序作为兼容路径。
+      seq           INTEGER,
+      idempotency_key TEXT,
+      accepted_at   INTEGER
     );
 
     CREATE TABLE IF NOT EXISTS security_logs (
@@ -131,6 +143,22 @@ export function initDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_security_logs_host_created ON security_logs(host_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_sessions_client_host ON sessions(client_id, host_id);
   `);
+
+  // 消息 outbox 列：预迁移库补列。seq 允许 NULL（历史行无序号）；
+  // 唯一索引保证同一幂等键不会落库两次（幂等键为空时不参与约束）。
+  try { sqlite.exec('ALTER TABLE messages ADD COLUMN seq INTEGER'); } catch {}
+  try { sqlite.exec('ALTER TABLE messages ADD COLUMN idempotency_key TEXT'); } catch {}
+  try { sqlite.exec('ALTER TABLE messages ADD COLUMN accepted_at INTEGER'); } catch {}
+  try {
+    sqlite.exec(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_idempotency ON messages(session_id, idempotency_key) WHERE idempotency_key IS NOT NULL'
+    );
+  } catch {}
+  try {
+    sqlite.exec(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_session_seq ON messages(session_id, seq) WHERE seq IS NOT NULL'
+    );
+  } catch {}
 
   // SEC-C2: 从已有库删除明文 token 列（新库建表时就不含这两列）。
   // SQLite 3.35+（Node 18+ 内置）支持 DROP COLUMN；列不存在时报错由 catch 忽略。
