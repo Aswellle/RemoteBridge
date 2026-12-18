@@ -4,7 +4,7 @@
  * Dependencies: esbuild (devDep), pre-built apps/server/dist/
  */
 import { build } from 'esbuild';
-import { cpSync, copyFileSync, mkdirSync, existsSync, writeFileSync, readFileSync, readdirSync } from 'fs';
+import { cpSync, copyFileSync, mkdirSync, existsSync, writeFileSync, readFileSync } from 'fs';
 import { createRequire } from 'module';
 import { resolve, join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -17,7 +17,6 @@ const serverRoot = join(repoRoot, 'apps/server');
 const outDir = process.env.RB_RELAY_BUNDLE_OUT
   ? resolve(process.env.RB_RELAY_BUNDLE_OUT)
   : join(__dirname, '../resources/relay');
-const pnpmDir = join(repoRoot, 'node_modules/.pnpm');
 const requireFromScript = createRequire(import.meta.url);
 
 const serverEntry = join(serverRoot, 'dist/index.js');
@@ -79,22 +78,36 @@ writeFileSync(join(bsq3Dst, 'package.json'), JSON.stringify(
 console.log(`  ✓ node_modules/better-sqlite3 (lib + prebuild, v${bsq3Version})`);
 
 // Copy @node-rs/bcrypt (main package) and its platform-specific binary package.
-// binding.js does require('@node-rs/bcrypt-{platform}') at runtime; both packages
-// must live under relay/node_modules/@node-rs/ so Node.js can resolve them.
+// binding.js does require('@node-rs/bcrypt-{platform}') at runtime and rejects a
+// binary from another major version, so both packages must come from the same
+// resolution the server actually uses. Scanning the pnpm store instead would pick
+// up a stale copy whenever an older version is still present in it.
+const bcryptPkgPath = requireFromScript.resolve('@node-rs/bcrypt/package.json', {
+  paths: [serverRoot],
+});
+const bcryptSrc = dirname(bcryptPkgPath);
+const bcryptPkg = JSON.parse(readFileSync(bcryptPkgPath, 'utf-8'));
 mkdirSync(join(outDir, 'node_modules/@node-rs'), { recursive: true });
-for (const pkgDir of readdirSync(pnpmDir).filter(d => d.startsWith('@node-rs+bcrypt'))) {
-  const scopeDir = join(pnpmDir, pkgDir, 'node_modules', '@node-rs');
-  if (!existsSync(scopeDir)) continue;
-  for (const name of readdirSync(scopeDir)) {
-    if (!name.startsWith('bcrypt')) continue;
-    const src = join(scopeDir, name);
-    const dst = join(outDir, 'node_modules', '@node-rs', name);
-    if (!existsSync(dst)) {
-      mkdirSync(dst, { recursive: true });
-      cpSync(src, dst, { recursive: true });
-      console.log(`  ✓ node_modules/@node-rs/${name}`);
-    }
+cpSync(bcryptSrc, join(outDir, 'node_modules/@node-rs/bcrypt'), { recursive: true });
+console.log(`  ✓ node_modules/@node-rs/bcrypt (v${bcryptPkg.version})`);
+
+// Platform binaries are optionalDependencies of the main package; resolve them
+// from the main package so a missing optional dep cannot silently pair two versions.
+const requireFromBcrypt = createRequire(bcryptPkgPath);
+let copiedBinary = 0;
+for (const name of Object.keys(bcryptPkg.optionalDependencies || {})) {
+  let resolved;
+  try {
+    resolved = requireFromBcrypt.resolve(`${name}/package.json`);
+  } catch {
+    continue;
   }
+  cpSync(dirname(resolved), join(outDir, 'node_modules', name), { recursive: true });
+  copiedBinary++;
+  console.log(`  ✓ node_modules/${name}`);
+}
+if (copiedBinary === 0) {
+  throw new Error(`No @node-rs/bcrypt binary package installed for ${process.platform}-${process.arch}`);
 }
 
 // Copy wrapper.js (production entry point for utilityProcess.fork)

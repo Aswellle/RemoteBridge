@@ -25,6 +25,13 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    groups:
+      # codeql-action/init 与 /analyze 必须同版本，拆成两个 PR 会让 Analyze 直接失败
+      codeql-action:
+        patterns: ["github/codeql-action*"]
+      actions:
+        patterns: ["*"]
+        exclude-patterns: ["github/codeql-action*"]
 
   # Docker base images
   - package-ecosystem: docker

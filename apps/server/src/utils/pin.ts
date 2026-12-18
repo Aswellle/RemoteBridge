@@ -21,7 +21,8 @@ function hmacMatch(pin: string, storedHmac: string): boolean {
 
 // ===== PIN 哈希（PERF-H1: native @node-rs/bcrypt 替代纯 JS bcryptjs）=====
 export async function hashPin(pin: string): Promise<string> {
-  return hash(pin, 10);
+  // bcrypt 2.x 把成本因子收进选项对象；位置参数已移除
+  return hash(pin, { cost: 10 });
 }
 
 // ===== PIN 验证（先 HMAC 预过滤，再 bcrypt）=====

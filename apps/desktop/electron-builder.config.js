@@ -1,5 +1,3 @@
-const path = require('path');
-
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
   appId: 'com.remotebridge.desktop',

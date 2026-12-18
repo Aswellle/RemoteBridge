@@ -26,15 +26,14 @@
  *   pnpm --filter @remotebridge/web build
  * - 本地存在 `remotebridge-coturn:4.6.1-local`（可选；没有则跳过 TURN 断言）
  *
- * 本地模式设置 NODE_TLS_REJECT_UNAUTHORIZED=0 接受自签名证书；远程模式不会。
+ * 本地模式把脚本自签的证书当作受信任根证书传给 Node/ws；远程模式用系统信任链，
+ * 内部 CA（IP 部署）用 SMOKE_CA_CERT 指定根证书。
  */
 const REMOTE_BASE_URL = (process.env.SMOKE_BASE_URL || '').trim().replace(/\/+$/, '');
 const REMOTE = REMOTE_BASE_URL.length > 0;
 const ALLOW_SELF_SIGNED = !REMOTE;
-if (ALLOW_SELF_SIGNED) {
-  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-}
-// 远程模式仍校验证书链；内部 CA（IP 部署）用 SMOKE_CA_CERT 指定根证书。
+// 本地模式生成证书后才赋值；`request`/`openWs` 用它做 CA，而不是关闭证书校验。
+let TRUSTED_CA = null;
 // Chromium 不走 NODE_EXTRA_CA_CERTS：把 root.crt 装进系统信任库即可正常校验，
 // 确实无法安装时才显式设置 SMOKE_BROWSER_IGNORE_HTTPS=1 放弃校验。
 const IGNORE_BROWSER_HTTPS = ALLOW_SELF_SIGNED || process.env.SMOKE_BROWSER_IGNORE_HTTPS === '1';
@@ -51,9 +50,13 @@ const { WebSocket } = require('ws');
 const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..');
-const requireFromDesktop = createRequire(path.join(ROOT, 'apps', 'desktop', 'package.json'));
 const CA_CERT_PATH = (process.env.SMOKE_CA_CERT || '').trim();
 const CA_CERT = CA_CERT_PATH ? fs.readFileSync(CA_CERT_PATH) : undefined;
+/** 出站 TLS 的 CA 选项：本地模式用自签证书，远程模式用 SMOKE_CA_CERT（若有）。 */
+function caOptions() {
+  const ca = TRUSTED_CA || CA_CERT;
+  return ca ? { ca } : {};
+}
 const LOCAL_DOMAIN = 'connect.staging.localhost';
 const LOCAL_HTTPS_PORT = 8443;
 const REMOTE_URL = REMOTE ? new URL(REMOTE_BASE_URL) : null;
@@ -104,8 +107,7 @@ function request(url, options = {}, body = null) {
       path: parsed.pathname + parsed.search,
       method: options.method || 'GET',
       headers: options.headers || {},
-      ...(ALLOW_SELF_SIGNED ? { rejectUnauthorized: false } : {}),
-      ...(CA_CERT ? { ca: CA_CERT } : {}),
+      ...caOptions(),
     }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
@@ -135,10 +137,7 @@ async function post(url, data, headers = {}) {
 
 function openWs(url) {
   return new Promise((resolve, reject) => {
-    const wsOptions = ALLOW_SELF_SIGNED
-      ? { rejectUnauthorized: false }
-      : (CA_CERT ? { ca: CA_CERT } : undefined);
-    const ws = new WebSocket(url, wsOptions);
+    const ws = new WebSocket(url, caOptions());
     ws.once('open', () => resolve(ws));
     ws.once('error', reject);
   });
@@ -182,6 +181,8 @@ async function main() {
   if (local) {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-staging-smoke-'));
     ({ key, cert } = ensureCert(tempDir));
+    // 脚本自签的证书即本地模式的信任根：主机名固定为 LOCAL_DOMAIN，主机校验依然生效。
+    TRUSTED_CA = fs.readFileSync(cert);
     turnSecret = readSecret();
     hostTokenDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-staging-data-'));
   }
