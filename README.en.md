@@ -128,6 +128,13 @@ pnpm --filter @remotebridge/web dev        # web only
 pnpm --filter @remotebridge/desktop dev    # desktop Host only
 ```
 
+Tests:
+
+```sh
+pnpm --filter @remotebridge/<pkg> test     # unit tests (shared / server / desktop / web)
+pnpm test:e2e                              # browser a11y and visual regression (Playwright + axe-core)
+```
+
 > **Desktop native module note**: `better-sqlite3` must match the Electron ABI. If the desktop app crashes with a `NODE_MODULE_VERSION` mismatch, run `.\scripts\dev-desktop.ps1` on Windows, or `cd apps/desktop && npx @electron/rebuild -f -w better-sqlite3` on macOS / Linux.
 
 ---

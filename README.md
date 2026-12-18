@@ -128,6 +128,13 @@ pnpm --filter @remotebridge/web dev        # 仅网页客户端
 pnpm --filter @remotebridge/desktop dev    # 仅桌面 Host
 ```
 
+测试：
+
+```sh
+pnpm --filter @remotebridge/<pkg> test     # 单元测试（shared / server / desktop / web）
+pnpm test:e2e                              # 浏览器端无障碍与视觉回归（Playwright + axe-core）
+```
+
 > **桌面端 Native 模块说明**：`better-sqlite3` 需与 Electron ABI 匹配。若桌面应用崩溃提示 `NODE_MODULE_VERSION` 不匹配，Windows 下运行 `.\scripts\dev-desktop.ps1`，macOS / Linux 下运行 `cd apps/desktop && npx @electron/rebuild -f -w better-sqlite3`。
 
 ---
