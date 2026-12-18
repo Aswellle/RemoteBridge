@@ -109,6 +109,15 @@ export interface Message {
   type: 'text' | 'system' | 'notification' | 'file';
   createdAt: number;
   readAt?: number;
+  /**
+   * 会话内单调序号（outbox cursor）。
+   *
+   * 由 Relay 落库时分配，接收端按 `seq > cursor` 增量拉取，避免重复或漏拉。
+   * 历史遗留行（迁移前写入）没有该字段，拉取时按 createdAt 排序作为兼容路径。
+   */
+  seq?: number;
+  /** 服务端落库时间（毫秒）；缺省时按 createdAt 秒级换算 */
+  acceptedAt?: number;
 }
 
 /**

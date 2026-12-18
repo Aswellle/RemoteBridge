@@ -41,6 +41,13 @@ export enum WSMessageType {
   MSG_TEXT = 'MSG_TEXT',
   MSG_SYSTEM = 'MSG_SYSTEM',
   MSG_NOTIFICATION = 'MSG_NOTIFICATION',
+  // 消息 outbox：服务端持久化确认 / 接收端送达确认
+  /** Relay → 发送端：消息已落库，附带该会话内的单调序号 */
+  MSG_ACCEPTED = 'MSG_ACCEPTED',
+  /** 接收端 → Relay：对端已本地持久化 */
+  MSG_DELIVERED = 'MSG_DELIVERED',
+  /** Relay → 发送端：转发接收端的送达确认 */
+  MSG_DELIVERY_RECEIPT = 'MSG_DELIVERY_RECEIPT',
 
   // 文件传输生命周期（V2 Transfer Engine）
   CMD_CANCEL_TRANSFER = 'CMD_CANCEL_TRANSFER',
@@ -284,6 +291,47 @@ export interface MsgTextPayload {
   content: string;
   senderId?: string;
   senderLabel?: string;
+  /**
+   * 幂等键：发送端为每条消息生成一次，重发（重连重试、REST 回退）保持不变。
+   * Relay 以它做 `INSERT OR IGNORE`，避免同一消息落库两次。
+   */
+  idempotencyKey?: string;
+  /** 发送端本地时间戳（毫秒）；接收端展示发送时刻，Relay 不信任它做排序 */
+  clientTimestamp?: number;
+}
+
+/**
+ * 消息投递状态（阶段 6 outbox）。
+ *
+ * `queued`    发送端已落本地 outbox，尚未确认服务端接受；
+ * `accepted`  服务端已持久化（可安全断线，重连后按 cursor 拉取）；
+ * `delivered` 对端已本地持久化并回 ACK；
+ * `read`      对端已读（仅客户端侧语义，服务端记录 readAt）；
+ * `failed`    超过重试上限或服务端明确拒绝。
+ */
+export type MessageDeliveryState = 'queued' | 'accepted' | 'delivered' | 'read' | 'failed';
+
+/** Relay → 发送端：消息已被服务端持久化（outbox ACK） */
+export interface MsgAcceptedPayload extends RelayRoutingFields {
+  /** 被接受的原始消息 id（= 发送端生成的 messageId） */
+  messageId: string;
+  /** 服务端单调序号，接收端按此 cursor 增量同步 */
+  seq: number;
+  /** 服务端落库时间（秒） */
+  acceptedAt: number;
+}
+
+/** 接收端 → Relay：对端已本地持久化 */
+export interface MsgDeliveredPayload extends RelayRoutingFields {
+  messageId: string;
+  /** 接收端本地持久化时间（毫秒） */
+  deliveredAt: number;
+}
+
+/** Relay → 发送端：对端已确认送达（转发接收端的 MSG_DELIVERED） */
+export interface MsgDeliveryReceiptPayload extends RelayRoutingFields {
+  messageId: string;
+  deliveredAt: number;
 }
 
 export interface MsgSystemPayload {

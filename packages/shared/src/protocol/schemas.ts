@@ -31,6 +31,9 @@ import type {
   FileEntry,
   HostOfflinePayload,
   HostOnlinePayload,
+  MsgAcceptedPayload,
+  MsgDeliveredPayload,
+  MsgDeliveryReceiptPayload,
   MsgSystemPayload,
   MsgTextPayload,
   RespDirErrorPayload,
@@ -92,6 +95,8 @@ const LIMITS = {
   etag: 256,
   httpDate: 64,
   futureSkewMs: 24 * 60 * 60 * 1000,
+  /** 毫秒级时间戳上限：约公元 5138 年，防止把任意大数写进时间列 */
+  epochMs: 99_999_999_999_999,
 } as const;
 
 /** 消息正文长度上限（与 MSG_TEXT schema 一致），REST 回退路由校验用 */
@@ -507,6 +512,54 @@ function validateMsgTextPayload(payload: unknown): MsgTextPayload & {
     senderType: p.senderType === undefined
       ? undefined
       : asEnum(p.senderType, 'senderType', ['host', 'client', 'system'] as const),
+    // 幂等键与发送时刻：Relay 用前者去重，接收端用后者展示原始发送时间
+    idempotencyKey: asOptionalIdempotencyKey(p.idempotencyKey),
+    clientTimestamp: asOptionalNonNegativeInt(p.clientTimestamp, 'clientTimestamp', LIMITS.epochMs),
+  };
+}
+
+/**
+ * 幂等键：发送端生成、重发保持不变。
+ *
+ * 限定 URL 安全字符集：它会作为主键参与落库与日志，不接受任意字符串。
+ */
+function asOptionalIdempotencyKey(v: unknown): string | undefined {
+  if (v === undefined) return undefined;
+  const s = asNonEmptyString(v, 'idempotencyKey', LIMITS.id);
+  if (!/^[A-Za-z0-9_-]+$/.test(s)) {
+    throw new InvalidPayloadError('', 'field idempotencyKey contains invalid characters');
+  }
+  return s;
+}
+
+function validateMsgAcceptedPayload(payload: unknown): MsgAcceptedPayload {
+  const p = asPayloadObject(payload, WSMessageType.MSG_ACCEPTED);
+  return {
+    messageId: asNonEmptyString(p.messageId, 'messageId'),
+    seq: asNonNegativeInt(p.seq, 'seq', Number.MAX_SAFE_INTEGER),
+    acceptedAt: asNonNegativeInt(p.acceptedAt, 'acceptedAt', LIMITS.epochMs),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateMsgDeliveredPayload(payload: unknown): MsgDeliveredPayload {
+  const p = asPayloadObject(payload, WSMessageType.MSG_DELIVERED);
+  return {
+    messageId: asNonEmptyString(p.messageId, 'messageId'),
+    deliveredAt: asNonNegativeInt(p.deliveredAt, 'deliveredAt', LIMITS.epochMs),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
+  };
+}
+
+function validateMsgDeliveryReceiptPayload(payload: unknown): MsgDeliveryReceiptPayload {
+  const p = asPayloadObject(payload, WSMessageType.MSG_DELIVERY_RECEIPT);
+  return {
+    messageId: asNonEmptyString(p.messageId, 'messageId'),
+    deliveredAt: asNonNegativeInt(p.deliveredAt, 'deliveredAt', LIMITS.epochMs),
+    clientId: asOptionalNonEmptyString(p.clientId, 'clientId'),
+    sessionId: asOptionalNonEmptyString(p.sessionId, 'sessionId'),
   };
 }
 
@@ -1267,6 +1320,9 @@ const validators = new Map<WSMessageType, ValidatorFn>([
   [WSMessageType.MSG_TEXT, validateMsgTextPayload],
   [WSMessageType.MSG_SYSTEM, validateMsgSystemPayload],
   [WSMessageType.MSG_NOTIFICATION, validateMsgNotificationPayload],
+  [WSMessageType.MSG_ACCEPTED, validateMsgAcceptedPayload],
+  [WSMessageType.MSG_DELIVERED, validateMsgDeliveredPayload],
+  [WSMessageType.MSG_DELIVERY_RECEIPT, validateMsgDeliveryReceiptPayload],
   [WSMessageType.CMD_CANCEL_TRANSFER, validateCmdCancelTransferPayload],
   [WSMessageType.RESP_TRANSFER_STATE, validateRespTransferStatePayload],
   [WSMessageType.CMD_UPLOAD_FILE_CHUNK, validateCmdUploadFileChunkPayload],
@@ -1328,6 +1384,10 @@ export const MESSAGE_DIRECTION: Record<WSMessageType, DirectionPolicy> = {
   [WSMessageType.MSG_TEXT]: 'both',
   [WSMessageType.MSG_SYSTEM]: 'relay',
   [WSMessageType.MSG_NOTIFICATION]: 'host',
+  // outbox：接受确认与送达回执由 Relay 发出；送达确认由接收端（Host 或 Client）发出
+  [WSMessageType.MSG_ACCEPTED]: 'relay',
+  [WSMessageType.MSG_DELIVERED]: 'both',
+  [WSMessageType.MSG_DELIVERY_RECEIPT]: 'relay',
   [WSMessageType.CMD_CANCEL_TRANSFER]: 'both',
   [WSMessageType.RESP_TRANSFER_STATE]: 'host',
   [WSMessageType.CMD_UPLOAD_FILE_CHUNK]: 'client',
