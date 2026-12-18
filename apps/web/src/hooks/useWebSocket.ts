@@ -136,6 +136,11 @@ export class WebSocketManager {
       this.store.getState().resumePendingUploads();
       // 断线期间未确认的消息：按幂等键重发，服务端不会重复落库
       this.store.getState().flushMessageOutbox();
+      // 断线期间对端发出的消息：按本地最大序号补齐
+      {
+        const sessionId = this.store.getState().sessionId;
+        if (sessionId) void this.store.getState().syncMessagesSinceSeq(sessionId);
+      }
       // 刷新前未完成的下载：数据仍在 OPFS 暂存，用原 downloadId 重新申请授权
       this.store.getState().restorePersistedDownloads();
       // 顺手清理超过 TTL 的暂存（不阻塞连接建立，失败静默）

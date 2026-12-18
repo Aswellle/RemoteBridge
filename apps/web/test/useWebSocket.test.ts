@@ -85,6 +85,7 @@ interface MockState {
   flushMessageOutbox: ReturnType<typeof vi.fn>;
   updateMessageDelivery: ReturnType<typeof vi.fn>;
   reportMessageDelivered: ReturnType<typeof vi.fn>;
+  syncMessagesSinceSeq: ReturnType<typeof vi.fn>;
 }
 
 function createMockStore(sessionId: string | null = 'test-session') {
@@ -109,6 +110,7 @@ function createMockStore(sessionId: string | null = 'test-session') {
     flushMessageOutbox: vi.fn(() => 0),
     updateMessageDelivery: vi.fn(),
     reportMessageDelivered: vi.fn(),
+    syncMessagesSinceSeq: vi.fn(async () => 0),
   };
   return { getState: () => state, state };
 }

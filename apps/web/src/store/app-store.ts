@@ -261,6 +261,13 @@ export interface AppState {
   /** 页面刷新后把未完成的下载放回列表并重新申请授权 */
   restorePersistedDownloads: () => number;
   loadMessageHistory: (sessionId: string, page?: number) => Promise<void>;
+  /**
+   * 按会话序号增量拉取历史（outbox cursor）。
+   *
+   * 断线期间对端发出的消息不会实时到达，重连后用本地最大 seq 补齐；
+   * 返回新增条数。没有本地序号时退化为完整历史加载。
+   */
+  syncMessagesSinceSeq: (sessionId: string) => Promise<number>;
 }
 
 // ===== 上传发送与断点续传 =====
@@ -1542,6 +1549,66 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err) {
       logger.error('加载消息历史失败:', err);
       showErrorToast('加载消息历史失败');
+    }
+  },
+
+  syncMessagesSinceSeq: async (sessionId) => {
+    if (!sessionId) return 0;
+
+    // 本地已知的最大序号；历史行 seq 可能为空（升级前的旧消息）
+    const maxSeq = get().messages.reduce(
+      (max, m) => (typeof m.seq === 'number' && m.seq > max ? m.seq : max),
+      0,
+    );
+    if (maxSeq === 0) {
+      // 没有任何序号锚点：只能按时间拉一页，后续靠实时消息推进
+      await get().loadMessageHistory(sessionId);
+      return 0;
+    }
+
+    try {
+      const response = await api.get(`/messages/${sessionId}`, {
+        params: { sinceSeq: maxSeq, limit: 200 },
+      });
+      const rows = response.data.data as Array<{
+        id: string;
+        content: string;
+        direction: 'host_to_client' | 'client_to_host';
+        type: MessageType;
+        createdAt: number;
+        seq?: number;
+        readAt?: number;
+      }>;
+      if (!Array.isArray(rows) || rows.length === 0) return 0;
+
+      let added = 0;
+      set((state) => {
+        const existing = new Set(state.messages.map((m) => m.id));
+        const fresh = rows
+          .filter((row) => !existing.has(row.id))
+          .map((row) => ({
+            id: row.id,
+            content: row.content,
+            direction: row.direction,
+            type: row.type,
+            // 服务端 createdAt 是 Unix 秒；实时消息是毫秒
+            timestamp: row.createdAt < 1e12 ? row.createdAt * 1000 : row.createdAt,
+            ...(row.seq !== undefined ? { seq: row.seq } : {}),
+            ...(row.type === 'file' ? { fileName: row.content, uploadStatus: 'completed' as const } : {}),
+          }));
+        added = fresh.length;
+        if (fresh.length === 0) return {};
+        return {
+          messages: [...fresh, ...state.messages]
+            .sort((a, b) => a.timestamp - b.timestamp)
+            .slice(-500),
+        };
+      });
+      return added;
+    } catch (err) {
+      // 增量同步失败不阻塞连接：实时消息仍可到达
+      logger.info('增量同步消息失败', err);
+      return 0;
     }
   },
 }));
