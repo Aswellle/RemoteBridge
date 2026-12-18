@@ -30,6 +30,9 @@ export function registerMessagesHandlers(): void {
           content,
           clientId,
           senderLabel: os.hostname(),
+          // 幂等键与消息 id 相同：Relay 据此去重，重发不会写出两条历史
+          idempotencyKey: messageId,
+          clientTimestamp: Date.now(),
         },
       });
 
