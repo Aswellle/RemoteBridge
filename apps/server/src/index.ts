@@ -22,7 +22,8 @@ import { metricsRoutes } from './routes/metrics';
 import { getRtcHealthSummary, getRtcMetrics } from './rtc/metrics';
 import { validateTurnConfiguration } from './rtc/ice-config';
 import { setupWebSocket } from './ws/handler';
-import { initClusterBus, closeClusterBus } from './cluster/cluster-bus';
+import { initClusterBus, closeClusterBus, getClusterBus } from './cluster/cluster-bus';
+import { checkClusterDeployment, type ClusterDeploymentStatus } from './cluster/deployment-guard';
 import { initHostOwnerStore, closeHostOwnerStore } from './cluster/host-owner';
 import { transferRegistry } from './ws/transfer-registry';
 import { startTicketCleaner } from './ws/tickets';
@@ -118,6 +119,9 @@ async function registerPlugins() {
   await app.register(websocket, wsOpts);
 }
 
+// 部署自检结论：启动时写入，/health 暴露给监控与运维核对
+let clusterDeployment: ClusterDeploymentStatus | null = null;
+
 // ===== 注册路由 =====
 function buildHealthPayload(): { ok: boolean; body: Record<string, unknown> } {
   const db = getHealthStats();
@@ -149,6 +153,8 @@ function buildHealthPayload(): { ok: boolean; body: Record<string, unknown> } {
       rtc: getRtcHealthSummary(),
       // 用于运维监控与背压 soak 测试；不包含用户数据
       memory: process.memoryUsage(),
+      // 多实例部署形态：dataPlane 恒为 local-socket，requirement 说明粘性路由要求
+      ...(clusterDeployment ? { cluster: clusterDeployment } : {}),
     },
   };
 }
@@ -302,6 +308,19 @@ async function start() {
     await initClusterBus();
     // Host 归属表：让其他实例能区分「主机离线」与「主机在另一实例」
     initHostOwnerStore();
+
+    // 多实例部署自检：控制面可跨实例、二进制文件帧不行，这个约束必须在
+    // 启动时就可见，否则只会在某次下载返回 HOST_ON_OTHER_INSTANCE 时才暴露
+    {
+      const guard = checkClusterDeployment({
+        redisConfigured: Boolean(process.env.RB_REDIS_URL?.trim()),
+        busEnabled: getClusterBus().enabled,
+      });
+      clusterDeployment = guard.status;
+      for (const warning of guard.warnings) {
+        app.log.warn(warning);
+      }
+    }
 
     // 设置 WebSocket 处理
     setupWebSocket(app);
