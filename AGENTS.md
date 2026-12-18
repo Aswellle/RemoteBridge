@@ -271,8 +271,8 @@ pnpm --filter @remotebridge/<pkg> test:watch
 
 Coverage gates: **shared** (v8: statements 80, branches 75, functions 85, lines 80), **desktop** (62/52/52/64) and **web** (44/38/42/45) are enforced by their vitest configs, and CI runs coverage for all three (shared via `vitest run --coverage`). Vitest 5 uses AST-aware V8 remapping, so these thresholds are calibrated to the post-v4 measurement; `coverage.include` is intentionally omitted so only files imported by tests count. **server** has no coverage gate because its suite spawns the relay in a child process, so vitest cannot attribute the served routes/handler to the test process; the file-tunnel, registries, pending requests and utilities are unit-tested directly.
 
-|server|e2e, relay-roundtrip, session-flows, rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime, file-tunnel-lifecycle, file-tunnel-chaos, relay-upload-backpressure, soak-backpressure (opt-in), refresh-rotation, refresh-rotation-flow|158 (+1 skipped soak)|
-|web|useWebSocket (reconnect, revoke, backoff), api-interceptor, app-store-disconnect, download-manager, transfer-view, preview-stream, preview-threshold, file-browser-view, file-selection, upload-negotiation, upload-plan, file-hash, upload-retry, upload-resume-store, send-backpressure, share-file, doc-viewer-markdown, tailwind-merge, MessagesPage browser|135|
+|server|e2e, relay-roundtrip, session-flows (incl. If-Range 200/206), message-outbox-ws, health (incl. cluster block), rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime, file-tunnel-lifecycle, file-tunnel-chaos, relay-upload-backpressure, soak-backpressure (opt-in), refresh-rotation, refresh-rotation-flow|298 (+1 skipped soak)|
+|web|useWebSocket (reconnect, revoke, backoff), api-interceptor, app-store-disconnect, download-manager, transfer-view, preview-stream, preview-threshold, use-file-stream (StrictMode retry), doc-viewer-windowing, file-browser-view, file-selection, upload-negotiation, upload-plan, file-hash, upload-retry, upload-resume-store, send-backpressure, share-file, doc-viewer-markdown, tailwind-merge, MessagesPage browser|375|
 |desktop|file-server, handlers, path-guard, path-guard-v2, path-guard-symlink, upload-atomic, upload-streaming, upload-quota, upload-conflicts, upload-integrity, upload-resume, upload-restart-resume, range-validation, token-manager, file-tunnel, audit-log|162|
 |shared|security, file-tunnel-codec, file-utils, protocol-schemas (V2), range-validation (V2), transfer-manager, transfer-manager-property, sha256|232|
 
@@ -280,15 +280,31 @@ Recent fixes covered by tests: PIN atomic consumption (`pin-race.test.ts`), CORS
 
 ### Browser tests (Playwright + axe-core)
 
-`pnpm test:e2e` runs `e2e/a11y-smoke.spec.ts` in real Chromium against a `next dev`
-started by Playwright's `webServer` (no backend needed — the pages render their
-disconnected state). It checks axe-core `wcag2a`/`wcag2aa` violations at
-critical/serious impact on the connect, dashboard and privacy pages, asserts the
-connect page is reachable with Tab alone, and compares the connect page against
-dark/light screenshot baselines (`e2e/a11y-smoke.spec.ts-snapshots/`, platform-
-suffixed). `pnpm test:e2e:update` regenerates the baselines; `test-results/` and
-`playwright-report/` are gitignored. This is the only place colour contrast is
-verified — happy-dom cannot compute rendered pixels.
+`pnpm test:e2e` runs three specs in real Chromium against a `next dev` started by
+Playwright's `webServer` (no backend needed):
+
+- `e2e/a11y-smoke.spec.ts` — axe-core `wcag2a`/`wcag2aa` violations at
+  critical/serious impact on the connect, dashboard and privacy pages, Tab-only
+  reachability of the connect page, and dark/light screenshot baselines
+  (`e2e/a11y-smoke.spec.ts-snapshots/`, platform-suffixed). This is the only place
+  colour contrast is verified — happy-dom cannot compute rendered pixels.
+- `e2e/dashboard-flows.spec.ts` — message outbox delivery states
+  (待发送→已保存→已送达), inbound `MSG_DELIVERED` acknowledgement, scroll
+  stickiness when the user scrolled up, the download-staging settings panel, and
+  mobile drawer keyboard access (Escape closes, focus returns to the hamburger).
+- `e2e/preview-flows.spec.ts` — ranged streaming decision for video/PDF
+  (`<video src>` points at the proxy, probe is `bytes=0-0`), whole-file fallback
+  when the proxy ignores Range, keyboard operation of the video progress/volume
+  sliders, and `DocViewer` line windowing for a 200k-line file.
+
+The flow specs stub the relay entirely with `page.route` + `page.routeWebSocket`
+(shared helpers in `e2e/support.ts`), so they drive state transitions
+deterministically; cross-origin mocked responses must echo CORS headers or the
+browser still fails them. Real relay+host chains are covered by `scripts/`.
+`pnpm test:e2e:update` regenerates the screenshot baselines; `test-results/` and
+`playwright-report/` are gitignored. On machines where Playwright's bundled
+Chromium cannot be downloaded, set `E2E_CHANNEL=chrome` to run on system Chrome
+(baselines still assume the bundled build).
 
 ### Backpressure soak (opt-in)
 

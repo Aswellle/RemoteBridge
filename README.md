@@ -132,7 +132,17 @@ pnpm --filter @remotebridge/desktop dev    # 仅桌面 Host
 
 ```sh
 pnpm --filter @remotebridge/<pkg> test     # 单元测试（shared / server / desktop / web）
-pnpm test:e2e                              # 浏览器端无障碍与视觉回归（Playwright + axe-core）
+pnpm test:e2e                              # 浏览器端 E2E（Playwright + axe-core）
+```
+
+E2E 分三类：`a11y-smoke.spec.ts` 跑真实 Chromium 里的 axe 规则与双主题截图；
+`dashboard-flows.spec.ts` 与 `preview-flows.spec.ts` 用 `page.route` /
+`page.routeWebSocket` 接管 Relay，验证消息投递状态、滚动粘性、移动端抽屉、
+区间流式预览与文本窗口化，不需要起后端。本机若无法下载 Playwright 自带的
+Chromium，设 `E2E_CHANNEL=chrome` 改用系统 Chrome（截图基线仍以自带 Chromium 为准）：
+
+```sh
+E2E_CHANNEL=chrome pnpm test:e2e
 ```
 
 > **桌面端 Native 模块说明**：`better-sqlite3` 需与 Electron ABI 匹配。若桌面应用崩溃提示 `NODE_MODULE_VERSION` 不匹配，Windows 下运行 `.\scripts\dev-desktop.ps1`，macOS / Linux 下运行 `cd apps/desktop && npx @electron/rebuild -f -w better-sqlite3`。
