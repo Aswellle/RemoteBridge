@@ -82,6 +82,9 @@ interface MockState {
   resumePendingUploads: ReturnType<typeof vi.fn>;
   restorePersistedDownloads: ReturnType<typeof vi.fn>;
   restoreUploadSources: ReturnType<typeof vi.fn>;
+  flushMessageOutbox: ReturnType<typeof vi.fn>;
+  updateMessageDelivery: ReturnType<typeof vi.fn>;
+  reportMessageDelivered: ReturnType<typeof vi.fn>;
 }
 
 function createMockStore(sessionId: string | null = 'test-session') {
@@ -103,6 +106,9 @@ function createMockStore(sessionId: string | null = 'test-session') {
     resumePendingUploads: vi.fn(),
     restorePersistedDownloads: vi.fn(),
     restoreUploadSources: vi.fn(async () => 0),
+    flushMessageOutbox: vi.fn(() => 0),
+    updateMessageDelivery: vi.fn(),
+    reportMessageDelivered: vi.fn(),
   };
   return { getState: () => state, state };
 }

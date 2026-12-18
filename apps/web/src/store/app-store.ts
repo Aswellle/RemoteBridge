@@ -11,6 +11,7 @@ import {
   RespP2pUploadStoppedPayload,
   MAX_UPLOAD_FILE_BYTES,
   MessageType,
+  MessageDeliveryState,
   TransferTransportError,
 } from '@remotebridge/shared';
 import api from '@/lib/api';
@@ -45,6 +46,13 @@ import {
   removeSourceHandle,
   restoreSourceFile,
 } from '@/lib/upload/source-handle-store';
+import {
+  getOutboxEntry,
+  listPendingOutboxEntries,
+  noteSendAttempt,
+  putOutboxEntry,
+  updateOutboxEntry,
+} from '@/lib/message-outbox';
 
 export interface SendFileOptions {
   /** 保存到 Host 的哪个配置目录；缺省按文件类型 */
@@ -173,6 +181,10 @@ export interface AppState {
     peerPath?: 'direct' | 'turn';
     /** P2P 失败自动回退到 Legacy WS 时的原因 */
     fallbackReason?: string;
+    /** 消息投递状态（文本消息的 outbox 跟踪） */
+    deliveryState?: MessageDeliveryState;
+    /** 服务端分配的会话序号（收到 MSG_ACCEPTED 后写入） */
+    seq?: number;
   }>;
   unreadCount: number;
 
@@ -216,6 +228,14 @@ export interface AppState {
   updateDownload: (id: string, updates: Partial<AppState['activeDownloads'][0]>) => void;
   clearCompletedDownloads: () => void;
   sendMessage: (content: string) => void;
+  /** 重连后重发仍为 queued 的消息；返回重发条数 */
+  flushMessageOutbox: () => number;
+  /** 回写消息投递状态 */
+  updateMessageDelivery: (messageId: string, state: MessageDeliveryState, seq?: number) => void;
+  /** 向 Relay 上报已本地持久化的消息 */
+  reportMessageDelivered: (messageId: string) => void;
+  /** 读取本地 outbox 中该消息的投递状态 */
+  getOutboxState: (messageId: string) => MessageDeliveryState | undefined;
   sendFile: (file: File, options?: SendFileOptions) => Promise<void>;
   /** WebSocket 重连后，从 Host 已写入字节处继续暂停的上传 */
   resumePendingUploads: () => void;
@@ -716,8 +736,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
     }),
 
-  // 标记消息已读
-  markMessagesRead: () => set({ unreadCount: 0 }),
+  // 标记消息已读：本地未读数清零，同时把服务端 readAt 同步过去，
+  // 这样换设备/重装后历史里的已读状态仍然正确
+  markMessagesRead: () => {
+    set({ unreadCount: 0 });
+    const { sessionId } = get();
+    if (!sessionId) return;
+    // 失败不影响本地已读（离线时也允许阅读），下次进入会话再补
+    void api.post(`/messages/${sessionId}/read`).catch(() => {});
+  },
 
   // 更新文件传输消息（按 uploadId 匹配）
   updateFileMessage: (uploadId, updates) =>
@@ -750,13 +777,32 @@ export const useAppStore = create<AppState>((set, get) => ({
   // 发送消息
   sendMessage: (content) => {
     const { wsInstance, sessionId } = get();
+    if (!sessionId) return;
     if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return;
 
+    const messageId = crypto.randomUUID();
+    const now = Date.now();
+
+    // 先入 outbox：断线后重连仍能重发，且服务端按幂等键只落库一次
+    putOutboxEntry({
+      id: messageId,
+      sessionId,
+      content,
+      createdAt: now,
+      state: 'queued',
+      attempts: 0,
+    });
+
     const message: WSMessage = {
-      id: crypto.randomUUID(),
+      id: messageId,
       type: WSMessageType.MSG_TEXT,
-      payload: { content },
-      timestamp: Date.now(),
+      payload: {
+        content,
+        // 幂等键与消息 id 相同：重发保持不变，服务端据此去重
+        idempotencyKey: messageId,
+        clientTimestamp: now,
+      },
+      timestamp: now,
       sessionId: sessionId || undefined,
     };
 
@@ -764,13 +810,78 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // 添加到本地消息列表
     get().addMessage({
-      id: message.id,
+      id: messageId,
       content,
       direction: 'client_to_host',
       type: 'text',
-      timestamp: message.timestamp,
+      timestamp: now,
+      deliveryState: 'queued',
     });
   },
+
+  /**
+   * 重连后重发仍为 queued 的消息。
+   *
+   * 幂等键保证服务端不会重复落库；返回重发条数，供调用方决定是否提示。
+   */
+  flushMessageOutbox: () => {
+    const { wsInstance, sessionId } = get();
+    if (!sessionId) return 0;
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return 0;
+
+    let sent = 0;
+    for (const entry of listPendingOutboxEntries(sessionId)) {
+      if (!noteSendAttempt(entry.id)) {
+        // 超过重发上限：本地标记失败，不再无限重试
+        get().updateMessageDelivery(entry.id, 'failed');
+        continue;
+      }
+      wsInstance.send(JSON.stringify({
+        id: entry.id,
+        type: WSMessageType.MSG_TEXT,
+        payload: {
+          content: entry.content,
+          idempotencyKey: entry.id,
+          clientTimestamp: entry.createdAt,
+        },
+        timestamp: entry.createdAt,
+        sessionId,
+      }));
+      sent++;
+    }
+    return sent;
+  },
+
+  /** 回写消息投递状态（MSG_ACCEPTED / MSG_DELIVERY_RECEIPT / 失败） */
+  updateMessageDelivery: (messageId, state, seq) => {
+    updateOutboxEntry(messageId, {
+      state,
+      ...(seq !== undefined ? { seq } : {}),
+    });
+    set((prev) => ({
+      messages: prev.messages.map((m) =>
+        m.id === messageId
+          ? { ...m, deliveryState: state, ...(seq !== undefined ? { seq } : {}) }
+          : m,
+      ),
+    }));
+  },
+
+  /** 确认对端送达时上报（收到 Host 消息并本地持久化后调用） */
+  reportMessageDelivered: (messageId) => {
+    const { wsInstance, sessionId } = get();
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return;
+    wsInstance.send(JSON.stringify({
+      id: crypto.randomUUID(),
+      type: WSMessageType.MSG_DELIVERED,
+      payload: { messageId, deliveredAt: Date.now(), sessionId: sessionId || undefined },
+      timestamp: Date.now(),
+      sessionId: sessionId || undefined,
+    }));
+  },
+
+  /** 读取本地 outbox 条目（用于刷新后恢复列表状态） */
+  getOutboxState: (messageId) => getOutboxEntry(messageId)?.state,
 
   // 发送文件至桌面端（V2 Binary Streaming, P1-01）
   sendFile: async (file: File, options?: SendFileOptions) => {

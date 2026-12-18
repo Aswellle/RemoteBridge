@@ -134,6 +134,8 @@ export class WebSocketManager {
       void this.store.getState().restoreUploadSources();
       // 断线前未完成的可续传上传：连接就绪后立即向 Host 查询已写入位置
       this.store.getState().resumePendingUploads();
+      // 断线期间未确认的消息：按幂等键重发，服务端不会重复落库
+      this.store.getState().flushMessageOutbox();
       // 刷新前未完成的下载：数据仍在 OPFS 暂存，用原 downloadId 重新申请授权
       this.store.getState().restorePersistedDownloads();
       // 顺手清理超过 TTL 的暂存（不阻塞连接建立，失败静默）
@@ -307,17 +309,64 @@ export class WebSocketManager {
         handleDownloadError(message.payload as any);
         break;
 
-      case WSMessageType.MSG_TEXT:
+      case WSMessageType.MSG_TEXT: {
+        const payload = message.payload as {
+          content?: string;
+          messageId?: string;
+          seq?: number;
+          clientTimestamp?: number;
+        };
+        const direction = (message.senderType === 'host' || (message.payload as any).senderType === 'host')
+          ? 'host_to_client' : 'client_to_host';
+        const messageId = payload.messageId || message.id;
+
+        // 自己发出的消息已由 sendMessage 写进列表（带 outbox 状态），
+        // Relay 回显时不能重复插入，只更新序号与投递状态
+        if (direction === 'client_to_host' && this.store.getState().messages.some((m) => m.id === messageId)) {
+          this.store.getState().updateMessageDelivery(
+            messageId,
+            'accepted',
+            payload.seq,
+          );
+          break;
+        }
+
         this.store.getState().addMessage({
-          id: message.id,
-          content: (message.payload as any).content,
-          // Relay 中继时注入 senderType；'host' 即来自主机的消息
-          direction: (message.senderType === 'host' || (message.payload as any).senderType === 'host')
-            ? 'host_to_client' : 'client_to_host',
+          id: messageId,
+          content: payload.content ?? '',
+          direction,
           type: 'text',
-          timestamp: message.timestamp,
+          // 发送端时刻比 Relay 收到时刻更接近真实发送时间
+          timestamp: payload.clientTimestamp ?? message.timestamp,
+          ...(payload.seq !== undefined ? { seq: payload.seq } : {}),
         });
+
+        // 对端消息已本地持久化：回送达确认，发送端据此显示「已送达」
+        if (direction === 'host_to_client') {
+          this.store.getState().reportMessageDelivered(messageId);
+        }
         break;
+      }
+
+      case WSMessageType.MSG_ACCEPTED: {
+        const payload = message.payload as { messageId?: string; seq?: number };
+        if (payload.messageId) {
+          this.store.getState().updateMessageDelivery(
+            payload.messageId,
+            'accepted',
+            payload.seq,
+          );
+        }
+        break;
+      }
+
+      case WSMessageType.MSG_DELIVERY_RECEIPT: {
+        const payload = message.payload as { messageId?: string };
+        if (payload.messageId) {
+          this.store.getState().updateMessageDelivery(payload.messageId, 'delivered');
+        }
+        break;
+      }
 
       case WSMessageType.HOST_OFFLINE:
         this.store.getState().setIsLoadingDir(false);
