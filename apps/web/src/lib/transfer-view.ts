@@ -27,6 +27,8 @@ export interface TransferRow {
   fallbackReason?: string;
   /** 刷新后从暂存恢复的任务 */
   resumed?: boolean;
+  /** 本次续传的起始字节 */
+  resumeFrom?: number;
   startedAt: number;
 }
 
@@ -64,6 +66,7 @@ export function buildTransferRows(
       peerPath: record.peerPath,
       fallbackReason: record.fallbackReason,
       resumed: record.resumed,
+      resumeFrom: record.resumeFrom,
       startedAt: record.startedAt,
     };
   });

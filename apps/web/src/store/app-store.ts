@@ -208,6 +208,8 @@ export interface AppState {
     fallbackReason?: string;
     /** 刷新后从暂存恢复的任务（UI 标出恢复来源） */
     resumed?: boolean;
+    /** 本次续传的起始字节（暂存里已有的内容长度） */
+    resumeFrom?: number;
     startedAt: number;
   }>;
 

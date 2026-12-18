@@ -274,6 +274,10 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
         ...(payload.etag ? { etag: payload.etag } : {}),
         ...(payload.lastModified ? { lastModified: payload.lastModified } : {}),
       }, useAppStore.getState().sessionId ?? undefined);
+      // 暂存里已有的字节数就是本次续传的起点；0 表示从头下载
+      if (sink.bytesWritten > 0) {
+        useAppStore.getState().updateDownload(download.id, { resumeFrom: sink.bytesWritten });
+      }
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
         // 用户在保存对话框中取消

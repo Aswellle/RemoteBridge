@@ -268,6 +268,12 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
               <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
                 <span>
                   <span className="tabular-nums">{formatFileSize(transfer.transferredBytes)} / {formatFileSize(transfer.fileSize)}</span>
+                  {/* 续传起点是固定值（暂存里已有的字节），不会随进度增长 */}
+                  {transfer.resumeFrom !== undefined && transfer.resumeFrom > 0 && (
+                    <span className="ml-2 text-amber-600" title="本次从中断处继续，未从头下载">
+                      续传自 {formatFileSize(transfer.resumeFrom)}
+                    </span>
+                  )}
                 </span>
                 <span className="flex items-center gap-2 tabular-nums">
                   {isPaused && <span className="text-amber-600">等待重连</span>}

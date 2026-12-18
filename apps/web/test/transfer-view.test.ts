@@ -76,6 +76,11 @@ describe('buildTransferRows — resumed downloads', () => {
     const rows = buildTransferRows([download({ id: 'd-new' })], []);
     expect(rows[0].resumed).toBeUndefined();
   });
+
+  it('carries the resume offset so the UI can show where it continued from', () => {
+    const rows = buildTransferRows([download({ id: 'd-off', resumeFrom: 4096 })], []);
+    expect(rows[0].resumeFrom).toBe(4096);
+  });
 });
 
 describe('buildTransferRows — uploads', () => {
