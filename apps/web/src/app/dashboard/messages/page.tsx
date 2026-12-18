@@ -42,6 +42,8 @@ export default function MessagesPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /** 用户是否停在底部附近：向上翻历史时新消息不应劫持滚动位置 */
+  const pinnedToBottomRef = useRef(true);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     // 必须先复制 FileList：把 input.value 置空会同步清空 e.target.files，
@@ -110,20 +112,20 @@ export default function MessagesPage() {
     }
   };
 
-  // 自动滚动到底部：仅在用户已接近底部（< 100px）时才滚动，
-  // 避免用户向上浏览历史时被新消息劫持滚动位置
-  useEffect(() => {
+  // 记录用户是否停在底部。只看滚动位置，不看消息数量：
+  // 之前按「当前是否接近底部」判断，但新消息插入后容器已经变高，
+  // 距离底部自然超过阈值，于是每条新消息都把用户从历史里拽回底部。
+  const handleScroll = () => {
     const container = scrollContainerRef.current;
-    if (container) {
-      const distanceFromBottom =
-        container.scrollHeight - container.scrollTop - container.clientHeight;
-      if (distanceFromBottom <= 100) {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-        return;
-      }
-    }
-    // 容器不可见或首次加载时直接滚动
-    messagesEndRef.current?.scrollIntoView();
+    if (!container) return;
+    pinnedToBottomRef.current =
+      container.scrollHeight - container.scrollTop - container.clientHeight <= 100;
+  };
+
+  // 自动滚动到底部：仅当用户原本就在底部时才跟随新消息
+  useEffect(() => {
+    if (!pinnedToBottomRef.current) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
   // 仅在最新消息来自主机时清零未读：用户自己发的消息不会使未读+1，
@@ -172,7 +174,14 @@ export default function MessagesPage() {
       </div>
 
       {/* 消息列表 */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-3 py-3 sm:px-6 sm:py-4 space-y-4" role="log" aria-live="polite" aria-label="消息列表">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto px-3 py-3 sm:px-6 sm:py-4 space-y-4"
+        role="log"
+        aria-live="polite"
+        aria-label="消息列表"
+      >
         {isLoadingHistory && (
           <div className="space-y-4">
             {[0, 1, 2, 3, 4].map((i) => (
