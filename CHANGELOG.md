@@ -18,6 +18,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   区分「已保存」与「已送达」。Web 端在断线期间把消息写入本地 outbox，重连后
   按幂等键重发，并用本地最大 `seq` 作为 cursor 增量补齐断线期间的消息。
   新增 `POST /messages/:sessionId/read` 同步已读状态。
+- **多实例部署自检**：`RB_REDIS_URL` 启用跨实例控制面后，启动时会记录数据面
+  约束（二进制文件帧只走本地 socket，多实例需要粘性路由），并把结论写入
+  `/health` 的 `cluster` 块（`dataPlane: "local-socket"` + 要求说明）。总线未连上
+  或部署形态为多实例时输出启动警告，避免配置问题拖到第一次文件传输才暴露。
 - **传输协议 v2 与持久化恢复点**：`packages/shared` 新增 `TransferIdentityV2` /
   `TransferManifestV2` / `TransferAckV2`、带 magic + CRC32C 的 v2 二进制帧、接收端
   序号/偏移/generation 校验与分级 ACK、发送端 credit 窗口，以及跨 P2P / WSS / HTTP
