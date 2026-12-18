@@ -406,7 +406,7 @@ function MessageBubble({ message }: MessageBubbleProps) {
             时间戳之前用 text-primary/70（primary 色叠加透明度）盖在同色背景上，
             几乎不可读；改成 text-white/70，和正文同一套白字配色，仅降低透明度
             做层级区分 */}
-        <p className={`text-xs mt-1 flex items-center gap-1.5 ${isMe ? 'text-white/70' : 'text-muted-foreground'}`}>
+        <p className={`text-xs mt-1 flex items-center gap-1.5 ${isMe ? 'text-white/85' : 'text-muted-foreground'}`}>
           <span>{formatRelativeTime(message.timestamp)}</span>
           {/* 只在自己发出的消息上显示投递状态；Host 发来的消息没有 outbox 跟踪 */}
           {isMe && message.deliveryState && (
