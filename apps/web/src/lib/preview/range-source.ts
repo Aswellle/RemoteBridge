@@ -102,6 +102,83 @@ export async function supportsRange(
   }
 }
 
+/** 一次探测的结论：是否透传 Range，以及顺带取回的文件头部 */
+export interface RangeProbe {
+  supported: boolean;
+  /** 探测响应里带回来的字节；请求失败或服务端未返回内容时为 null */
+  head: Uint8Array | null;
+}
+
+/**
+ * 一次请求同时完成「Range 能力探测」与「文件头部读取」。
+ *
+ * 两者本来各需要一次请求，而预览代理按 IP 限流 10 次/分钟——合并成一个请求
+ * 能把每次预览的固定开销减半。探测区间取 1KB：`%PDF-` 允许出现在前 1024
+ * 字节内，视频头也在这一区间。
+ *
+ * 服务端忽略 Range 时会回 200 + 整份内容；这里**只读够头部就取消流**，
+ * 否则探测一个 200MB 的视频会把整份文件读进内存。
+ */
+export async function probeRange(
+  url: string,
+  headBytes: number = 1024,
+  options: RangeFetchOptions = {},
+): Promise<RangeProbe> {
+  const limit = Math.max(1, headBytes);
+  try {
+    const response = await fetch(url, {
+      credentials: 'include',
+      signal: options.signal,
+      headers: {
+        Range: `bytes=0-${limit - 1}`,
+        ...options.headers,
+      },
+    });
+    if (!response.ok && response.status !== 206) {
+      return { supported: false, head: null };
+    }
+    const head = response.body
+      ? await readBoundedBody(response.body, limit)
+      : new Uint8Array(await response.arrayBuffer()).subarray(0, limit);
+    return { supported: response.status === 206, head: head.length > 0 ? head : null };
+  } catch {
+    return { supported: false, head: null };
+  }
+}
+
+/** 读满 `limit` 字节即取消流；用于「只要头部」的场景 */
+async function readBoundedBody(stream: ReadableStream<Uint8Array>, limit: number): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      const remaining = limit - received;
+      if (value.byteLength >= remaining) {
+        chunks.push(value.subarray(0, remaining));
+        received = limit;
+        break;
+      }
+      chunks.push(value);
+      received += value.byteLength;
+    }
+  } finally {
+    // 提前 break 必须取消，否则连接会挂着把剩余内容读完
+    void reader.cancel().catch(() => {});
+  }
+
+  const out = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 /** 读取文件头部若干字节（默认 4 KiB），用于探测格式 */
 export async function readFileHead(
   url: string,
