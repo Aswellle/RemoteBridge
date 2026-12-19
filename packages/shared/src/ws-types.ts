@@ -3,6 +3,8 @@
  * RemoteBridge 通信协议核心
  */
 
+import type { FileCategory } from './file-utils';
+
 // ===== 消息类型枚举 =====
 export enum WSMessageType {
   // 连接管理
@@ -157,7 +159,12 @@ export interface RespPreviewReadyPayload extends RelayRoutingFields {
   fileName: string;
   fileSize: number;
   extension: string;
-  category: 'image' | 'text' | 'pdf' | 'unknown';
+  /**
+   * Host 按扩展名给出的文件类别（与文件列表的 `getFileCategory` 同源）。
+   * 取值包含 `video`/`spreadsheet`/`document`：这些类别虽然不在弹窗里内联渲染，
+   * 但 `/preview` 页会用它们选择播放器或查看器，协议层不能只承认其中一部分。
+   */
+  category: FileCategory;
   expiresAt: number;
   /** P1-04: Opaque resource ID for URL-safe preview access (filePath not in URL) */
   resourceId?: string;

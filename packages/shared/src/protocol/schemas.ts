@@ -75,6 +75,7 @@ import {
   WSMessageType,
   TransferState,
 } from '../ws-types';
+import type { FileCategory } from '../file-utils';
 import { InvalidPayloadError, InvalidEnvelopeError } from './errors';
 
 // ===== limits =====
@@ -689,7 +690,11 @@ function validateRespDownloadErrorPayload(payload: unknown): RespDownloadErrorPa
   };
 }
 
-const PREVIEW_CATEGORIES = ['image', 'text', 'pdf', 'unknown'] as const;
+// 必须与 `FileCategory` 完全一致：Host 直接回传 `getFileCategory()` 的结果，
+// 少一个取值就会让整帧响应被丢弃（视频预览曾因此变成代理超时）。
+const PREVIEW_CATEGORIES = [
+  'image', 'text', 'pdf', 'video', 'spreadsheet', 'document', 'unknown',
+] as const satisfies readonly FileCategory[];
 
 function validateRespPreviewReadyPayload(payload: unknown): RespPreviewReadyPayload {
   const p = asPayloadObject(payload, WSMessageType.RESP_PREVIEW_READY);
