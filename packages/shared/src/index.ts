@@ -14,6 +14,8 @@ export * from './security';
 
 // 文件工具
 export * from './file-utils';
+// 文件内容签名（magic bytes）：预览前确认内容与扩展名一致
+export * from './file-signature';
 
 // 安全日志 UI 常量（事件类型标签/颜色）
 export * from './security-log-ui';
