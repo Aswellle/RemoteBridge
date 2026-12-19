@@ -36,6 +36,23 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **PDF 预览在任何 `sandbox` 下都打不开**：Chrome 内置 PDF 查看器是扩展，无法在
+  sandboxed iframe 里加载，此前 `PdfViewer` 的 `sandbox="allow-scripts"` 让 `/preview`
+  页只剩空白。移除该属性，安全边界改由内容校验承担：Host 在签发预览令牌前读前
+  1024 字节，`.pdf` 必须以 `%PDF-` 开头、其他扩展名与魔数冲突时拒绝并回
+  `RESP_PREVIEW_ERROR`（`CONTENT_MISMATCH`），浏览器侧再做一次同样的头部检查作为
+  纵深防御（取不到内容时放行，以 Host 的结论为准）。被拒时页面给出下载与新标签页
+  入口，而不是白屏。魔数表在 `packages/shared/src/file-signature.ts`，两端共用。
+- **上传续传保留期不一致**：浏览器侧的恢复记录与文件句柄 TTL 是 60 分钟，Host 的
+  暂停上传只保留 10 分钟，期间提示条会引导用户做一次注定失败的恢复。三处统一改为
+  `packages/shared` 的 `UPLOAD_RESUME_TTL_MS`（10 分钟），并加测试断言防止再次漂移。
+- **代理吞掉 Host 的拒绝原因**：Host 回 `RESP_*_ERROR` 时，代理一律返回「代理下载/
+  预览失败」，用户看不到真正原因。`pending-requests` 改为抛带错误码的
+  `HostRejectedError`，代理据此透出 Host 的 `message`/`code`；超时、Host 断连等
+  基础设施故障仍返回通用文案，不暴露内部细节。
+- **预览代理缺少 `X-Content-Type-Options`**：预览内容按扩展名声明 `Content-Type`，
+  但没有禁止浏览器嗅探，一个扩展名是 `.pdf`、内容却是 HTML 的文件被直接打开时有被
+  当成页面执行的风险。流式响应补上 `nosniff`。
 - **上传写流背压失败语义**：`drain` 超时、写入流关闭或出错不再被当成“继续写入”，
   而是以 `WRITE_BACKPRESSURE_TIMEOUT` / `WRITE_STREAM_CLOSED` / `WRITE_STREAM_ERROR`
   终止上传并回 `RESP_UPLOAD_ERROR`，避免在失效的流上无界追加。
@@ -74,9 +91,9 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   逐块写入该句柄，权限失效或写入失败时退回浏览器保存。批量下载不逐个弹窗，数据
   先进暂存。
 - **Web 上传源句柄**：文件选择优先走 File System Access，选出的文件附带持久化
-  句柄并随上传一起保存（`uploadId` 键，1 小时 TTL）；连接建立后权限仍在的上传
-  自动续传，权限退回 `prompt` 时由恢复面板在点击手势内申请。句柄不可用时保持
-  「重新选择同一文件」的原有流程。
+  句柄并随上传一起保存（`uploadId` 键，与 Host 保留期同为 10 分钟）；连接建立后
+  权限仍在的上传自动续传，权限退回 `prompt` 时由恢复面板在点击手势内申请。句柄
+  不可用时保持「重新选择同一文件」的原有流程。
 - **下载暂存容量与清理**：设置页展示未完成下载的条数、字节数与浏览器存储配额
   占用，并提供清理入口；连接建立时自动清理超过 TTL 的暂存。
 - **P2P 连接生命周期统一**：Host 与浏览器共用一套 Peer 状态机（`idle` /
@@ -106,6 +123,16 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   连接行为与 Relay 地址不变；全新安装与自托管用户不受影响。
 - **首启引导与设置页**：欢迎弹窗改为引导在「设置 → 连接」配置 Relay，不再假设自动
   启动本地 Relay；总览仅在本地 Relay 正在运行/启动/异常时显示其状态。
+- **E2E 视频素材改为运行时生成**：不再提交二进制 `e2e/fixtures/clip.mp4`，改由
+  `e2e/fixtures/clip.ts` 在首次运行时用 ffmpeg 生成到 `.cache/e2e-fixtures/` 并复用。
+  可通过 `FFMPEG_PATH` 指定可执行文件；环境里没有 ffmpeg 时对应用例显式跳过并给出
+  原因，而不是静默通过。
+- **Range 探测与 PDF 头部校验合并为一次请求**：`probeRange` 现在发一次
+  `Range: bytes=0-1023`，既判断代理是否透传区间，也把这段头部交给 PDF 校验复用。
+  代理限流为 10 次/分钟，少一次请求直接扩大了拖动与连续预览的可用额度。
+- **文件内容签名识别**：`packages/shared` 新增 `file-signature`，用 magic bytes
+  识别 pdf/png/jpeg/gif/webp/mp4/webm，并提供 `looksLikePdf` 与
+  `checkExtensionContent`。Host 与 Web 共用同一张规则表，新增格式只需加一行。
 
 ## [3.0.0] - 2026-12-02
 
