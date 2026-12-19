@@ -10,6 +10,12 @@ import { defineConfig, devices } from '@playwright/test';
  * 起后端；`webServer` 只负责把 Next.js 拉起来。
  */
 const PORT = Number(process.env.E2E_PORT || 3100);
+/**
+ * 浏览器来源：默认用 Playwright 自带的 Chromium（CI 通过 `playwright install`
+ * 准备）。本机若下载受限，可设 `E2E_CHANNEL=chrome` 改用系统 Chrome——
+ * 版本同为 Chromium 系，交互类用例行为一致；截图基线仍以自带 Chromium 为准。
+ */
+const CHANNEL = process.env.E2E_CHANNEL;
 
 export default defineConfig({
   testDir: './e2e',
@@ -28,7 +34,7 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: { ...devices['Desktop Chrome'], ...(CHANNEL ? { channel: CHANNEL } : {}) },
     },
   ],
   webServer: {

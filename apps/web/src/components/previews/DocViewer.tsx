@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { escapeHtml, escapeRegExp, renderMarkdown } from '@/lib/markdown';
+import { computeLineWindow, DEFAULT_OVERSCAN } from '@/lib/text-window';
 
 interface DocViewerProps {
   /** blob: URL，由 preview 页通过 useFileStream 取回流 */
@@ -106,13 +107,21 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
   const [showToc, setShowToc] = useState(true);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [searchIndex, setSearchIndex] = useState(0);
+  // 当前匹配序号与它所属的搜索词：换词时序号自动回到第 1 个，
+  // 不必再用 effect 去重置（effect 里同步 setState 会多一轮级联渲染）
+  const [searchCursor, setSearchCursor] = useState<{ query: string; index: number }>({
+    query: '',
+    index: 0,
+  });
   const [searchTotal, setSearchTotal] = useState(0);
   const [lineNumbers, setLineNumbers] = useState(true);
   const [wordWrap, setWordWrap] = useState(true);
   const [fontSize, setFontSize] = useState(16);
   const [copied, setCopied] = useState(false);
   const [activeToc, setActiveToc] = useState('');
+  // 窗口化所需：滚动位置与视口高度
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
 
   const contentRef = useRef<HTMLDivElement>(null);
   const mdRef = useRef<HTMLDivElement>(null);
@@ -170,24 +179,31 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [encoding]);
 
-  // 文本模式：搜索总数统计（高亮由 React 渲染）
-  useEffect(() => {
-    if (mode !== 'text') return;
-    if (!query) {
-      setSearchTotal(0);
-      setSearchIndex(0);
-      return;
-    }
-    try {
-      const m = content.match(new RegExp(escapeRegExp(query), 'gi'));
-      const c = m ? m.length : 0;
-      setSearchTotal(c);
-      setSearchIndex(c > 0 ? 1 : 0);
-    } catch {
-      setSearchTotal(0);
-      setSearchIndex(0);
-    }
-  }, [query, content, mode]);
+  // 文本模式的搜索匹配位置。窗口化后 DOM 里只有视口附近的行，
+  // 因此导航不能靠查询 `.dv-hl` 节点，必须在行数组上算出全局位置。
+  const searchMatches = useMemo(() => {
+    if (mode !== 'text' || !query) return [] as { line: number; col: number }[];
+    const out: { line: number; col: number }[] = [];
+    const r = new RegExp(escapeRegExp(query), 'gi');
+    lines.forEach((text, line) => {
+      r.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = r.exec(text))) {
+        out.push({ line, col: m.index });
+        if (m[0].length === 0) r.lastIndex++;
+      }
+    });
+    return out;
+  }, [lines, query, mode]);
+
+  // 文本模式的匹配总数直接由匹配表派生，不写进 state：窗口化后每次滚动都会
+  // 重渲染，多一个 effect + setState 只会多一轮级联渲染。Markdown 模式的高亮
+  // 由 TreeWalker 直接改 DOM，总数仍要单独记录。
+  const textMatchTotal = searchMatches.length;
+  const matchTotal = mode === 'text' ? textMatchTotal : searchTotal;
+  // 序号只在同一个搜索词内有效；换词后从第 1 个开始
+  const searchIndex = searchCursor.query === query ? searchCursor.index : 0;
+  const setSearchIndex = (index: number) => setSearchCursor({ query, index });
 
   // Markdown 模式：TreeWalker 在文本节点中高亮搜索词
   useEffect(() => {
@@ -239,25 +255,29 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
     if (searchOpen) searchInputRef.current?.focus();
   }, [searchOpen]);
 
-  // 文本模式：构建每行高亮片段
+  // 文本模式：构建每行高亮片段。带上片段起始列，才能把「当前匹配」
+  // （searchIndex 指向的那一处）单独标出来——窗口化后不能靠遍历 DOM 节点。
   const buildSegments = useCallback(
-    (text: string): { hi: boolean; t: string }[] => {
-      if (!query) return [{ hi: false, t: text }];
-      const segs: { hi: boolean; t: string }[] = [];
+    (text: string): { hi: boolean; t: string; start: number }[] => {
+      if (!query) return [{ hi: false, t: text, start: 0 }];
+      const segs: { hi: boolean; t: string; start: number }[] = [];
       const r = new RegExp(escapeRegExp(query), 'gi');
       let last = 0;
       let m: RegExpExecArray | null;
       while ((m = r.exec(text))) {
-        if (m.index > last) segs.push({ hi: false, t: text.slice(last, m.index) });
-        segs.push({ hi: true, t: m[0] });
+        if (m.index > last) segs.push({ hi: false, t: text.slice(last, m.index), start: last });
+        segs.push({ hi: true, t: m[0], start: m.index });
         last = m.index + m[0].length;
         if (m[0].length === 0) r.lastIndex++;
       }
-      if (last < text.length) segs.push({ hi: false, t: text.slice(last) });
+      if (last < text.length) segs.push({ hi: false, t: text.slice(last), start: last });
       return segs;
     },
     [query],
   );
+
+  // 当前匹配在全局匹配表里的位置，用来给对应片段加选中样式
+  const activeMatch = mode === 'text' && searchIndex > 0 ? searchMatches[searchIndex - 1] : undefined;
 
   // TOC 滚动高亮
   useEffect(() => {
@@ -293,10 +313,61 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, []);
 
+  // 单行高度：字号 × 行高倍数（与下面行号列、pre 的 lineHeight 一致）
+  const lineHeight = fontSize * 1.6;
+
+  // 只渲染视口附近的行：DOM 节点数与文件行数解耦。
+  // 行号列与内容行共用同一个窗口，否则滚动时两边会错位。
+  const lineWindow = useMemo(
+    () =>
+      computeLineWindow({
+        totalLines: lines.length,
+        lineHeight,
+        scrollTop,
+        viewportHeight,
+        overscan: DEFAULT_OVERSCAN,
+      }),
+    [lines.length, lineHeight, scrollTop, viewportHeight],
+  );
+
+  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    setScrollTop(e.currentTarget.scrollTop);
+  }, []);
+
+  // 视口高度变化（窗口缩放、工具栏换行）需要重新计算窗口
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    setViewportHeight(el.clientHeight);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setViewportHeight(el.clientHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [mode]);
+
   const goSearch = useCallback(
     (dir: number) => {
       const root = contentRef.current;
       if (!root) return;
+
+      // 文本模式：窗口化后 DOM 里只有视口附近的行，按全局匹配表定位，
+      // 滚动到目标行所在的偏移量，等窗口重算后再把那一行标成当前匹配。
+      if (mode === 'text') {
+        const total = searchMatches.length;
+        if (!total) return;
+        let cur = searchIndex - 1;
+        if (cur < 0 || cur >= total) cur = dir > 0 ? 0 : total - 1;
+        let ni = cur + dir;
+        if (ni >= total) ni = 0;
+        if (ni < 0) ni = total - 1;
+        const target = searchMatches[ni];
+        const offset = target.line * lineHeight;
+        const center = offset - root.clientHeight / 2 + lineHeight / 2;
+        root.scrollTo({ top: Math.max(0, center), behavior: 'smooth' });
+        setSearchIndex(ni + 1);
+        return;
+      }
+
       const marks = root.querySelectorAll<HTMLElement>('.dv-hl');
       if (!marks.length) return;
       let cur = searchIndex - 1;
@@ -310,7 +381,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       setSearchIndex(ni + 1);
     },
-    [searchIndex],
+    [searchIndex, mode, searchMatches, lineHeight],
   );
 
   const handleCopy = async () => {
@@ -460,7 +531,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
             />
             {query && (
               <span className="text-xs text-muted-foreground whitespace-nowrap">
-                {searchTotal > 0 ? `${searchIndex}/${searchTotal}` : '0/0'}
+                {matchTotal > 0 ? `${searchIndex}/${matchTotal}` : '0/0'}
               </span>
             )}
           </div>
@@ -505,7 +576,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
           </aside>
         )}
 
-        <div ref={contentRef} className="flex-1 overflow-auto">
+        <div ref={contentRef} onScroll={handleScroll} className="flex-1 overflow-auto">
 
           {loading ? (
             <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
@@ -526,18 +597,31 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
               dangerouslySetInnerHTML={{ __html: mdHtml }}
             />
           ) : (
-            <div className="flex min-h-full">
+            <div className="flex">
               {lineNumbers && (
-                <div className="shrink-0 text-right select-none border-r border-border bg-card/30 py-4 pr-3">
-                  {lines.map((_, i) => (
-                    <div key={i} className="text-muted-foreground" style={{ lineHeight: 1.6, fontSize: `${fontSize}px`, fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace' }}>
-                      {i + 1}
+                <div
+                  className="shrink-0 text-right select-none border-r border-border bg-card/30 pr-3"
+                  aria-hidden="true"
+                  style={{ paddingTop: lineWindow.paddingTop + 16, paddingBottom: lineWindow.paddingBottom + 16 }}
+                >
+                  {lines.slice(lineWindow.start, lineWindow.end).map((_, offset) => (
+                    <div
+                      key={lineWindow.start + offset}
+                      className="text-muted-foreground"
+                      style={{
+                        lineHeight: 1.6,
+                        fontSize: `${fontSize}px`,
+                        height: lineHeight,
+                        fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+                      }}
+                    >
+                      {lineWindow.start + offset + 1}
                     </div>
                   ))}
                 </div>
               )}
               <pre
-                className="flex-1 py-4 pl-4 overflow-x-auto"
+                className="flex-1 pl-4 overflow-x-auto"
                 style={{
                   fontSize: `${fontSize}px`,
                   fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
@@ -545,22 +629,33 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
                   wordBreak: wordWrap ? 'break-all' : 'normal',
                   tabSize: 2,
                   lineHeight: '1.6',
+                  margin: 0,
+                  paddingTop: `calc(1rem + ${lineWindow.paddingTop}px)`,
+                  paddingBottom: `calc(1rem + ${lineWindow.paddingBottom}px)`,
                 }}
               >
                 <code>
-                  {lines.map((line, i) => (
-                    <div key={i}>
-                      {buildSegments(line).map((seg, j) =>
-                        seg.hi ? (
-                          <mark key={j} className="dv-hl">
-                            {seg.t}
-                          </mark>
-                        ) : (
-                          <span key={j}>{seg.t}</span>
-                        ),
-                      )}
-                    </div>
-                  ))}
+                  {lines.slice(lineWindow.start, lineWindow.end).map((line, offset) => {
+                    const lineIndex = lineWindow.start + offset;
+                    return (
+                      <div key={lineIndex}>
+                        {buildSegments(line).map((seg, j) => {
+                          if (!seg.hi) return <span key={j}>{seg.t}</span>;
+                          const isActive =
+                            activeMatch?.line === lineIndex && activeMatch?.col === seg.start;
+                          return (
+                            <mark
+                              key={j}
+                              className={isActive ? 'dv-hl dv-hl-active' : 'dv-hl'}
+                              data-dv-active={isActive ? 'true' : undefined}
+                            >
+                              {seg.t}
+                            </mark>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
                 </code>
               </pre>
             </div>
@@ -576,7 +671,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
         </span>
         <span>
           {lines.length.toLocaleString()} 行 · {content.length.toLocaleString()} 字符
-          {searchTotal > 0 && query && ` · 匹配 ${searchTotal}`}
+          {matchTotal > 0 && query && ` · 匹配 ${matchTotal}`}
         </span>
       </div>
 

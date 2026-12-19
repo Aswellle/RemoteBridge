@@ -17,6 +17,37 @@ import WebSocket from 'ws';
 import { encodeFileChunkFrame } from '@remotebridge/shared';
 import { API_BASE, openWs, post, postWithCookies, createSession, wait, type TestSession } from './helpers';
 
+/** 发起一次 CMD_REQUEST_DOWNLOAD，等 Host 回 RESP_DOWNLOAD_READY（含 opaque resourceId） */
+function requestDownload(
+  ws: WebSocket,
+  requestId: string,
+  sessionId: string,
+  filePath = '/data/test.bin',
+): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      ws.off('message', onMessage);
+      reject(new Error('等待 RESP_DOWNLOAD_READY 超时'));
+    }, 5000);
+    const onMessage = (data: unknown) => {
+      const msg = JSON.parse(String(data));
+      if (msg.type === 'RESP_DOWNLOAD_READY' && msg.payload?.requestId === requestId) {
+        clearTimeout(timer);
+        ws.off('message', onMessage);
+        resolve(msg.payload);
+      }
+    };
+    ws.on('message', onMessage);
+    ws.send(JSON.stringify({
+      id: requestId,
+      type: 'CMD_REQUEST_DOWNLOAD',
+      payload: { requestId, filePath },
+      timestamp: Date.now(),
+      sessionId,
+    }));
+  });
+}
+
 function buildTestFile(size: number): Buffer {
   const file = Buffer.alloc(size);
   for (let i = 0; i < size; i++) file[i] = (i * 7 + (i >> 8)) & 0xff;
@@ -69,6 +100,9 @@ describe('会话内多场景验证 (P1-14)', () => {
                 fileSize: FILE_SIZE,
                 extension: 'bin',
                 category: 'text',
+                // 续传校验器：客户端用 If-Range 回传，代理据此判断文件是否已变化
+                etag: '"v1"',
+                lastModified: 'Wed, 01 Jan 2025 00:00:00 GMT',
                 expiresAt: Date.now() + 60000,
               },
               timestamp: Date.now(),
@@ -191,6 +225,26 @@ describe('会话内多场景验证 (P1-14)', () => {
       expect(body.equals(FILE)).toBe(true);
     });
 
+    it('预览 Range：206 + Content-Range + 字节切片一致（流式预览探测依赖）', async () => {
+      // 视频/PDF 预览先发 1 字节探测（Range: bytes=0-0），代理必须回 206
+      // 才能判定支持区间流式；返回 200 会退回整份下载。
+      const res = await fetch(
+        `${API_BASE}/proxy/preview/${session.sessionId}?filePath=${encodeURIComponent('/data/test.bin')}`,
+        {
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Range: 'bytes=0-0',
+          },
+        },
+      );
+      expect(res.status).toBe(206);
+      expect(res.headers.get('content-range')).toBe(`bytes 0-0/${FILE_SIZE}`);
+      expect(res.headers.get('accept-ranges')).toBe('bytes');
+      const body = Buffer.from(await res.arrayBuffer());
+      expect(body.length).toBe(1);
+      expect(body[0]).toBe(FILE[0]);
+    });
+
     it('Host 读取失败 → 502 TUNNEL_ERROR', async () => {
       const res = await fetch(
         `${API_BASE}/proxy/download/${session.sessionId}?filePath=${encodeURIComponent('/err')}`,
@@ -245,6 +299,103 @@ describe('会话内多场景验证 (P1-14)', () => {
       expect(second.status).toBe(404);
       const secondBody = await second.json();
       expect(secondBody.error?.code).toBe('RESOURCE_NOT_FOUND');
+    });
+
+    it('opaque resourceId + Range：206 + Content-Range + 字节切片一致（下载续传走同一路由）', async () => {
+      const requestId = `res-range-${Date.now()}`;
+      const readyPromise = new Promise<any>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('等待 RESP_DOWNLOAD_READY 超时')), 5000);
+        const onMessage = (data: unknown) => {
+          const msg = JSON.parse(String(data));
+          if (msg.type === 'RESP_DOWNLOAD_READY' && msg.payload?.requestId === requestId) {
+            clearTimeout(timer);
+            clientWs.off('message', onMessage);
+            resolve(msg.payload);
+          }
+        };
+        clientWs.on('message', onMessage);
+      });
+
+      clientWs.send(JSON.stringify({
+        id: requestId,
+        type: 'CMD_REQUEST_DOWNLOAD',
+        payload: { requestId, filePath: '/data/test.bin' },
+        timestamp: Date.now(),
+        sessionId: session.sessionId,
+      }));
+
+      const ready = await readyPromise;
+      const resourceUrl = `${API_BASE}/proxy/resource/${encodeURIComponent(String(ready.resourceId))}`;
+      const res = await fetch(resourceUrl, {
+        headers: {
+          Cookie: `rb_access=${session.accessToken}`,
+          Range: 'bytes=1000-1999',
+        },
+      });
+      expect(res.status).toBe(206);
+      expect(res.headers.get('content-range')).toBe(`bytes 1000-1999/${FILE_SIZE}`);
+      expect(res.headers.get('accept-ranges')).toBe('bytes');
+      const body = Buffer.from(await res.arrayBuffer());
+      expect(body.length).toBe(1000);
+      expect(body.equals(FILE.subarray(1000, 2000))).toBe(true);
+    });
+
+    it('If-Range 匹配：继续按 Range 返回 206（正常续传）', async () => {
+      const requestId = `res-ifrange-ok-${Date.now()}`;
+      const ready = await requestDownload(clientWs, requestId, session.sessionId);
+      const resourceUrl = `${API_BASE}/proxy/resource/${encodeURIComponent(String(ready.resourceId))}`;
+
+      const res = await fetch(resourceUrl, {
+        headers: {
+          Cookie: `rb_access=${session.accessToken}`,
+          Range: 'bytes=2000-2999',
+          'If-Range': '"v1"',
+        },
+      });
+      expect(res.status).toBe(206);
+      expect(res.headers.get('content-range')).toBe(`bytes 2000-2999/${FILE_SIZE}`);
+      expect(res.headers.get('etag')).toBe('"v1"');
+      const body = Buffer.from(await res.arrayBuffer());
+      expect(body.equals(FILE.subarray(2000, 3000))).toBe(true);
+    });
+
+    it('If-Range 不匹配：忽略 Range 回 200 + 整份内容（文件已变化时不得拼接两个版本）', async () => {
+      const requestId = `res-ifrange-stale-${Date.now()}`;
+      const ready = await requestDownload(clientWs, requestId, session.sessionId);
+      const resourceUrl = `${API_BASE}/proxy/resource/${encodeURIComponent(String(ready.resourceId))}`;
+
+      const res = await fetch(resourceUrl, {
+        headers: {
+          Cookie: `rb_access=${session.accessToken}`,
+          Range: 'bytes=2000-2999',
+          // 校验器来自旧版本：代理必须丢弃 Range，否则客户端会把两个版本的
+          // 字节拼成一个看似完整的文件
+          'If-Range': '"v0-stale"',
+        },
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-range')).toBeNull();
+      const body = Buffer.from(await res.arrayBuffer());
+      expect(body.length).toBe(FILE_SIZE);
+      expect(body.equals(FILE)).toBe(true);
+    });
+
+    it('If-Range 弱校验器：不满足强比较，忽略 Range 回 200', async () => {
+      const requestId = `res-ifrange-weak-${Date.now()}`;
+      const ready = await requestDownload(clientWs, requestId, session.sessionId);
+      const resourceUrl = `${API_BASE}/proxy/resource/${encodeURIComponent(String(ready.resourceId))}`;
+
+      const res = await fetch(resourceUrl, {
+        headers: {
+          Cookie: `rb_access=${session.accessToken}`,
+          Range: 'bytes=0-99',
+          'If-Range': 'W/"v1"',
+        },
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-range')).toBeNull();
+      const body = Buffer.from(await res.arrayBuffer());
+      expect(body.equals(FILE)).toBe(true);
     });
 
     describe('二进制帧路径 (P1-12)', () => {

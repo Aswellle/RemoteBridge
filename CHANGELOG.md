@@ -39,15 +39,28 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 - **上传写流背压失败语义**：`drain` 超时、写入流关闭或出错不再被当成“继续写入”，
   而是以 `WRITE_BACKPRESSURE_TIMEOUT` / `WRITE_STREAM_CLOSED` / `WRITE_STREAM_ERROR`
   终止上传并回 `RESP_UPLOAD_ERROR`，避免在失效的流上无界追加。
+- **全页预览在开发模式下永久空白**：`useFileStream` 的卸载清理中止了在途请求，
+  但「在途」记录只增不删；React StrictMode 的挂载→卸载→再挂载会让第二次
+  `fetchFile` 被当成重复调用挡掉，预览页一直停在加载态。改为按路径记录
+  `AbortController`，只在实际有活着的请求时去重，清理时一并清空。
+- **CSP 拦掉预览内容**：`connect-src` 缺少 `blob:`，文本/文档查看器读取自己创建的
+  blob URL 时报 "Failed to fetch"；`media-src` 未声明而回落到 `default-src 'self'`，
+  跨源代理地址交给 `<video>` 会被直接拒绝。两处均按实际使用场景补上允许来源。
 
 ### Changed
 
 - **Web 文本预览窗口化**：只渲染视口附近的行（上下各 40 行缓冲），其余用占位
   撑出滚动高度，DOM 节点数与文件行数解耦；服务器忽略 Range 返回整份文件时，
-  读取到 1MB 即取消流，内存占用不再随文件大小增长。
+  读取到 1MB 即取消流，内存占用不再随文件大小增长。全页预览（`/preview`）的
+  `DocViewer` 同样接入窗口化，20 万行文件的首屏渲染从十几秒降到即时；文本模式
+  的搜索定位改为在行数组上计算全局匹配位置，不再依赖 DOM 中的高亮节点。
 - **浏览器端无障碍与视觉回归**：新增 Playwright 用例在真实 Chromium 里运行
   axe-core（wcag2a/2aa）与连接页深/浅双主题截图基线；首次运行即发现并修复了
   侧栏「返回连接页」按钮的对比度问题。
+- **浏览器端交互 E2E**：新增 `dashboard-flows` 与 `preview-flows` 两组用例，
+  用 `page.route`/`page.routeWebSocket` 接管 Relay，覆盖消息投递三段状态、对端
+  送达确认、滚动粘性、下载暂存面板、移动端抽屉的 Escape 关闭与焦点返还、区间
+  流式预览、视频进度/音量条的键盘操作，以及文本窗口化。
 - **Web 预览改为区间流式**：视频与 PDF 预览先探测代理是否透传 `Range`，支持时
   把代理 URL 直接交给浏览器原生控件按需拉取，不再把整份文件读进内存；不支持
   （Host 离线、令牌过期、代理返回完整响应）时退回原有完整下载路径。

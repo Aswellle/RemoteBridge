@@ -16,15 +16,19 @@ export function useFileStream(filePath: string | null) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
-  const inFlightRef = useRef<Set<string>>(new Set());
-  const abortRef = useRef<AbortController | null>(null);
+  // 按路径记录在途控制器：去重看的是「这次请求还活着吗」，而不是「曾经发起过吗」
+  const inFlightRef = useRef<Map<string, AbortController>>(new Map());
   const blobUrlRef = useRef<string | null>(null);
 
-  // 清理：中止在途请求 + 释放 blob URL 防止内存泄漏
+  // 清理：中止在途请求 + 释放 blob URL 防止内存泄漏。
+  // 必须同时清空在途表——StrictMode 会在挂载后立刻卸载再挂载，
+  // 若只 abort 不清表，重挂载时的 fetchFile 会被残留记录挡掉，
+  // 预览页就永久停在空白状态。
   useEffect(() => {
+    const inFlight = inFlightRef.current;
     return () => {
-      abortRef.current?.abort();
-      abortRef.current = null;
+      for (const controller of inFlight.values()) controller.abort();
+      inFlight.clear();
       if (blobUrlRef.current) {
         URL.revokeObjectURL(blobUrlRef.current);
         blobUrlRef.current = null;
@@ -35,15 +39,15 @@ export function useFileStream(filePath: string | null) {
   const fetchFile = useCallback(async () => {
     if (!filePath) return;
 
-    // 防止 StrictMode 并发双重调用（仅保护同一次渲染周期内的重入）
-    if (inFlightRef.current.has(filePath)) return;
-    inFlightRef.current.add(filePath);
+    const existing = inFlightRef.current.get(filePath);
+    if (existing && !existing.signal.aborted) return;
+
+    const controller = new AbortController();
+    inFlightRef.current.set(filePath, controller);
 
     setLoading(true);
     setError(null);
     setProgress(0);
-    const controller = new AbortController();
-    abortRef.current = controller;
 
     try {
       const { sessionId } = useAppStore.getState();
@@ -62,13 +66,14 @@ export function useFileStream(filePath: string | null) {
       setBlobUrl(objectUrl);
       setProgress(100);
     } catch (err) {
+      // 中止有两种来源：组件卸载（已清理，不该再写状态）与主动重试。
+      // 前者靠 signal 判断，后者由下一次 fetchFile 覆盖，这里都直接返回。
       if ((err as Error).name === 'AbortError') return;
       setError(err instanceof Error ? err.message : '预览失败');
     } finally {
-      setLoading(false);
-      inFlightRef.current.delete(filePath);
-      if (abortRef.current === controller) {
-        abortRef.current = null;
+      if (inFlightRef.current.get(filePath) === controller) {
+        inFlightRef.current.delete(filePath);
+        setLoading(false);
       }
     }
   }, [filePath]);

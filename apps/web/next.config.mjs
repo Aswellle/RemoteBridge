@@ -17,9 +17,14 @@ function originOf(value, fallback) {
 
 // 本地分端口运行（Web :3000 / Relay :3002）时，API/WS 与页面不同源；
 // CSP 必须显式允许构建时配置的 Relay 源，否则浏览器会以 connect-src 拦截。
+// blob: 用于预览：文本/文档查看器 fetch 的是自己刚创建的 blob URL，
+// 不放行会让预览页直接报 "Failed to fetch"。
 const API_ORIGIN = originOf(process.env.NEXT_PUBLIC_API_URL, 'http://localhost:3002/api/v1');
 const WS_ORIGIN = originOf(process.env.NEXT_PUBLIC_WS_URL, 'ws://localhost:3002/ws');
-const CONNECT_SRC = ["'self'", API_ORIGIN, WS_ORIGIN].filter(Boolean).join(' ');
+const CONNECT_SRC = ["'self'", 'blob:', API_ORIGIN, WS_ORIGIN].filter(Boolean).join(' ');
+// 流式视频把代理 URL 直接交给 <video src>：media-src 不单独声明时会回落到
+// default-src 'self'，跨源（Web :3000 / Relay :3002）的媒体会被直接拒绝。
+const MEDIA_SRC = ["'self'", 'blob:', API_ORIGIN].filter(Boolean).join(' ');
 
 const nextConfig = {
   reactStrictMode: true,
@@ -57,6 +62,7 @@ const nextConfig = {
               "img-src 'self' data: blob:",
               "font-src 'self' data:",
               `connect-src ${CONNECT_SRC}`,
+              `media-src ${MEDIA_SRC}`,
               "frame-src 'self' blob:",
               "object-src 'none'",
               "frame-ancestors 'none'",

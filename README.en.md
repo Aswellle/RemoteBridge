@@ -132,7 +132,19 @@ Tests:
 
 ```sh
 pnpm --filter @remotebridge/<pkg> test     # unit tests (shared / server / desktop / web)
-pnpm test:e2e                              # browser a11y and visual regression (Playwright + axe-core)
+pnpm test:e2e                              # browser E2E (Playwright + axe-core)
+```
+
+The E2E suite has three parts: `a11y-smoke.spec.ts` runs axe rules and dual-theme
+screenshots in a real Chromium; `dashboard-flows.spec.ts` and
+`preview-flows.spec.ts` stub the relay with `page.route` / `page.routeWebSocket`
+to cover message delivery states, scroll stickiness, the mobile drawer, ranged
+streaming preview and text windowing — no backend needed. If Playwright's bundled
+Chromium cannot be downloaded locally, set `E2E_CHANNEL=chrome` to use the system
+Chrome (screenshot baselines still assume the bundled Chromium):
+
+```sh
+E2E_CHANNEL=chrome pnpm test:e2e
 ```
 
 > **Desktop native module note**: `better-sqlite3` must match the Electron ABI. If the desktop app crashes with a `NODE_MODULE_VERSION` mismatch, run `.\scripts\dev-desktop.ps1` on Windows, or `cd apps/desktop && npx @electron/rebuild -f -w better-sqlite3` on macOS / Linux.
