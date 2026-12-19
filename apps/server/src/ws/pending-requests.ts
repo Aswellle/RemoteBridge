@@ -14,6 +14,22 @@ import { WSMessage, WSMessageType } from '@remotebridge/shared';
 
 export const MAX_PENDING_REQUESTS = 500;
 
+/**
+ * Host 明确拒绝了请求（RESP_*_ERROR），而不是超时/断连这类基础设施故障。
+ *
+ * 调用方需要区分两者：拒绝的 message 是给用户看的（例如「文件内容不是有效的
+ * PDF」），可以透出；超时与断连的 message 是内部细节，应换成通用文案。
+ */
+export class HostRejectedError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = 'HostRejectedError';
+  }
+}
+
 interface PendingRequest {
   resolve: (payload: unknown) => void;
   reject: (err: Error) => void;
@@ -89,8 +105,11 @@ export function resolvePendingRequest(message: WSMessage, senderHostId?: string)
   }
 
   if (req.errorTypes.includes(message.type as WSMessageType)) {
-    const messageText = (message.payload as { message?: string } | undefined)?.message || 'Host 处理失败';
-    return settle(requestId, (entry) => entry.reject(new Error(messageText)));
+    const payload = message.payload as { message?: string; code?: string } | undefined;
+    const messageText = payload?.message || 'Host 处理失败';
+    return settle(requestId, (entry) =>
+      entry.reject(new HostRejectedError(messageText, payload?.code)),
+    );
   }
 
   return false;

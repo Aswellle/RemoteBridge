@@ -6,7 +6,7 @@ import { sessions, securityLogs } from '../db/schema';
 import { eq, and, isNull } from 'drizzle-orm';
 import { sendWSMessage } from '../ws/relay';
 import { getHostSocket } from '../ws/connection-registry';
-import { waitForHostResponse } from '../ws/pending-requests';
+import { waitForHostResponse, HostRejectedError } from '../ws/pending-requests';
 import { beginFileTransfer, endFileTransfer, cancelFileTransfer } from '../ws/file-tunnel';
 import type { NormalizedFileChunk } from '../ws/file-tunnel';
 import {
@@ -180,6 +180,9 @@ async function tunnelFromHost(
             const headers: Record<string, string | number> = {
               'Content-Type': extraHeaders['Content-Type'] || chunk.contentType || 'application/octet-stream',
               'Accept-Ranges': 'bytes',
+              // 预览内容按扩展名声明类型；不允许浏览器再自行嗅探，否则一个
+              // 扩展名是 .pdf、内容是 HTML 的文件在被直接打开时可能被当成页面
+              'X-Content-Type-Options': 'nosniff',
               ...corsHdrs,
               ...extraHeaders,
             };
@@ -452,10 +455,17 @@ async function proxyFileRequest(
     );
   } catch (err: any) {
     request.log.error({ err }, isDownload ? '代理下载失败' : '代理预览失败');
+    // Host 明确拒绝时 message 是给用户看的（如「文件内容不是有效的 PDF」），
+    // 透出并带上 Host 的错误码；超时、断连等基础设施故障保留通用文案，
+    // 不把内部细节暴露给客户端
+    const rejected = err instanceof HostRejectedError;
     return reply.code(502).send({
       success: false,
       data: null,
-      error: { code: 'PROXY_ERROR', message: isDownload ? '代理下载失败' : '代理预览失败' },
+      error: {
+        code: rejected && err.code ? err.code : 'PROXY_ERROR',
+        message: rejected ? err.message : isDownload ? '代理下载失败' : '代理预览失败',
+      },
       timestamp: Date.now(),
     });
   }
@@ -559,7 +569,16 @@ export async function proxyRoutes(fastify: FastifyInstance): Promise<void> {
         );
       } catch (err: any) {
         request.log.error({ err }, isDownload ? '资源代理下载失败' : '资源代理预览失败');
-        return reply.code(502).send({ success: false, data: null, error: { code: 'PROXY_ERROR', message: isDownload ? '代理下载失败' : '代理预览失败' }, timestamp: Date.now() });
+        const rejected = err instanceof HostRejectedError;
+        return reply.code(502).send({
+          success: false,
+          data: null,
+          error: {
+            code: rejected && err.code ? err.code : 'PROXY_ERROR',
+            message: rejected ? err.message : isDownload ? '代理下载失败' : '代理预览失败',
+          },
+          timestamp: Date.now(),
+        });
       }
     },
   );

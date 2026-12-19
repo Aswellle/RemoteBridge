@@ -12,12 +12,13 @@
  *   所以这里只提供查询与申请两个原语，由 UI 决定时机；
  * - 句柄是不可信的持久化数据，读回后必须校验文件名与大小，不匹配就当作没有。
  */
+import { UPLOAD_RESUME_TTL_MS } from '@remotebridge/shared';
 import { logger } from '../logger';
 
 export const SOURCE_HANDLE_DB = 'rb-upload-sources';
 export const SOURCE_HANDLE_STORE = 'sources';
-/** 与上传恢复记录的 TTL 对齐 */
-export const SOURCE_HANDLE_TTL_MS = 60 * 60 * 1000;
+/** 与 Host 的暂停上传保留期、上传恢复记录共用同一常量，三者不会各自漂移 */
+export const SOURCE_HANDLE_TTL_MS = UPLOAD_RESUME_TTL_MS;
 
 export type SourceHandlePermission = 'granted' | 'denied' | 'prompt';
 

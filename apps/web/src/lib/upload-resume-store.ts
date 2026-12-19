@@ -1,4 +1,4 @@
-import type { UploadCategory, UploadConflictPolicy } from '@remotebridge/shared';
+import { UPLOAD_RESUME_TTL_MS, type UploadCategory, type UploadConflictPolicy } from '@remotebridge/shared';
 
 /**
  * 页面刷新后的上传恢复元数据。
@@ -22,8 +22,9 @@ export interface PersistedUpload {
 }
 
 const STORAGE_KEY = 'rb-pending-uploads';
-// 上传本身可能持续很久；这里只防止无限期堆积，Host 是否还能续传由续传响应决定
-export const PERSISTED_UPLOAD_TTL_MS = 60 * 60 * 1000;
+// 与 Host 的暂停上传保留期对齐：记录留得比 Host 久，只会让提示条引导用户
+// 去做一次注定失败的恢复
+export const PERSISTED_UPLOAD_TTL_MS = UPLOAD_RESUME_TTL_MS;
 export const MAX_PERSISTED_UPLOADS = 10;
 
 function getStorage(): Storage | null {

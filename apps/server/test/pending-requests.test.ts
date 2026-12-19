@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { WSMessageType } from '@remotebridge/shared';
 import {
   MAX_PENDING_REQUESTS,
+  HostRejectedError,
   clearPendingRequests,
   pendingRequestCount,
   rejectAllPendingRequests,
@@ -61,6 +62,20 @@ describe('pending requests', () => {
     expect(resolvePendingRequest(failed('req-2'))).toBe(true);
     await expect(promise).rejects.toThrow('读取失败');
     expect(pendingRequestCount()).toBe(0);
+  });
+
+  it('marks an error response as a host rejection so callers can surface it', async () => {
+    // 代理路由据此区分「Host 明确拒绝」（message 可透给用户）与
+    // 「超时/断连」（内部细节，换成通用文案）
+    const promise = wait('req-2b');
+    expect(resolvePendingRequest(failed('req-2b'))).toBe(true);
+    await expect(promise).rejects.toBeInstanceOf(HostRejectedError);
+    await expect(promise).rejects.toMatchObject({ code: 'FS_ERROR', message: '读取失败' });
+  });
+
+  it('does not mark a timeout as a host rejection', async () => {
+    const promise = wait('req-2c', 10);
+    await expect(promise).rejects.not.toBeInstanceOf(HostRejectedError);
   });
 
   it('rejects and removes the entry on timeout', async () => {

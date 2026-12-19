@@ -4,6 +4,7 @@ import { getRelayClient } from './client';
 import db from '../db/client';
 import { normalizePathForComparison, validatePath } from '../security/path-guard';
 import { logAccess } from '../security/audit-logger';
+import { verifyPreviewContent } from '../security/preview-content';
 import { createDownloadToken } from '../file-server/token-manager';
 import { getFileServerPort } from '../file-server/server';
 import { createP2pDownloadAuthorization } from '../transfer/p2p-download-auth';
@@ -435,6 +436,28 @@ export function setupDirWsHandlers(_mainWindow: BrowserWindow | null): void {
             requestId,
             code: 'UNSUPPORTED_TYPE',
             message: '不支持预览此文件类型',
+          }, payload),
+        });
+        return;
+      }
+
+      // 3.5 内容与扩展名一致性：扩展名不能证明内容是什么，预览会把字节交给
+      //     浏览器渲染，伪装的 HTML/JS 不能以应用源身份执行
+      const content = await verifyPreviewContent(filePath, ext);
+      if (!content.ok) {
+        logAccess({
+          clientId,
+          action: 'PREVIEW',
+          path: filePath,
+          status: 'BLOCKED',
+        }).catch(() => {});
+        client.send({
+          type: WSMessageType.RESP_PREVIEW_ERROR,
+          sessionId,
+          payload: withRouting({
+            requestId,
+            code: content.code,
+            message: content.message,
           }, payload),
         });
         return;

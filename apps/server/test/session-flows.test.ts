@@ -221,13 +221,17 @@ describe('会话内多场景验证 (P1-14)', () => {
       );
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toBe('application/x-test');
+      // 预览内容按扩展名声明类型，不允许浏览器再自行嗅探：一个扩展名是
+      // .pdf、内容却是 HTML 的文件被直接打开时不能变成可执行的页面
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff');
       const body = Buffer.from(await res.arrayBuffer());
       expect(body.equals(FILE)).toBe(true);
     });
 
     it('预览 Range：206 + Content-Range + 字节切片一致（流式预览探测依赖）', async () => {
-      // 视频/PDF 预览先发 1 字节探测（Range: bytes=0-0），代理必须回 206
-      // 才能判定支持区间流式；返回 200 会退回整份下载。
+      // 视频/PDF 预览先发一个小范围探测（Range: bytes=0-1023，同时取回文件
+      // 头部用于内容确认），代理必须回 206 才能判定支持区间流式；返回 200
+      // 会退回整份下载。这里用 1 字节，验证的是区间语义而不是探测尺寸。
       const res = await fetch(
         `${API_BASE}/proxy/preview/${session.sessionId}?filePath=${encodeURIComponent('/data/test.bin')}`,
         {

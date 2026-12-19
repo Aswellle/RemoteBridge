@@ -381,6 +381,16 @@ export type UploadCategory = 'images' | 'videos' | 'documents' | 'archives' | 'm
 /** 单文件上传上限（字节）。Host 是最终执行方，Web 在读取/哈希前先用同一常量拦截。 */
 export const MAX_UPLOAD_FILE_BYTES = 100 * 1024 * 1024;
 
+/**
+ * 暂停上传的可恢复窗口（毫秒）。
+ *
+ * Host 在断连后保留临时文件与 sidecar，浏览器在刷新后保留恢复记录与源文件
+ * 句柄——这三处的有效期必须一致：任何一方比另一方短，都会让「恢复」按钮
+ * 引导用户去做一次注定失败的续传。Host 是唯一能真正决定「还能不能续传」的
+ * 一方，因此以它的保留期为准，Web 端不再各自定义。
+ */
+export const UPLOAD_RESUME_TTL_MS = 10 * 60 * 1000;
+
 // ===== 文件上传 Payload（Web → Desktop） =====
 export interface CmdUploadFileChunkPayload extends RelayRoutingFields {
   uploadId: string;
