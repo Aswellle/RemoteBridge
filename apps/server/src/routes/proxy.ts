@@ -180,6 +180,9 @@ async function tunnelFromHost(
             const headers: Record<string, string | number> = {
               'Content-Type': extraHeaders['Content-Type'] || chunk.contentType || 'application/octet-stream',
               'Accept-Ranges': 'bytes',
+              // 预览内容按扩展名声明类型；不允许浏览器再自行嗅探，否则一个
+              // 扩展名是 .pdf、内容是 HTML 的文件在被直接打开时可能被当成页面
+              'X-Content-Type-Options': 'nosniff',
               ...corsHdrs,
               ...extraHeaders,
             };
