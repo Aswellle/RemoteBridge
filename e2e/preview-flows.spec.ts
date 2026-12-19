@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { corsHeaders } from './support';
+import { ensureClip, hasFfmpeg } from './fixtures/clip';
 
 /**
  * 预览页（`/preview`）的浏览器端 E2E。
@@ -109,15 +109,19 @@ test.describe('preview — 区间流式', () => {
     expect(src).toContain('/proxy/preview/');
     expect(src).not.toContain('blob:');
 
-    // 能力探测用 1 字节区间请求，不应整份拉取
+    // 能力探测用 1KB 区间请求：同一请求顺带取回文件头部用于内容确认，
+    // 预览代理限流 10 次/分钟，不能为两件事各打一次
     await expect.poll(() => rangeRequests.length, { timeout: 10_000 }).toBeGreaterThan(0);
-    expect(rangeRequests[0]).toBe('bytes=0-0');
+    expect(rangeRequests[0]).toBe('bytes=0-1023');
   });
 
   test('video progress and volume sliders are operable from the keyboard', async ({ page }) => {
+    // 素材依赖 ffmpeg；CI 与开发机若没装就跳过，避免把环境缺失当成用例失败
+    test.skip(!hasFfmpeg(), '需要 ffmpeg 生成视频素材（可用 FFMPEG_PATH 指定）');
     await seedSession(page);
-    // 真实可解码的短片：进度条只有在 duration 解析出来之后才有意义
-    const clip = readFileSync(path.join(process.cwd(), 'e2e', 'fixtures', 'clip.mp4'));
+    // 真实可解码的短片：进度条只有在 duration 解析出来之后才有意义。
+    // 素材由 ffmpeg 在运行时生成，仓库不保存二进制。
+    const clip = readFileSync(ensureClip());
     await mockPreviewProxy(page, {
       honorRange: true,
       body: clip,
