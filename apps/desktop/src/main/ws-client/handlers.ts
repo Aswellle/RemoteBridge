@@ -1,7 +1,13 @@
 import { createHash, randomUUID, type Hash } from 'node:crypto';
 import { createReadStream, createWriteStream, type WriteStream } from 'node:fs';
 import { open as fsOpen, copyFile, mkdir, rename, truncate, unlink, readdir, stat, writeFile, readFile } from 'node:fs/promises';
-import { WSMessageType, TransferState, decodeUploadChunkFrame, MAX_UPLOAD_FILE_BYTES } from '@remotebridge/shared';
+import {
+  WSMessageType,
+  TransferState,
+  decodeUploadChunkFrame,
+  MAX_UPLOAD_FILE_BYTES,
+  UPLOAD_RESUME_TTL_MS,
+} from '@remotebridge/shared';
 import type {
   ClientJoinedPayload,
   ClientLeftPayload,
@@ -654,7 +660,6 @@ interface RecentUploadResult {
 
 const pausedUploads = new Map<string, PausedUpload>();
 const recentUploadResults = new Map<string, RecentUploadResult>();
-const UPLOAD_RESUME_TTL_MS = 10 * 60 * 1000;
 // 保留暂停文件需要磁盘空间（单文件最大 100MB），上限控制最坏占用
 const MAX_PAUSED_UPLOADS = 10;
 // 单个 Client 可占用的暂停名额：暂停任务不计入上传并发配额，不限制则
