@@ -21,8 +21,11 @@ function PreviewContent() {
   // 视频与 PDF 由浏览器原生控件按需拉区间：只要代理透传 Range 就不必把整份
   // 文件读进内存。探测失败（或类型不适用）时退回完整下载到 Blob 的旧路径。
   const streamable = category === 'video' || category === 'pdf';
-  const range = useRangePreview(streamable ? filePath : null);
-  const shouldDownloadWhole = !streamable || range.mode === 'fallback';
+  const range = useRangePreview(streamable ? filePath : null, streamable ? fileExt : null);
+  // 内容与扩展名不符（如伪装成 .pdf 的 HTML）时不下载整份文件：直接交给
+  // PdfViewer 的拒绝态，避免为一份不会被渲染的内容白跑一次传输
+  const contentRejected = range.contentVerified === false;
+  const shouldDownloadWhole = !contentRejected && (!streamable || range.mode === 'fallback');
   const { blobUrl, loading, error, progress, fetchFile } = useFileStream(
     shouldDownloadWhole ? filePath : null,
   );
@@ -47,7 +50,12 @@ function PreviewContent() {
     if (category === 'video') {
       return <VideoViewer url={range.streamUrl} fileName={fileName} />;
     }
-    return <PdfViewer url={range.streamUrl} fileName={fileName} />;
+    return <PdfViewer url={range.streamUrl} fileName={fileName} verified />;
+  }
+
+  // 内容确认失败：不下载、不内联渲染，直接给出拒绝态与下载入口
+  if (contentRejected && range.streamUrl) {
+    return <PdfViewer url={range.streamUrl} fileName={fileName} verified={false} />;
   }
 
   if (streamable && range.mode === 'probing') {
@@ -108,6 +116,7 @@ function PreviewContent() {
     case 'document':
       return <DocViewer url={blobUrl} fileName={fileName} fileExt={fileExt} />;
     case 'pdf':
+      // 回退路径拿到的是 blob URL：组件会自行确认内容，blob 读取不计入代理限流
       return <PdfViewer url={blobUrl} fileName={fileName} />;
     default:
       return (
