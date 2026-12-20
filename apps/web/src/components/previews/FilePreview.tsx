@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Download, X, Loader2, AlertTriangle, Image, FileText, FileType, FolderOpen, ExternalLink, Share2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getFileCategory } from '@remotebridge/shared';
+import { requiresFullPagePreview } from '@/lib/preview-render-mode';
 import { usePreview } from '@/hooks/usePreview';
 import { useAppStore } from '@/store/app-store';
 import { canShareFile, mimeTypeForExtension, shareFileData } from '@/lib/share-file';
@@ -279,7 +280,33 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
               <div className="h-full">
                 {effectiveCategory === 'image' && previewUrl && <ImageViewer url={previewUrl} fileName={fileName} />}
                 {effectiveCategory === 'text' && rawBytes && <TextViewer rawBytes={rawBytes} fileName={fileName} isPartial={isPartial} onDownload={handleDownload} />}
-
+                {/* 视频/表格/文档只在独立预览页渲染（播放器与分页查看器占用整页），
+                    弹窗内不重复实现一份，给出明确的入口而不是留一块空白 */}
+                {requiresFullPagePreview(effectiveCategory) && effectiveCategory !== 'pdf' && (
+                  <div className="flex items-center justify-center h-96">
+                    <div className="text-center">
+                      <CategoryIcon className="w-12 h-12 mx-auto mb-4 text-muted-foreground" />
+                      <p className="text-lg text-foreground mb-2">请在独立页面中预览</p>
+                      <p className="text-sm text-muted-foreground mb-6">
+                        {effectiveCategory === 'video' ? '视频播放器' : '此类型的查看器'}需要整页空间
+                      </p>
+                      <div className="flex items-center justify-center gap-3">
+                        <button
+                          onClick={handleOpenNewTab}
+                          className="px-6 py-2 bg-primary hover:bg-primary/90 text-white rounded-lg transition-colors"
+                        >
+                          在新标签页打开
+                        </button>
+                        <button
+                          onClick={handleDownload}
+                          className="px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors"
+                        >
+                          下载文件
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : null}
           </div>
