@@ -238,8 +238,11 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
             </div>
           </div>
 
-          {/* 预览内容区 */}
-          <div className="flex-1 overflow-auto">
+          {/* 预览内容区
+              模态框只有 max-h 约束、高度由内容撑开，所以这里不能依赖百分比高度：
+              子层用 flex-1 + min-h-0 才拿得到确定高度，否则查看器的滚动容器会退化成
+              内容高度，窗口化失效（二十万行文本会整份进 DOM） */}
+          <div className="flex-1 min-h-0 flex flex-col overflow-auto">
             {isPreviewBlocked ? (
               <div className="flex items-center justify-center h-96">
                 <div className="text-center">
@@ -277,7 +280,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                 </div>
               </div>
             ) : (previewUrl || rawBytes) ? (
-              <div className="h-full">
+              <div className="flex-1 min-h-0 flex flex-col">
                 {effectiveCategory === 'image' && previewUrl && <ImageViewer url={previewUrl} fileName={fileName} />}
                 {effectiveCategory === 'text' && rawBytes && <TextViewer rawBytes={rawBytes} fileName={fileName} isPartial={isPartial} onDownload={handleDownload} />}
                 {/* 视频/表格/文档只在独立预览页渲染（播放器与分页查看器占用整页），

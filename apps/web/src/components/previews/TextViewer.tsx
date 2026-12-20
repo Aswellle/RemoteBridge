@@ -133,7 +133,10 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
   }
 
   return (
-    <div className="flex flex-col h-full">
+    // 根节点用 flex-1 + min-h-0 而不是 h-full：弹窗只有 max-h 约束，
+    // 百分比高度在那种父级下解析不出确定值，会让下面 scrollRef 的 clientHeight
+    // 等于内容高度，窗口化随之失效
+    <div className="flex flex-col flex-1 min-h-0">
       {/* 工具栏 */}
       {/* P1-08: 大文件分段预览提示 */}
       {isPartial && (
@@ -184,7 +187,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
       </div>
 
       {/* 代码区：只渲染视口附近的行，其余用上下占位撑出滚动高度 */}
-      <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-auto bg-background">
+      <div ref={scrollRef} onScroll={handleScroll} className="flex-1 min-h-0 overflow-auto bg-background">
         <div className="flex">
           {showLineNumbers && (
             <div
