@@ -1,6 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { corsHeaders } from './support';
+import {
+  corsHeaders,
+  mockRest,
+  mockWs,
+  openConnected,
+  seedSession as seedDashboardSession,
+  waitForFrame,
+} from './support';
 import { ensureClip, hasFfmpeg } from './fixtures/clip';
 
 /**
@@ -210,5 +217,151 @@ test.describe('preview — 文本窗口化', () => {
     await scroller.evaluate((el) => el.scrollTo({ top: 100_000 * 25.6 }));
     await expect(pre.locator('code')).toContainText('line-100000', { timeout: 15_000 });
     await expect(pre.locator('code')).not.toContainText('line-0');
+  });
+});
+
+/**
+ * 弹窗路径的窗口化。
+ *
+ * 弹窗只有 `max-h-[90vh]` 约束、高度由内容撑开，链路上的百分比高度（`h-full`）
+ * 在那种父级下解析不出确定值：滚动容器的 clientHeight 会退化成内容高度，
+ * 窗口化算出的区间覆盖整个文件，于是整份文本进 DOM、主线程被占满。
+ * 这条用例通过「滚动容器高度必须远小于内容高度」直接锁住这个前提。
+ */
+test.describe('preview — 弹窗文本窗口化', () => {
+  test('the dashboard modal windows a large text file', async ({ page }) => {
+    // 仪表盘建连还需要 hostInfo，这里用 support 里的种子而不是本文件为 /preview 写的精简版
+    await seedDashboardSession(page);
+    const lineTotal = 200_000;
+    const body = Buffer.from(
+      Array.from({ length: lineTotal }, (_, i) => `line-${i}`).join('\n'),
+      'utf-8',
+    );
+    // 先注册 REST 兜底、再注册预览代理：Playwright 的 route 后注册者优先
+    await mockRest(page);
+    await mockPreviewProxy(page, {
+      honorRange: false,
+      body,
+      contentType: 'text/plain; charset=utf-8',
+    });
+    const ws = await mockWs(page);
+
+    await openConnected(page, '/dashboard/files');
+    const socket = await ws.route;
+
+    // 白名单根列表 → 一个可预览的文本文件
+    const list = await waitForFrame(ws.sent, 'CMD_LIST_ALLOWED');
+    await socket.send(
+      JSON.stringify({
+        id: 'dir-1',
+        type: 'RESP_DIR_LIST',
+        payload: {
+          requestId: list.payload?.requestId,
+          path: '/share',
+          parentPath: null,
+          entries: [
+            {
+              name: 'huge.txt',
+              path: '/share/huge.txt',
+              type: 'file',
+              size: body.length,
+              modifiedAt: Date.now(),
+              extension: 'txt',
+              isPreviewable: true,
+            },
+          ],
+        },
+        timestamp: Date.now(),
+      }),
+    );
+
+    // Host 侧应答：previewUrl 指向 127.0.0.1，弹窗会改走 Relay 代理取内容。
+    // 开发模式下 StrictMode 让预览 effect 跑两次、只有最后一次的 requestId 仍被监听，
+    // 所以这里对观察到的每个请求都答，而不是只答第一个。
+    let stopAnswering = false;
+    const answered = new Set<string>();
+    const answering = (async () => {
+      while (!stopAnswering) {
+        for (const frame of ws.sent) {
+          if (frame.type !== 'CMD_REQUEST_PREVIEW') continue;
+          const requestId = String(frame.payload?.requestId);
+          if (answered.has(requestId)) continue;
+          answered.add(requestId);
+          await socket.send(
+            JSON.stringify({
+              id: `preview-${answered.size}`,
+              type: 'RESP_PREVIEW_READY',
+              payload: {
+                requestId,
+                previewUrl: 'http://127.0.0.1:41234/preview',
+                fileName: 'huge.txt',
+                fileSize: body.length,
+                extension: 'txt',
+                category: 'text',
+                expiresAt: Date.now() + 600_000,
+              },
+              timestamp: Date.now(),
+            }),
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    })();
+    try {
+      await page.getByRole('button', { name: 'huge.txt' }).click();
+
+      const dialog = page.getByRole('dialog', { name: 'huge.txt' });
+      await expect(dialog).toBeVisible({ timeout: 30_000 });
+      // 弹窗内的文本查看器是 TextViewer：内容行在 <pre><code> 的单个文本节点里，
+      // 所以按行数而不是按 DOM 节点数断言
+      await expect(dialog.locator('pre').first()).toBeVisible({ timeout: 30_000 });
+    } finally {
+      stopAnswering = true;
+      await answering;
+    }
+
+    const dialog = page.getByRole('dialog', { name: 'huge.txt' });
+    const pre = dialog.locator('pre').first();
+    const renderedLines = await pre
+      .locator('code')
+      .evaluate((el) => (el.textContent ?? '').split('\n').length);
+    expect(renderedLines).toBeGreaterThan(0);
+    expect(renderedLines).toBeLessThan(2000);
+    await expect(pre.locator('code')).toContainText('line-0');
+
+    // 根因断言：滚动容器拿到的是视口高度，而不是内容高度。
+    // 沿 DOM 向上找第一个 overflow-y 可滚动的祖先，避免依赖具体的 class 组合。
+    const geometry = await pre.evaluate((el) => {
+      let node = el.parentElement;
+      while (node) {
+        const overflowY = getComputedStyle(node).overflowY;
+        if (overflowY === 'auto' || overflowY === 'scroll') break;
+        node = node.parentElement;
+      }
+      return node
+        ? { clientHeight: node.clientHeight, scrollHeight: node.scrollHeight }
+        : null;
+    });
+    expect(geometry).not.toBeNull();
+    expect(geometry!.clientHeight).toBeGreaterThan(0);
+    expect(geometry!.clientHeight).toBeLessThan(5000);
+    expect(geometry!.scrollHeight).toBeGreaterThan(1_000_000);
+
+    // 滚到中部：窗口跟着换内容，且仍然只渲染一屏
+    await pre.evaluate((el) => {
+      let node = el.parentElement;
+      while (node) {
+        const overflowY = getComputedStyle(node).overflowY;
+        if (overflowY === 'auto' || overflowY === 'scroll') break;
+        node = node.parentElement;
+      }
+      node?.scrollTo({ top: 100_000 * 22.4 });
+    });
+    await expect(pre.locator('code')).toContainText('line-100000', { timeout: 15_000 });
+    await expect(pre.locator('code')).not.toContainText('line-0');
+    const linesAfterScroll = await pre
+      .locator('code')
+      .evaluate((el) => (el.textContent ?? '').split('\n').length);
+    expect(linesAfterScroll).toBeLessThan(2000);
   });
 });

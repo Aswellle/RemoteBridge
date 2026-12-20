@@ -249,9 +249,11 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
     };
   }, []);
 
+  // 非全屏用在弹窗里：父级只有 max-h 约束，百分比高度拿不到确定值，
+  // 图片区会被内容撑开而不是填满弹窗，因此改用 flex-1 + min-h-0
   const outerClass = fullscreen
     ? 'flex flex-col h-dvh w-screen fixed inset-0 z-50 bg-background'
-    : 'flex flex-col h-full';
+    : 'flex flex-col flex-1 min-h-0';
 
   const displayedWidth = Math.round(naturalSize.width * scale);
   const displayedHeight = Math.round(naturalSize.height * scale);
@@ -320,7 +322,7 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
       {/* 图片容器 */}
       <div
         ref={containerRef}
-        className="flex-1 overflow-hidden bg-background relative flex items-center justify-center cursor-grab active:cursor-grabbing"
+        className="flex-1 min-h-0 overflow-hidden bg-background relative flex items-center justify-center cursor-grab active:cursor-grabbing"
         onMouseDown={handleMouseDown}
       >
         {/* 加载占位 */}
