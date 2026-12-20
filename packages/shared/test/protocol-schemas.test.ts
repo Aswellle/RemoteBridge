@@ -573,6 +573,34 @@ describe('validator registry — every message type validates a sample', () => {
   }
 });
 
+describe('validatePayload — RESP_PREVIEW_READY category', () => {
+  const base = {
+    requestId: 'r1',
+    previewUrl: 'http://127.0.0.1/preview?token=t',
+    fileName: 'a.mp4',
+    fileSize: 1024,
+    extension: 'mp4',
+    expiresAt: 1,
+  };
+
+  // Host 直接回传 getFileCategory()，取值覆盖 FileCategory 全量。
+  // 曾经只登记 image/text/pdf/unknown，视频预览因此整帧被丢弃。
+  it.each(['image', 'text', 'pdf', 'video', 'spreadsheet', 'document', 'unknown'] as const)(
+    'accepts category %s',
+    (category) => {
+      const p = validatePayload(WSMessageType.RESP_PREVIEW_READY, { ...base, category });
+      expect(p).toMatchObject({ category });
+    },
+  );
+
+  it('rejects a category outside FileCategory', () => {
+    expect(() => validatePayload(WSMessageType.RESP_PREVIEW_READY, {
+      ...base,
+      category: 'audio',
+    })).toThrow(InvalidPayloadError);
+  });
+});
+
 describe('validatePayload — RESP_DOWNLOAD_READY resume validators', () => {
   const base = {
     requestId: 'r1',
