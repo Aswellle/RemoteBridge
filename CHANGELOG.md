@@ -55,6 +55,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   重发路径覆盖（`flushMessageOutbox` 只在 WS 重连时跑，且只挑 `queued`）。新增
   `listUndeliveredOutboxEntries`（`queued` + `accepted`）与 `redeliverMessageOutbox`，
   在 `HOST_ONLINE` 时补投；补投只计次不改状态，避免 UI 从「已保存」倒回「待发送」。
+- **上传结束后面板不收缩**：sessionStorage 没有变更事件，恢复面板只在挂载或
+  `sessionId` 变化时读一次记录；上传完成时记录已被删除，面板仍按旧快照渲染，文件
+  早已送达还挂着「有 1 个上传等待恢复」。`upload-resume-store` 增加变更版本号与订阅
+  入口（写回时先比对内容，避免清理过期项的回写触发自激），面板改用
+  `useSyncExternalStore` 订阅，记录被删即收缩。
 - **自动续传接管后恢复面板仍提示重新选择**：`pendingUploads` 是模块级 Map，React
   看不见它；恢复面板只在 `sessionId` 变化时取一次快照，自动续传把记录放进在途表后
   组件不重渲染，用户会看到「有 1 个上传等待恢复」而实际什么都不用做。store 新增
