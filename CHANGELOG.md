@@ -76,6 +76,16 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Changed
 
+- **遥测样本补全关联字段**：`RTC_STATS` 与本地遥测样本此前只带 `sessionId`，
+  一次失败只能按时间猜是哪次连接。现在两端每次建连生成 `connectionId`
+  （重连即换新），连同 `peerGeneration` 一起随样本上报，`findRecentTelemetry`
+  可按 `connectionId` 直接回溯到那一代 Peer。组装规则收敛到
+  `packages/shared` 的 `buildTelemetryCorrelation`，上报侧与 `scrubTelemetrySample`
+  共用同一套 ID 校验，避免同一 ID 在发送时还在、落库时却被丢弃。
+- **Web 遥测上报开关**：新增 `NEXT_PUBLIC_TELEMETRY_ENABLED`（`0`/`false`/`off`/`no`
+  关闭，未设置时开启，与服务端 `RB_TELEMETRY_ENABLED` 同义）。关闭后浏览器不再
+  发送 `RTC_STATS`，省掉一次 WS 往返与一次服务端聚合；该变量已同步到
+  `.env.example`、`docker-compose.yml` 构建参数与 `apps/web/Dockerfile`。
 - **Web 文本预览窗口化**：只渲染视口附近的行（上下各 40 行缓冲），其余用占位
   撑出滚动高度，DOM 节点数与文件行数解耦；服务器忽略 Range 返回整份文件时，
   读取到 1MB 即取消流，内存占用不再随文件大小增长。全页预览（`/preview`）的
