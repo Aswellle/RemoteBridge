@@ -15,7 +15,7 @@ import { handleDownloadReady, handleDownloadError, pruneExpiredStaging } from '@
 import { resolveUploadPrecheck, resolveUploadResume, resolveUploadTargets } from '@/lib/upload-negotiation';
 import { resolveUploadAck } from '@/lib/upload-ack';
 import { logger } from '@/lib/logger';
-import { RELAY_WS_URL, APP_VERSION, RTC_ENABLED } from '@/lib/env';
+import { RELAY_WS_URL, APP_VERSION, RTC_ENABLED, TELEMETRY_ENABLED } from '@/lib/env';
 import {
   classifyBrowserIceFailure,
   getBrowserIceConfigAsync,
@@ -46,6 +46,13 @@ export class WebSocketManager {
   // 一次 connect() 都会触发，结果是同一个 clientId 建两条连接，Host 端收到两次
   // CLIENT_JOINED 通知。用这个字段把并发调用收敛到同一个 in-flight Promise 上。
   private connectPromise: Promise<void> | null = null;
+  /**
+   * 本次 WS 连接的标识，每次建连重新生成。
+   *
+   * 遥测样本带这个值，运维才能把「某次连接」与它的 Peer 生命周期、
+   * 回退原因关联起来；重连后旧样本不会被误认为同一条连接。
+   */
+  private connectionId: string | null = null;
 
   constructor(
     private url: string,
@@ -128,6 +135,7 @@ export class WebSocketManager {
       logger.info('WebSocket 连接成功');
       this.reconnectAttempts = 0;
       this.reconnectDelay = 1000;
+      this.connectionId = crypto.randomUUID();
       this.store.getState().setConnectionStatus('connected');
       this.store.getState().setWsInstance(this.ws);
       // 刷新前未完成、且有持久化源句柄的上传：权限仍在时自动恢复
@@ -175,6 +183,7 @@ export class WebSocketManager {
             startWebPeerSession({
               sessionId,
               clientId: getOrCreateClientId(),
+              ...(this.connectionId ? { connectionId: this.connectionId } : {}),
               hostId: this.store.getState().hostInfo?.hostId,
               iceConfig,
               // TURN 凭证短时有效：重建 Peer 前强制刷新，避免拿过期凭证重连
@@ -206,6 +215,8 @@ export class WebSocketManager {
               },
               onError: (err) => logger.warn('P2P 会话错误:', err),
               reportStats: (payload) => {
+                // 服务端会丢弃样本（RB_TELEMETRY_ENABLED=0），端侧也没必要发
+                if (!TELEMETRY_ENABLED) return;
                 this.send({
                   type: WSMessageType.RTC_STATS,
                   payload: { version: 1, role: 'client', ...payload },
