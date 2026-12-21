@@ -100,11 +100,26 @@ test.describe('messages — outbox 投递状态', () => {
     const log = page.getByRole('log', { name: '消息列表' });
     await expect(log.getByText('历史消息 59', { exact: true })).toBeVisible({ timeout: 5_000 });
 
-    // 用户向上翻到历史顶部
-    await log.evaluate((el) => {
-      el.scrollTop = 0;
-      el.dispatchEvent(new Event('scroll', { bubbles: true }));
-    });
+    // 用户向上翻到历史顶部。
+    // 先等历史加载触发的平滑滚动停下：程序化设置 scrollTop 取消不了进行中的
+    // 平滑动画，并行跑（时序更快）时会把它当成偶发失败。真实滚轮手势会取消
+    // 动画，也更贴近这条用例要覆盖的用户行为。
+    await expect
+      .poll(async () => {
+        const first = await log.evaluate((el) => el.scrollTop);
+        await page.waitForTimeout(100);
+        const second = await log.evaluate((el) => el.scrollTop);
+        return Math.abs(first - second) < 1;
+      }, { timeout: 10_000 })
+      .toBe(true);
+
+    await log.hover();
+    await expect
+      .poll(async () => {
+        await page.mouse.wheel(0, -2000);
+        return log.evaluate((el) => el.scrollTop);
+      }, { timeout: 10_000 })
+      .toBeLessThan(4);
     const before = await log.evaluate((el) => el.scrollTop);
     expect(before).toBeLessThan(4);
 
