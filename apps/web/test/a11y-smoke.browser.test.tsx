@@ -50,14 +50,32 @@ vi.mock('@/components/ui/NotConnected', () => ({ default: () => null }));
 
 import MessagesPage from '@/app/dashboard/messages/page';
 
+/**
+ * 已创建的根：必须在 afterEach 里卸载。
+ *
+ * 不卸载时 React 调度器可能仍持有待执行回调；文件跑完后 happy-dom 环境
+ * 被销毁，回调再触发就抛 `ReferenceError: window is not defined`，
+ * vitest 会把它记成 unhandled error 并让整个套件失败。
+ */
+const mountedRoots: Array<ReturnType<typeof createRoot>> = [];
+
 function render(ui: React.JSX.Element): HTMLElement {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
+  mountedRoots.push(root);
   flushSync(() => {
     root.render(ui);
   });
   return container;
+}
+
+function unmountAll(): void {
+  for (const root of mountedRoots.splice(0)) {
+    flushSync(() => {
+      root.unmount();
+    });
+  }
 }
 
 /** 所有按钮、输入框、slider 都必须有可访问名称 */
@@ -85,6 +103,7 @@ function unlabelledControls(container: HTMLElement): string[] {
 
 describe('accessibility smoke — messages page', () => {
   afterEach(() => {
+    unmountAll();
     document.body.innerHTML = '';
     vi.clearAllMocks();
   });

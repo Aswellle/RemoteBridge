@@ -108,7 +108,9 @@ test.describe('accessibility smoke', () => {
   });
 });
 
-test.describe('visual snapshots', () => {
+// 截图基线按平台命名（`*-chromium-win32.png`），只有提交基线的平台能比对；
+// 打上 tag 让 CI 用 --grep-invert 排除，其余用例照常跑。
+test.describe('visual snapshots', { tag: '@visual-baseline' }, () => {
   test('connect page matches the dark and light baselines', async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');

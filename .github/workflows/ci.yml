@@ -107,3 +107,46 @@ jobs:
       - name: Test desktop (Windows)
         run: pnpm --filter @remotebridge/desktop test
 
+  # 浏览器端交互与无障碍用例：用 page.route / page.routeWebSocket 接管 Relay，
+  # 不需要后端，但需要真实 Chromium 才能覆盖 vitest 跑不到的部分（渲染后的
+  # 颜色对比度、真实滚动容器尺寸、键盘焦点）。
+  # 截图基线按平台命名且只提交了 win32 版本，Linux 上没有可比对的基线，
+  # 因此用 tag 排除那一条，其余用例照常执行。
+  test-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared package
+        run: pnpm --filter @remotebridge/shared build
+
+      # Playwright 自带的 Chromium 与 @playwright/test 版本绑定，
+      # --with-deps 一并安装 runner 上缺失的系统库。
+      - name: Install Playwright browser
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run browser E2E
+        run: pnpm test:e2e --grep-invert @visual-baseline
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+

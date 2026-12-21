@@ -51,13 +51,28 @@ vi.mock('@/components/ui/NotConnected', () => ({
 import MessagesPage from '@/app/dashboard/messages/page';
 
 // ===== 渲染辅助（flushSync 同步冲洗 effect，无需 act 全局）=====
-function render(ui: React.JSX.Element): HTMLElement {
-  const container = document.createElement('div');
-  document.body.appendChild(container);
+/**
+ * 已创建的根：必须在 afterEach 里卸载。
+ *
+ * 不卸载时 React 调度器可能仍持有待执行回调；文件跑完后 happy-dom 环境
+ * 被销毁，回调再触发就抛 `ReferenceError: window is not defined`，
+ * vitest 会把它记成 unhandled error 并让整个套件失败（CI 上偶发）。
+ */
+const mountedRoots: Array<ReturnType<typeof createRoot>> = [];
+
+function mount(container: HTMLElement, ui: React.JSX.Element): ReturnType<typeof createRoot> {
   const root = createRoot(container);
+  mountedRoots.push(root);
   flushSync(() => {
     root.render(ui);
   });
+  return root;
+}
+
+function render(ui: React.JSX.Element): HTMLElement {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  mount(container, ui);
   return container;
 }
 
@@ -65,6 +80,14 @@ function rerender(root: ReturnType<typeof createRoot>, ui: React.JSX.Element): v
   flushSync(() => {
     root.render(ui);
   });
+}
+
+function unmountAll(): void {
+  for (const root of mountedRoots.splice(0)) {
+    flushSync(() => {
+      root.unmount();
+    });
+  }
 }
 
 describe('MessagesPage (component)', () => {
@@ -77,6 +100,7 @@ describe('MessagesPage (component)', () => {
   });
 
   afterEach(() => {
+    unmountAll();
     document.body.innerHTML = '';
   });
 
@@ -144,8 +168,7 @@ describe('MessagesPage (component)', () => {
     // 无限循环，flushSync 内的渲染会抛出 "Maximum update depth exceeded"
     const container = document.createElement('div');
     document.body.appendChild(container);
-    const root = createRoot(container);
-    rerender(root, <MessagesPage />);
+    const root = mount(container, <MessagesPage />);
 
     mockState.messages = [
       { id: 'x', content: 'new', direction: 'host_to_client', type: 'text', timestamp: 3000 },
