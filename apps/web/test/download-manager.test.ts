@@ -267,6 +267,27 @@ describe('download-manager — conditional Range resume', () => {
     expect(download('d-exhausted')?.status).toBe('error');
   });
 
+  it('fails the download when the resume authorization never comes back', async () => {
+    // 续传授权是异步的：Host 掉线或命令丢失时 RESP_DOWNLOAD_READY 永远不来。
+    // 没有看门狗，条目会停在 downloading 一直转圈，用户看不出该重试。
+    const send = seedDownload('d-resume-timeout');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(fakeResponse({
+      headers: { 'content-length': '8' },
+      chunks: [bytes(1, 2, 3, 4)],
+      failAfterChunks: new Error('network reset'),
+    })));
+
+    await handleDownloadReady(ready('d-resume-timeout', { resourceId: 'res-1' }) as never);
+    expect(send).toHaveBeenCalledTimes(1); // 已重新申请授权
+
+    // 授权不回来：15 秒后必须给出确定结果，而不是继续等
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    expect(download('d-resume-timeout')?.status).toBe('error');
+    expect(download('d-resume-timeout')?.error).toBe('续传超时，请重新下载');
+    expect(send).toHaveBeenCalledTimes(1); // 没有再次申请
+  });
+
   it('ignores a late ready after the download was cancelled', async () => {
     seedDownload('d-cancelled');
     const fetchMock = vi.fn();
