@@ -50,6 +50,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   元数据再继续写时，标签页在两次落盘之间退出会让元数据前进而文件仍是旧长度，续传
   从文件尾之后开始写并补零。新增 `flushToDisk()`：先 `close()` 再以
   `keepExistingData: true` 重开并 `seek(bytes)`，之后才写元数据。
+- **会话内续传不显示续传起点**：HTTP 断流后自动续传复用了已有的下载状态，续传起点
+  （`resumeFrom`）只在页面刷新恢复、重新建立状态时写入，传输中心因此只显示
+  「X MB / Y MB」而不显示「续传自 X MB」，用户无从判断是接着下还是从头下。断流续传
+  分支补写 `resumeFrom: state.sink.bytesWritten`，取值固定在断流那一刻，不随进度增长。
 - **Host 离线期间的消息不补投**：Host 离线时 Relay 仍会先落库再投递，落库成功就回
   `MSG_ACCEPTED`，随后投递才因房间为空失败，消息停在「已保存」且不会被任何一条
   重发路径覆盖（`flushMessageOutbox` 只在 WS 重连时跑，且只挑 `queued`）。新增
