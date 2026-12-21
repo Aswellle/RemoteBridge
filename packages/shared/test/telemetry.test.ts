@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   TELEMETRY_SCHEMA_VERSION,
   TelemetrySampler,
+  buildTelemetryCorrelation,
   isTelemetryEnabled,
   sanitizeTelemetryText,
   scrubTelemetrySample,
@@ -122,6 +123,41 @@ describe('sanitizeTelemetryText — 隐私脱敏', () => {
     const out = sanitizeTelemetryText('word '.repeat(100), 32);
     expect(out?.length).toBe(32);
     expect(sanitizeTelemetryText('bad\u0000text')).toBe('bad text');
+  });
+});
+
+describe('buildTelemetryCorrelation — 上报侧组装', () => {
+  it('keeps the ids the caller supplied and drops the rest', () => {
+    expect(buildTelemetryCorrelation({ connectionId: 'conn-1', sessionId: 'sess-1' })).toEqual({
+      connectionId: 'conn-1',
+      sessionId: 'sess-1',
+    });
+  });
+
+  it('omits fields that are null, empty or undefined', () => {
+    // 可选字段带 undefined 会干扰按字段等值筛选的查询，必须整条不写
+    expect(buildTelemetryCorrelation({ connectionId: null, sessionId: undefined, transferId: '' })).toEqual({});
+  });
+
+  it('applies the same id rules as scrubTelemetrySample', () => {
+    const input = {
+      connectionId: 'has space',
+      sessionId: 'ok-session',
+      transferId: '../etc/passwd',
+      attemptId: 'attempt-1',
+      peerGeneration: 2,
+    };
+    // 两端同一套规则：上报时被丢弃的 ID，落进样本时也必须是丢弃状态
+    expect(buildTelemetryCorrelation(input)).toEqual({
+      sessionId: 'ok-session',
+      attemptId: 'attempt-1',
+      peerGeneration: 2,
+    });
+  });
+
+  it('treats generation 0 as a real value', () => {
+    // 0 是有效的「第 0 代」，不能被当成缺失值丢掉
+    expect(buildTelemetryCorrelation({ peerGeneration: 0 })).toEqual({ peerGeneration: 0 });
   });
 });
 
