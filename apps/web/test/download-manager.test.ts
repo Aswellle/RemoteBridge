@@ -151,6 +151,8 @@ describe('download-manager — conditional Range resume', () => {
 
     // 第一次中断后立即以同一 requestId 重新申请授权；不能标记失败
     expect(download('d-resume')?.status).toBe('downloading');
+    // 续传起点是断流时已写入的字节，界面据此显示「续传自 4 B」
+    expect(download('d-resume')?.resumeFrom).toBe(4);
     const resumeMessage = JSON.parse(send.mock.calls[0][0] as string);
     expect(resumeMessage.payload.requestId).toBe('d-resume');
 
@@ -162,6 +164,8 @@ describe('download-manager — conditional Range resume', () => {
     expect(download('d-resume')?.status).toBe('completed');
     expect(savedBlobs).toHaveLength(1);
     expect(savedBlobs[0].size).toBe(8);
+    // 起点是固定值：续传跑完后仍然停在 4 B，不随进度增长
+    expect(download('d-resume')?.resumeFrom).toBe(4);
   });
 
   it('uses Last-Modified as the If-Range validator when ETag is absent', async () => {

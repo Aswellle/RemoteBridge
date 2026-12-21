@@ -88,6 +88,7 @@ interface MockState {
   restorePersistedDownloads: ReturnType<typeof vi.fn>;
   restoreUploadSources: ReturnType<typeof vi.fn>;
   flushMessageOutbox: ReturnType<typeof vi.fn>;
+  redeliverMessageOutbox: ReturnType<typeof vi.fn>;
   updateMessageDelivery: ReturnType<typeof vi.fn>;
   reportMessageDelivered: ReturnType<typeof vi.fn>;
   syncMessagesSinceSeq: ReturnType<typeof vi.fn>;
@@ -117,6 +118,7 @@ function createMockStore(sessionId: string | null = 'test-session') {
     restorePersistedDownloads: vi.fn(),
     restoreUploadSources: vi.fn(async () => 0),
     flushMessageOutbox: vi.fn(() => 0),
+    redeliverMessageOutbox: vi.fn(() => 0),
     updateMessageDelivery: vi.fn(),
     reportMessageDelivered: vi.fn(),
     syncMessagesSinceSeq: vi.fn(async () => 0),
@@ -563,6 +565,22 @@ describe('WebSocketManager', () => {
 
       expect(store.state.setHostInfo).toHaveBeenCalledWith({ hostId: 'h1', name: 'Test Host', os: 'Windows', online: true });
       expect(store.state.resumePendingUploads).toHaveBeenCalled();
+    });
+
+    it('redelivers messages the relay accepted while the host was offline', async () => {
+      // Host 离线时 Relay 照样落库并回 MSG_ACCEPTED，随后投递失败；
+      // Host 回来后必须补投，否则消息永远停在「已保存」
+      const { store, ws } = await openConnectedSocket();
+
+      dispatchMessage(ws, {
+        id: 'on3',
+        type: 'HOST_ONLINE',
+        payload: {},
+        timestamp: 1700000000000,
+        sessionId: 'test-session',
+      });
+
+      expect(store.state.redeliverMessageOutbox).toHaveBeenCalled();
     });
 
     it('re-fetches the directory after the host comes back when the list is empty', async () => {

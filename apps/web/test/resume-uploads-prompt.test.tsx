@@ -15,6 +15,7 @@ import { flushSync } from 'react-dom';
 const { store, resume } = vi.hoisted(() => {
   const state = {
     sessionId: 's1' as string | null,
+    pendingUploadIds: [] as string[],
     resumePersistedUpload: vi.fn(),
   };
   return { store: state, resume: state.resumePersistedUpload };
@@ -23,6 +24,8 @@ const { store, resume } = vi.hoisted(() => {
 const persisted = vi.hoisted(() => ({
   loadPersistedUploads: vi.fn(),
   removePersistedUpload: vi.fn(),
+  revision: { value: 0 },
+  listeners: new Set<() => void>(),
 }));
 
 const handles = vi.hoisted(() => ({
@@ -37,15 +40,17 @@ vi.mock('@/store/app-store', () => {
   const useAppStore = (selector?: (s: typeof store) => unknown) =>
     selector ? selector(store) : store;
   useAppStore.getState = () => store;
-  return {
-    useAppStore,
-    hasPendingUpload: () => false,
-  };
+  return { useAppStore };
 });
 
 vi.mock('@/lib/upload-resume-store', () => ({
   loadPersistedUploads: persisted.loadPersistedUploads,
   removePersistedUpload: persisted.removePersistedUpload,
+  getPersistedUploadsRevision: () => persisted.revision.value,
+  subscribePersistedUploads: (listener: () => void) => {
+    persisted.listeners.add(listener);
+    return () => persisted.listeners.delete(listener);
+  },
 }));
 
 vi.mock('@/lib/upload/source-handle-store', () => ({
@@ -87,10 +92,13 @@ async function settle() {
 
 beforeEach(() => {
   store.sessionId = 's1';
+  store.pendingUploadIds = [];
   resume.mockReset();
   toastError.mockReset();
   persisted.loadPersistedUploads.mockReturnValue([RECORD]);
   persisted.removePersistedUpload.mockReset();
+  persisted.revision.value = 0;
+  persisted.listeners.clear();
   handles.loadSourceHandle.mockResolvedValue(null);
   handles.removeSourceHandle.mockReset();
   handles.requestSourcePermission.mockReset();
@@ -163,6 +171,33 @@ describe('ResumeUploadsPrompt', () => {
     expect(toastError).toHaveBeenCalledWith('无法恢复上传', {
       description: '该上传正在恢复中',
     });
+  });
+
+  it('hides records that automatic resume already took over', async () => {
+    // onopen 的 restoreUploadSources 拿到句柄后会把它放进在途集合；
+    // 此时面板不该再提示用户手动选择文件。
+    store.pendingUploadIds = ['up-1'];
+    render();
+    await settle();
+
+    expect(container.textContent).not.toContain('等待恢复');
+  });
+
+  it('disappears when the persisted record is removed elsewhere', async () => {
+    // 上传完成后 removePersistedUpload 会删掉记录；面板若只按挂载时的快照渲染，
+    // 就会在文件已经送达后仍然提示「等待恢复」。
+    render();
+    await settle();
+    expect(container.textContent).toContain('等待恢复');
+
+    persisted.loadPersistedUploads.mockReturnValue([]);
+    flushSync(() => {
+      persisted.revision.value += 1;
+      for (const listener of persisted.listeners) listener();
+    });
+    await settle();
+
+    expect(container.textContent).not.toContain('等待恢复');
   });
 
   it('drops the record from the list and storage when dismissed', async () => {

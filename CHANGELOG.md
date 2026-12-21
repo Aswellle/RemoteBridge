@@ -36,6 +36,38 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **上传在约 11 MB 处被 Relay 断开**：客户端限制未确认在途字节的窗口与 Relay 的
+  Host 出站缓冲上限**完全相等**（都是 8 MiB），窗口填满的同一刻缓冲也顶到上限，
+  此后每一帧都判越界，Relay 只能以 `4009: Upload backpressure limit exceeded` 断连，
+  实测 90 MB 文件必在 11 MB 附近中断。把 `RELAY_UPLOAD_BUFFER_LIMIT` 提到
+  `packages/shared` 由两端共用，浏览器侧窗口改为该值的一半（4 MiB），留出整整一个
+  窗口的余量，让流控先于杀开关生效。
+- **下载续传把已下载内容清零**：`FileSystemFileHandle.createWritable()` 的
+  `keepExistingData` 默认为 `false`，续传时打开写入流即把暂存文件截断，再 `seek()`
+  只是把长度撑到目标偏移、中间补零；客户端只校验写入字节数等于预期，这类损坏不会
+  被判失败。续传改为传 `keepExistingData: resumeFrom > 0`。
+- **下载检查点先写元数据后落盘**：OPFS 的写入流只在 `close()` 时提交，检查点先写
+  元数据再继续写时，标签页在两次落盘之间退出会让元数据前进而文件仍是旧长度，续传
+  从文件尾之后开始写并补零。新增 `flushToDisk()`：先 `close()` 再以
+  `keepExistingData: true` 重开并 `seek(bytes)`，之后才写元数据。
+- **会话内续传不显示续传起点**：HTTP 断流后自动续传复用了已有的下载状态，续传起点
+  （`resumeFrom`）只在页面刷新恢复、重新建立状态时写入，传输中心因此只显示
+  「X MB / Y MB」而不显示「续传自 X MB」，用户无从判断是接着下还是从头下。断流续传
+  分支补写 `resumeFrom: state.sink.bytesWritten`，取值固定在断流那一刻，不随进度增长。
+- **Host 离线期间的消息不补投**：Host 离线时 Relay 仍会先落库再投递，落库成功就回
+  `MSG_ACCEPTED`，随后投递才因房间为空失败，消息停在「已保存」且不会被任何一条
+  重发路径覆盖（`flushMessageOutbox` 只在 WS 重连时跑，且只挑 `queued`）。新增
+  `listUndeliveredOutboxEntries`（`queued` + `accepted`）与 `redeliverMessageOutbox`，
+  在 `HOST_ONLINE` 时补投；补投只计次不改状态，避免 UI 从「已保存」倒回「待发送」。
+- **上传结束后面板不收缩**：sessionStorage 没有变更事件，恢复面板只在挂载或
+  `sessionId` 变化时读一次记录；上传完成时记录已被删除，面板仍按旧快照渲染，文件
+  早已送达还挂着「有 1 个上传等待恢复」。`upload-resume-store` 增加变更版本号与订阅
+  入口（写回时先比对内容，避免清理过期项的回写触发自激），面板改用
+  `useSyncExternalStore` 订阅，记录被删即收缩。
+- **自动续传接管后恢复面板仍提示重新选择**：`pendingUploads` 是模块级 Map，React
+  看不见它；恢复面板只在 `sessionId` 变化时取一次快照，自动续传把记录放进在途表后
+  组件不重渲染，用户会看到「有 1 个上传等待恢复」而实际什么都不用做。store 新增
+  `pendingUploadIds` 作为在途集合的响应式投影，面板据此过滤已在途的记录。
 - **PDF 预览在任何 `sandbox` 下都打不开**：Chrome 内置 PDF 查看器是扩展，无法在
   sandboxed iframe 里加载，此前 `PdfViewer` 的 `sandbox="allow-scripts"` 让 `/preview`
   页只剩空白。移除该属性，安全边界改由内容校验承担：Host 在签发预览令牌前读前

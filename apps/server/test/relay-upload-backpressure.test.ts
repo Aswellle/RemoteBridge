@@ -19,9 +19,10 @@ vi.mock('../src/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+import { RELAY_UPLOAD_BUFFER_LIMIT } from '@remotebridge/shared';
 import { relayBinaryToHost } from '../src/ws/relay';
 
-const LIMIT = 8 * 1024 * 1024;
+const LIMIT = RELAY_UPLOAD_BUFFER_LIMIT;
 
 beforeEach(() => {
   state.hostSocket = {

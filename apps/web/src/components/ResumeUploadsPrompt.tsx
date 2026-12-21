@@ -1,12 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { formatFileSize } from '@remotebridge/shared';
-import { useAppStore, hasPendingUpload } from '@/store/app-store';
+import { useAppStore } from '@/store/app-store';
 import {
+  getPersistedUploadsRevision,
   loadPersistedUploads,
   removePersistedUpload,
+  subscribePersistedUploads,
   type PersistedUpload,
 } from '@/lib/upload-resume-store';
 import {
@@ -27,31 +29,46 @@ import { RotateCcw, Upload, X, FileKey } from 'lucide-react';
  */
 export function ResumeUploadsPrompt() {
   const sessionId = useAppStore((state) => state.sessionId);
-  const [records, setRecords] = useState<PersistedUpload[]>([]);
+  const pendingUploadIds = useAppStore((state) => state.pendingUploadIds);
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
   const [handles, setHandles] = useState<Map<string, SourceHandleRecord>>(new Map());
   const [busy, setBusy] = useState<string | null>(null);
 
+  // sessionStorage 没有变更事件：用模块内的版本号订阅记录集的变化。
+  // 上传完成会删除记录，面板必须跟着收缩，不能停在挂载时的快照上。
+  const revision = useSyncExternalStore(
+    subscribePersistedUploads,
+    getPersistedUploadsRevision,
+    getPersistedUploadsRevision,
+  );
+  const persisted = useMemo(() => {
+    if (!sessionId) return [];
+    // revision 只在记录集变化时递增，读进依赖数组是为了让这份快照跟着失效
+    void revision;
+    return loadPersistedUploads(sessionId);
+  }, [sessionId, revision]);
+
   useEffect(() => {
-    if (!sessionId) {
-      setRecords([]);
-      setHandles(new Map());
-      return;
-    }
     let cancelled = false;
-    const pending = loadPersistedUploads(sessionId).filter((r) => !hasPendingUpload(r.uploadId));
-    setRecords(pending);
     void (async () => {
       const found = new Map<string, SourceHandleRecord>();
-      for (const record of pending) {
-        const stored = await loadSourceHandle(record.uploadId);
-        if (stored) found.set(record.uploadId, stored);
+      for (const record of persisted) {
+        const handle = await loadSourceHandle(record.uploadId);
+        if (handle) found.set(record.uploadId, handle);
       }
       if (!cancelled) setHandles(found);
     })();
     return () => {
       cancelled = true;
     };
-  }, [sessionId]);
+  }, [persisted]);
+
+  // 在途集合是响应式的：自动续传接管后（onopen 的 restoreUploadSources）这条
+  // 记录要从面板里消失，否则用户会看到「等待恢复」却什么都不用做。
+  const records = useMemo(() => {
+    const inFlight = new Set(pendingUploadIds);
+    return persisted.filter((r) => !inFlight.has(r.uploadId) && !dismissed.has(r.uploadId));
+  }, [persisted, pendingUploadIds, dismissed]);
 
   if (records.length === 0) return null;
 
@@ -62,7 +79,7 @@ export function ResumeUploadsPrompt() {
       toast.error('无法恢复上传', { description: result.reason });
       return;
     }
-    setRecords((prev) => prev.filter((r) => r.uploadId !== record.uploadId));
+    // 恢复成功后记录进入 pendingUploadIds，records 由 useMemo 自动收敛
   };
 
   /** 用持久化句柄自动恢复：必须在点击手势内申请权限 */
@@ -87,7 +104,6 @@ export function ResumeUploadsPrompt() {
         toast.error('无法恢复上传', { description: result.reason });
         return;
       }
-      setRecords((prev) => prev.filter((r) => r.uploadId !== record.uploadId));
     } catch {
       toast.error('无法恢复上传', { description: '读取文件失败，请重新选择' });
     } finally {
@@ -98,7 +114,7 @@ export function ResumeUploadsPrompt() {
   const handleDismiss = (record: PersistedUpload) => {
     removePersistedUpload(record.uploadId);
     void removeSourceHandle(record.uploadId);
-    setRecords((prev) => prev.filter((r) => r.uploadId !== record.uploadId));
+    setDismissed((prev) => new Set(prev).add(record.uploadId));
   };
 
   return (

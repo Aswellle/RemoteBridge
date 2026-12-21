@@ -420,6 +420,9 @@ export class WebSocketManager {
         toast.success('远程主机已重新上线', { id: 'host-online' });
         // Host 启动时已从 sidecar 恢复暂停上传；重新查询续传位置
         this.store.getState().resumePendingUploads();
+        // Host 离线期间发出的消息：Relay 已落库并回了 MSG_ACCEPTED，但投递失败，
+        // 消息停在「已保存」。Host 回来后补投一次，幂等键保证不会重复落库
+        this.store.getState().redeliverMessageOutbox();
         // 主机离线期间发出的目录请求只会收到 PEER_OFFLINE，列表仍是空的；
         // 主机回来后自动补一次，用户不用手动刷新页面
         {

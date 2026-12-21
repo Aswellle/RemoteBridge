@@ -447,6 +447,9 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
         useAppStore.getState().updateDownload(download.id, {
           status: 'downloading',
           error: undefined,
+          // 会话内续传：续传起点取断流那一刻已写入的字节，是固定值，
+          // 不随后续进度增长（页面刷新恢复的路径在建立状态时已设置）
+          resumeFrom: state.sink.bytesWritten,
         });
         // 续传授权迟迟不回来（Host 掉线/命令丢失）时给出确定结果
         state.watchdog = setTimeout(() => {

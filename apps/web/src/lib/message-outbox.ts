@@ -127,6 +127,23 @@ export function listPendingOutboxEntries(sessionId: string): OutboxEntry[] {
   );
 }
 
+/**
+ * 需要补投给 Host 的条目。
+ *
+ * `accepted` 只说明 Relay 已落库，并不代表 Host 收到了：Host 离线时 Relay
+ * 照样回 `MSG_ACCEPTED`，随后 `relayMessage` 才因房间为空失败（发送端只会
+ * 收到一条 `PEER_OFFLINE`）。这类消息在 Host 重新上线后必须再投一次，
+ * 否则它会永远停在「已保存」。重发是安全的——Relay 按幂等键命中已有行，
+ * 不产生重复记录。
+ */
+export function listUndeliveredOutboxEntries(sessionId: string): OutboxEntry[] {
+  return listOutboxEntries(sessionId).filter(
+    (entry) =>
+      (entry.state === 'queued' || entry.state === 'accepted') &&
+      entry.attempts < MAX_SEND_ATTEMPTS,
+  );
+}
+
 export function updateOutboxEntry(
   id: string,
   updates: Partial<Pick<OutboxEntry, 'state' | 'seq' | 'attempts' | 'lastAttemptAt'>>,
@@ -139,14 +156,22 @@ export function updateOutboxEntry(
   return entries[index];
 }
 
-/** 记录一次重发尝试；返回是否仍可继续重试 */
+/**
+ * 记录一次重发尝试；返回是否仍可继续重试。
+ *
+ * 只累计次数、不改状态：`accepted` 的补投同样要计次，否则 Host 反复掉线时
+ * 会无限重发；把它降级成 `queued` 又会让 UI 回退到「待发送」，与实际不符。
+ */
 export function noteSendAttempt(id: string, now: number = Date.now()): boolean {
   const entry = getOutboxEntry(id);
   if (!entry) return false;
   const attempts = entry.attempts + 1;
-  const state: MessageDeliveryState = attempts >= MAX_SEND_ATTEMPTS ? 'failed' : entry.state;
-  updateOutboxEntry(id, { attempts, lastAttemptAt: now, state });
-  return state !== 'failed';
+  if (attempts >= MAX_SEND_ATTEMPTS) {
+    updateOutboxEntry(id, { attempts, lastAttemptAt: now, state: 'failed' });
+    return false;
+  }
+  updateOutboxEntry(id, { attempts, lastAttemptAt: now });
+  return true;
 }
 
 export function removeOutboxEntry(id: string): void {
