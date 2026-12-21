@@ -241,6 +241,32 @@ describe('download-manager — conditional Range resume', () => {
     expect(savedBlobs[0].size).toBe(8);
   });
 
+  it('stops re-requesting authorization after two resume attempts', async () => {
+    // 续传上限为 2 次：网络持续不稳定时必须停下来报错，
+    // 否则同一下载会无限次申请授权、无限次重连 Host
+    const send = seedDownload('d-exhausted');
+    const resetAfterFirstChunk = () => fakeResponse({
+      headers: { 'content-length': '8' },
+      chunks: [bytes(1, 2, 3, 4)],
+      failAfterChunks: new Error('network reset'),
+    });
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(resetAfterFirstChunk())
+      .mockResolvedValueOnce(resetAfterFirstChunk())
+      .mockResolvedValueOnce(resetAfterFirstChunk()));
+
+    await handleDownloadReady(ready('d-exhausted', { resourceId: 'res-1' }) as never);
+    expect(send).toHaveBeenCalledTimes(1);
+
+    await handleDownloadReady(ready('d-exhausted', { resourceId: 'res-2' }) as never);
+    expect(send).toHaveBeenCalledTimes(2);
+
+    // 第三次中断已经用完额度：不再申请授权，直接以失败收尾
+    await handleDownloadReady(ready('d-exhausted', { resourceId: 'res-3' }) as never);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(download('d-exhausted')?.status).toBe('error');
+  });
+
   it('ignores a late ready after the download was cancelled', async () => {
     seedDownload('d-cancelled');
     const fetchMock = vi.fn();
