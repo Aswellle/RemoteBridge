@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { RespP2pTransferAckPayload } from '@remotebridge/shared';
+import { RELAY_UPLOAD_BUFFER_LIMIT, type RespP2pTransferAckPayload } from '@remotebridge/shared';
 import {
   DEFAULT_ACK_WINDOW_BYTES,
   UploadAckTracker,
@@ -24,10 +24,13 @@ function ack(overrides: Partial<RespP2pTransferAckPayload> = {}): RespP2pTransfe
 }
 
 describe('UploadAckTracker', () => {
-  it('starts with no in-flight bytes and a bounded window', () => {
+  it('starts with no in-flight bytes and keeps the window below the relay buffer cap', () => {
     const tracker = new UploadAckTracker({ transferId: 'u-1' });
     expect(tracker.inFlightBytes).toBe(0);
-    expect(DEFAULT_ACK_WINDOW_BYTES).toBe(8 * 1024 * 1024);
+    // 窗口必须显著小于 Relay 的出站缓冲上限：相等时窗口填满的同一刻缓冲就越界，
+    // Relay 会以 4009 断开，任何超过窗口大小的上传都必然中断。
+    expect(DEFAULT_ACK_WINDOW_BYTES).toBe(4 * 1024 * 1024);
+    expect(DEFAULT_ACK_WINDOW_BYTES).toBeLessThan(RELAY_UPLOAD_BUFFER_LIMIT);
   });
 
   it('counts sent bytes and releases them on ACK', () => {

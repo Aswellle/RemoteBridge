@@ -10,9 +10,17 @@
  *   不倒退的 ACK 才推进进度；
  * - ACK 超时视为对端停滞，调用方应把上传置为暂停而不是当成成功。
  */
-import type { RespP2pTransferAckPayload } from '@remotebridge/shared';
+import { RELAY_UPLOAD_BUFFER_LIMIT, type RespP2pTransferAckPayload } from '@remotebridge/shared';
 
-export const DEFAULT_ACK_WINDOW_BYTES = 8 * 1024 * 1024;
+/**
+ * 未确认在途字节上限。
+ *
+ * 必须显著小于 `RELAY_UPLOAD_BUFFER_LIMIT`：客户端发出的字节先堆在 Relay 的
+ * Host 出站缓冲里，等 Host 写入并回 ACK 后才释放。窗口若与 Relay 上限相等，
+ * 缓冲会在窗口填满的同一刻越界，Relay 直接以 4009 断开连接——实测上传必在
+ * 11 MB 附近中断。取一半留出整整一个窗口的余量，让流控先于杀开关生效。
+ */
+export const DEFAULT_ACK_WINDOW_BYTES = RELAY_UPLOAD_BUFFER_LIMIT / 2;
 export const DEFAULT_ACK_TIMEOUT_MS = 30_000;
 const ACK_POLL_MS = 25;
 

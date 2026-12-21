@@ -1,6 +1,6 @@
 import { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
-import { WSMessage, WSMessageType } from '@remotebridge/shared';
+import { WSMessage, WSMessageType, RELAY_UPLOAD_BUFFER_LIMIT } from '@remotebridge/shared';
 import {
   getHostSocket,
   getClientSocket,
@@ -55,7 +55,8 @@ export function relayToHost(msg: WSMessage, hostId: string, sessionId?: string):
 // ===== 中继二进制帧到 Host（V2 Upload Chunk P1-01） =====
 // 上传方向：Client → Relay → Host。Relay 无法向浏览器 WS 施加读背压，
 // 当 Host 侧发送缓冲持续堆积时按上限断开 Client，避免 Relay 内存无限增长。
-const RELAY_UPLOAD_BUFFER_LIMIT = 8 * 1024 * 1024;
+// 上限与客户端的 ACK 窗口共用一个常量：两者相等时窗口一填满就会顶到上限，
+// 每一帧都判越界并断开连接（上传必在窗口大小处中断），因此由 shared 统一约束。
 
 /**
  * 二进制帧转发结果。

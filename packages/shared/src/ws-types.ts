@@ -389,6 +389,16 @@ export type UploadCategory = 'images' | 'videos' | 'documents' | 'archives' | 'm
 export const MAX_UPLOAD_FILE_BYTES = 100 * 1024 * 1024;
 
 /**
+ * Relay 允许在「发往 Host 的出站缓冲」里积压的上传字节上限。
+ *
+ * 这个值不是孤立的：客户端按 `DEFAULT_ACK_WINDOW_BYTES` 限制未确认在途字节，
+ * 两者必须留出余量。相等时客户端的流控永远来不及生效——窗口填满的那一刻，
+ * Relay 的缓冲也正好顶到上限，随后每一帧都判越界并直接断开连接。
+ * 浏览器侧的窗口因此取本值的一半，见 `apps/web/src/lib/upload-ack.ts`。
+ */
+export const RELAY_UPLOAD_BUFFER_LIMIT = 8 * 1024 * 1024;
+
+/**
  * 暂停上传的可恢复窗口（毫秒）。
  *
  * Host 在断连后保留临时文件与 sidecar，浏览器在刷新后保留恢复记录与源文件
