@@ -12,6 +12,11 @@ import { P2pTransferClient, type P2pProgressInfo } from './p2p-transfer';
 export interface WebPeerSessionOptions {
   sessionId: string;
   clientId: string;
+  /**
+   * 本次 WS 连接的标识：每次重连由调用方生成新值。
+   * 遥测样本据此把一次连接与它的 Peer/传输事件关联起来。
+   */
+  connectionId?: string;
   /** Host 标识：用于 Host 指纹签名校验与 TOFU 固定（M8） */
   hostId?: string;
   sendSignal: (payload: RtcSignalPayload) => void;
@@ -127,33 +132,62 @@ export class WebPeerSession {
     void this.peer.getDiagnostics().then((diag) => {
       if (this.closed) return;
       const path = diag.path === 'turn' ? 'turn' : diag.path === 'direct' ? 'direct' : 'failed';
-      // 建连耗时来自生命周期状态机：Direct 与 TURN 的协商开销要能比较，
-      // 也是灰度判断「是否退化」的依据。
-      const negotiationMs = this.peer.getPeerState().negotiationMs;
+      // 建连耗时与 Peer 代数都来自生命周期状态机：Direct 与 TURN 的协商开销
+      // 要能比较，代数则用来把一次失败回溯到具体那一代连接。
+      const state = this.peer.getPeerState();
       this.reportStats({
         path,
+        ...(state.negotiationMs !== undefined ? { handshakeMs: state.negotiationMs } : {}),
         selectedLocalType: diag.selectedLocalType,
         selectedRemoteType: diag.selectedRemoteType,
         transportType: diag.transportType,
         ...(diag.rttMs !== undefined ? { rttMs: diag.rttMs } : {}),
         ...(diag.bytesSent !== undefined ? { bytesSent: diag.bytesSent } : {}),
         ...(diag.bytesReceived !== undefined ? { bytesReceived: diag.bytesReceived } : {}),
-        ...(negotiationMs !== undefined ? { handshakeMs: negotiationMs } : {}),
       });
     }).catch(() => {});
   }
 
+  /**
+   * 关联字段：从一条样本能回溯到具体连接。
+   *
+   * `sessionId` 由 Relay 按连接元数据覆盖，这里只带端侧才知道的两项——
+   * `connectionId`（一次 WS 连接，重连即换新）与 Peer 代数。
+   * 代数从 0 开始计数，`0` 是「第一代」而不是缺失值，必须原样带出。
+   */
+  private correlation(): Pick<RtcStatsPayload, 'connectionId' | 'sessionId' | 'peerGeneration'> {
+    const connectionId = this.options.connectionId;
+    return {
+      sessionId: this.options.sessionId,
+      peerGeneration: this.peer.getPeerState().peerGeneration,
+      ...(connectionId ? { connectionId } : {}),
+    };
+  }
+
+  /**
+   * 上报一条样本。
+   *
+   * 关联字段在这里统一补齐而不是由各调用点自己拼：新增调用点时忘带
+   * `connectionId`/`sessionId`，样本就再也回溯不到具体连接，而这种遗漏
+   * 在正常路径上完全看不出来。
+   */
   private reportStats(payload: Omit<RtcStatsPayload, 'version' | 'role'>): void {
     if (this.closed || !this.options.reportStats) return;
+    const merged: Omit<RtcStatsPayload, 'version' | 'role'> = {
+      ...this.correlation(),
+      ...payload,
+    };
     const key = [
-      payload.path,
-      payload.selectedLocalType ?? '',
-      payload.selectedRemoteType ?? '',
-      payload.handshakeMs ?? '',
+      merged.path,
+      merged.selectedLocalType ?? '',
+      merged.selectedRemoteType ?? '',
+      merged.handshakeMs ?? '',
+      merged.peerGeneration ?? '',
+      merged.connectionId ?? '',
     ].join(':');
     if (key === this.lastReportKey) return;
     this.lastReportKey = key;
-    this.options.reportStats(payload);
+    this.options.reportStats(merged);
   }
 
   handleSignal(payload: RtcSignalPayload): void {

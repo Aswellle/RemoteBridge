@@ -35,6 +35,12 @@ export class RelayClient {
   private pendingPings = new Map<string, number>();
   private pingInterval: NodeJS.Timeout | null = null;
   private openListeners = new Set<() => void>();
+  /**
+   * 本次 WS 连接的标识，每次建连重新生成。
+   * 遥测样本带这个值，才能把「某次连接」与它的 Peer 生命周期关联起来；
+   * 重连后旧样本不会被误认为同一条连接。
+   */
+  private connectionId: string | null = null;
 
   constructor(config: RelayClientConfig) {
     this.config = config;
@@ -66,6 +72,7 @@ export class RelayClient {
         this.reconnectAttempts = 0;
         this.reconnectDelay = 1000;
         this.isConnecting = false;
+        this.connectionId = nanoid();
         this.config.onConnect?.();
         for (const listener of [...this.openListeners]) {
           try {
@@ -273,6 +280,11 @@ export class RelayClient {
   // ===== 检查连接状态 =====
   isConnected(): boolean {
     return this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  /** 当前 WS 连接的标识；未连接时为 null。重连会换成新值。 */
+  getConnectionId(): string | null {
+    return this.connectionId;
   }
 
   // ===== 发送缓冲区水位（文件隧道按此做背压，避免大文件把内存撑爆） =====

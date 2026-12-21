@@ -139,6 +139,34 @@ export function sanitizeTelemetryText(raw: unknown, maxLength = MAX_REASON_LENGT
 }
 
 /**
+ * 组装一条上报样本的关联字段。
+ *
+ * 两端都在上报 `RTC_STATS` 与本地遥测样本，关联字段的拼法必须一致，
+ * 否则同一个 ID 在一侧叫 `connectionId`、在另一侧被丢掉，回溯就断了。
+ * 空值一律不写入：可选字段带 `undefined` 会干扰按字段做等值筛选的查询。
+ */
+export function buildTelemetryCorrelation(input: {
+  connectionId?: string | null;
+  sessionId?: string | null;
+  transferId?: string | null;
+  attemptId?: string | null;
+  peerGeneration?: number | null;
+}): TelemetryCorrelation {
+  const out: TelemetryCorrelation = {};
+  const connectionId = sanitizeId(input.connectionId);
+  if (connectionId) out.connectionId = connectionId;
+  const sessionId = sanitizeId(input.sessionId);
+  if (sessionId) out.sessionId = sessionId;
+  const transferId = sanitizeId(input.transferId);
+  if (transferId) out.transferId = transferId;
+  const attemptId = sanitizeId(input.attemptId);
+  if (attemptId) out.attemptId = attemptId;
+  const peerGeneration = sanitizeMetric(input.peerGeneration);
+  if (peerGeneration !== undefined) out.peerGeneration = peerGeneration;
+  return out;
+}
+
+/**
  * 把任意输入规整成一条可安全存储/上报的遥测样本。
  * 非白名单字段会被丢弃；非法值被忽略而不是抛错（遥测不得影响主流程）。
  */
@@ -151,17 +179,15 @@ export function scrubTelemetrySample(input: unknown): TelemetrySample {
   }
 
   if (isPlainRecord(input.correlation)) {
-    const c: TelemetryCorrelation = {};
-    const connectionId = sanitizeId(input.correlation.connectionId);
-    if (connectionId) c.connectionId = connectionId;
-    const sessionId = sanitizeId(input.correlation.sessionId);
-    if (sessionId) c.sessionId = sessionId;
-    const transferId = sanitizeId(input.correlation.transferId);
-    if (transferId) c.transferId = transferId;
-    const attemptId = sanitizeId(input.correlation.attemptId);
-    if (attemptId) c.attemptId = attemptId;
-    const generation = sanitizeMetric(input.correlation.peerGeneration);
-    if (generation !== undefined) c.peerGeneration = generation;
+    // 与上报侧的组装共用一套规则：两侧对 ID 的接受/丢弃必须一致，
+    // 否则一个 ID 在发送时还在、落到样本里却没了。
+    const c = buildTelemetryCorrelation({
+      connectionId: input.correlation.connectionId as string | undefined,
+      sessionId: input.correlation.sessionId as string | undefined,
+      transferId: input.correlation.transferId as string | undefined,
+      attemptId: input.correlation.attemptId as string | undefined,
+      peerGeneration: input.correlation.peerGeneration as number | undefined,
+    });
     if (Object.keys(c).length > 0) out.correlation = c;
   }
 

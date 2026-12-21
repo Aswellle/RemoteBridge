@@ -134,27 +134,37 @@ async function initializePeerManager(generation: number): Promise<void> {
         const timer = setTimeout(() => {
           const diag = current.getDiagnostics(sessionId);
           if (!diag) return;
-          // 建连耗时与路径一起上报：Direct 与 TURN 的协商开销要能比较
-          const negotiationMs = current.getPeerState(sessionId)?.negotiationMs;
+          const state = current.getPeerState(sessionId);
+          // 建连耗时、Peer 代数与连接标识一起上报：Direct 与 TURN 的协商开销
+          // 要能比较，关联字段则让一条样本能回溯到具体连接与那一代 Peer。
+          const connectionId = client.getConnectionId() ?? undefined;
+          // 代数从 0 开始计数：`0` 是有效值，不能用真值判断把它当缺失值丢掉。
+          const correlation = {
+            sessionId,
+            ...(connectionId ? { connectionId } : {}),
+            ...(state ? { peerGeneration: state.peerGeneration } : {}),
+          };
+          const path = diag.path === 'turn' ? 'turn' : diag.path === 'direct' ? 'direct' : 'failed';
           recordDesktopTelemetry({
-            path: diag.path === 'turn' ? 'turn' : diag.path === 'direct' ? 'direct' : 'failed',
-            correlation: { sessionId },
+            path,
+            correlation,
             ...(diag.rttMs !== undefined ? { rttMs: diag.rttMs } : {}),
-            ...(negotiationMs !== undefined ? { handshakeMs: negotiationMs } : {}),
+            ...(state?.negotiationMs !== undefined ? { handshakeMs: state.negotiationMs } : {}),
           });
           client.send({
             type: WSMessageType.RTC_STATS,
             payload: {
               version: 1,
-              path: diag.path === 'turn' ? 'turn' : diag.path === 'direct' ? 'direct' : 'failed',
+              path,
               role: 'host',
+              ...correlation,
               selectedLocalType: diag.selectedLocalType,
               selectedRemoteType: diag.selectedRemoteType,
               transportType: diag.transportType,
               ...(diag.rttMs !== undefined ? { rttMs: diag.rttMs } : {}),
               ...(diag.bytesSent !== undefined ? { bytesSent: diag.bytesSent } : {}),
               ...(diag.bytesReceived !== undefined ? { bytesReceived: diag.bytesReceived } : {}),
-              ...(negotiationMs !== undefined ? { handshakeMs: negotiationMs } : {}),
+              ...(state?.negotiationMs !== undefined ? { handshakeMs: state.negotiationMs } : {}),
             },
             sessionId,
           });

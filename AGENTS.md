@@ -128,6 +128,10 @@ Message outbox (phase 6): `MSG_TEXT` is persisted before it is relayed. `apps/se
   file-utils.ts           file-category + size helpers
   ui-fonts.ts             shared font constants
   security-log-ui.ts      security log UI formatting helpers
+  telemetry.ts            scrubbed TelemetrySample/TelemetryCorrelation + buildTelemetryCorrelation
+                          (shared by both reporters and scrubTelemetrySample) + isTelemetryEnabled + sampler
+  peer-state.ts           PeerLifecycle state machine + PeerSessionSnapshot shared by both PeerManagers
+  file-signature.ts       magic-byte table + checkExtensionContent / looksLikePdf
   protocol/               V2: runtime WS-message validators (schemas.ts) + typed errors (errors.ts) + range validation
   transfer/               V2: TransferRecord model, ITransferManager interface, BaseTransferManager;
                           transport/transport.ts: TransferTransport contract + BaseTransferTransport;
