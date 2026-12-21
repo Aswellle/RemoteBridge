@@ -7,6 +7,7 @@ import {
   getOutboxEntry,
   listOutboxEntries,
   listPendingOutboxEntries,
+  listUndeliveredOutboxEntries,
   nextRetryDelayMs,
   noteSendAttempt,
   outboxSizeForTests,
@@ -66,6 +67,22 @@ describe('message outbox', () => {
     putOutboxEntry(entry({ id: 'accepted', state: 'accepted' }));
     putOutboxEntry(entry({ id: 'exhausted', attempts: MAX_SEND_ATTEMPTS }));
     expect(listPendingOutboxEntries('s1').map((e) => e.id)).toEqual(['queued']);
+  });
+
+  it('lists accepted entries for redelivery but not delivered ones', () => {
+    // accepted 只代表 Relay 落库，Host 离线时投递会失败，仍需补投
+    putOutboxEntry(entry({ id: 'queued' }));
+    putOutboxEntry(entry({ id: 'accepted', state: 'accepted' }));
+    putOutboxEntry(entry({ id: 'delivered', state: 'delivered' }));
+    putOutboxEntry(entry({ id: 'exhausted', state: 'accepted', attempts: MAX_SEND_ATTEMPTS }));
+    expect(listUndeliveredOutboxEntries('s1').map((e) => e.id)).toEqual(['queued', 'accepted']);
+  });
+
+  it('keeps the accepted state when a redelivery attempt is counted', () => {
+    // 补投不能把状态降级成 queued：UI 会从「已保存」倒回「待发送」
+    putOutboxEntry(entry({ id: 'm1', state: 'accepted' }));
+    expect(noteSendAttempt('m1')).toBe(true);
+    expect(getOutboxEntry('m1')).toMatchObject({ state: 'accepted', attempts: 1 });
   });
 
   it('drops entries past the TTL', () => {

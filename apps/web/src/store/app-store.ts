@@ -49,6 +49,7 @@ import {
 import {
   getOutboxEntry,
   listPendingOutboxEntries,
+  listUndeliveredOutboxEntries,
   noteSendAttempt,
   putOutboxEntry,
   updateOutboxEntry,
@@ -240,6 +241,13 @@ export interface AppState {
   sendMessage: (content: string) => void;
   /** 重连后重发仍为 queued 的消息；返回重发条数 */
   flushMessageOutbox: () => number;
+  /**
+   * Host 重新上线后补投「Relay 已落库但没送到 Host」的消息。
+   *
+   * Host 离线时 Relay 仍会回 `MSG_ACCEPTED`，消息随即因房间为空投递失败，
+   * 只在发送端留下一条 `PEER_OFFLINE`。返回补投条数。
+   */
+  redeliverMessageOutbox: () => number;
   /** 回写消息投递状态 */
   updateMessageDelivery: (messageId: string, state: MessageDeliveryState, seq?: number) => void;
   /** 向 Relay 上报已本地持久化的消息 */
@@ -881,6 +889,35 @@ export const useAppStore = create<AppState>((set, get) => ({
         get().updateMessageDelivery(entry.id, 'failed');
         continue;
       }
+      wsInstance.send(JSON.stringify({
+        id: entry.id,
+        type: WSMessageType.MSG_TEXT,
+        payload: {
+          content: entry.content,
+          idempotencyKey: entry.id,
+          clientTimestamp: entry.createdAt,
+        },
+        timestamp: entry.createdAt,
+        sessionId,
+      }));
+      sent++;
+    }
+    return sent;
+  },
+
+  redeliverMessageOutbox: () => {
+    const { wsInstance, sessionId } = get();
+    if (!sessionId) return 0;
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return 0;
+
+    let sent = 0;
+    for (const entry of listUndeliveredOutboxEntries(sessionId)) {
+      if (!noteSendAttempt(entry.id)) {
+        get().updateMessageDelivery(entry.id, 'failed');
+        continue;
+      }
+      // 与 flushMessageOutbox 用同一份载荷：幂等键不变，Relay 命中已有行，
+      // 只把落库过的消息重新投递一次
       wsInstance.send(JSON.stringify({
         id: entry.id,
         type: WSMessageType.MSG_TEXT,
