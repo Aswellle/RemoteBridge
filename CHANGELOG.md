@@ -63,6 +63,16 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 - **CSP 拦掉预览内容**：`connect-src` 缺少 `blob:`，文本/文档查看器读取自己创建的
   blob URL 时报 "Failed to fetch"；`media-src` 未声明而回落到 `default-src 'self'`，
   跨源代理地址交给 `<video>` 会被直接拒绝。两处均按实际使用场景补上允许来源。
+- **预览响应类别被协议层截断**：Host 的 `RESP_PREVIEW_READY` 回传
+  `getFileCategory()` 的全量取值，而协议类型与运行时校验器只承认
+  `image` / `text` / `pdf` / `unknown`。视频等类别整帧被 Relay 丢弃，代理预览只能
+  等到超时后返回 502。`category` 放宽为 `FileCategory`，校验表用 `satisfies` 锁定
+  全量取值，避免类型与校验器再次漂移。
+- **弹窗内文本预览不做窗口化**：模态框只有 `max-h-[90vh]`、高度由内容撑开，链路上的
+  `h-full` 百分比高度解析不出确定值，`TextViewer` 的滚动容器 `clientHeight` 退化成
+  内容高度（实测 448,023px，真实视口 458px），窗口化算出的区间覆盖整个文件。二十万行
+  文本整份进 DOM，渲染进程失去响应、标签页崩溃。内容区与查看器容器改用
+  `flex-1 + min-h-0`，不再依赖百分比高度。
 
 ### Changed
 
@@ -78,6 +88,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   用 `page.route`/`page.routeWebSocket` 接管 Relay，覆盖消息投递三段状态、对端
   送达确认、滚动粘性、下载暂存面板、移动端抽屉的 Escape 关闭与焦点返还、区间
   流式预览、视频进度/音量条的键盘操作，以及文本窗口化。
+- **弹窗预览按类别分流**：视频、表格、文档只在独立预览页渲染，弹窗内改为给出
+  「在新标签页打开」与「下载文件」两个入口，不再是一片空白。分流规则集中在
+  `lib/preview-render-mode.ts`，内联类别（图片、文本）与整页类别互斥且覆盖全部
+  可预览类别；PDF 保持原有的自动新标签页打开。
 - **Web 预览改为区间流式**：视频与 PDF 预览先探测代理是否透传 `Range`，支持时
   把代理 URL 直接交给浏览器原生控件按需拉取，不再把整份文件读进内存；不支持
   （Host 离线、令牌过期、代理返回完整响应）时退回原有完整下载路径。

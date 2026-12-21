@@ -170,6 +170,7 @@ Message outbox (phase 6): `MSG_TEXT` is persisted before it is relayed. `apps/se
   lib/download-manager.ts download state machine (sole RESP_DOWNLOAD_* consumer; P2P → Relay HTTP fallback)
   lib/download/           Source Router (P2P vs /proxy/resource, Range/If-Range) + streaming/Blob sinks
   lib/peer/               BrowserPeerManager, P2pTransferClient, WebPeerSession, DataChannel transport, ICE config
+  lib/preview-render-mode.ts  which categories render inline in the modal vs. need the /preview page
   lib/transfer-view.ts    transfer rows derived from app-store state (TransferCenter)
   lib/logger.ts           thin console wrapper
   lib/env.ts              environment variable validation
@@ -295,7 +296,12 @@ Playwright's `webServer` (no backend needed):
 - `e2e/preview-flows.spec.ts` — ranged streaming decision for video/PDF
   (`<video src>` points at the proxy, probe is `bytes=0-0`), whole-file fallback
   when the proxy ignores Range, keyboard operation of the video progress/volume
-  sliders, and `DocViewer` line windowing for a 200k-line file.
+  sliders, `DocViewer` line windowing for a 200k-line file on `/preview`, and
+  `TextViewer` windowing inside the dashboard modal. The modal case asserts the
+  scroller's `clientHeight` is the viewport height rather than the content
+  height — the modal is only `max-h`-constrained, so a percentage-height
+  (`h-full`) descendant resolves to the content height and windowing silently
+  renders the whole file.
 
 The flow specs stub the relay entirely with `page.route` + `page.routeWebSocket`
 (shared helpers in `e2e/support.ts`), so they drive state transitions
