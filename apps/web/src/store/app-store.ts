@@ -152,6 +152,14 @@ export interface AppState {
   // accessToken / refreshToken 已迁移至 httpOnly cookie（02a-S11），不再存于 JS 可访问的状态中
   wsInstance: WebSocket | null;
 
+  /**
+   * 在途上传的 uploadId 列表（`pendingUploads` 的响应式投影）。
+   *
+   * 只用于让恢复面板这类 UI 感知「这条上传已经被自动续传接管」，
+   * 不要把它当作上传状态的权威来源。
+   */
+  pendingUploadIds: string[];
+
   // 文件系统
   currentPath: string | null;
   dirEntries: FileEntry[];
@@ -287,13 +295,39 @@ interface PendingUpload {
 
 const pendingUploads = new Map<string, PendingUpload>();
 
+/**
+ * 把在途上传集合同步到 store。
+ *
+ * `pendingUploads` 是模块级 Map，React 看不见它的变化；而「刷新后自动续传」
+ * 发生在 `onopen` 的异步流程里，恢复面板若只在挂载时取一次快照，就会在
+ * 自动续传已经接管之后仍提示用户重新选择文件。store 上的 `pendingUploadIds`
+ * 是同一份数据的可见投影，变更入口统一走下面的 set/delete/clear。
+ */
+function syncPendingUploadIds(): void {
+  const ids = [...pendingUploads.keys()];
+  const previous = useAppStore.getState().pendingUploadIds;
+  if (previous.length === ids.length && previous.every((id, i) => id === ids[i])) return;
+  useAppStore.setState({ pendingUploadIds: ids });
+}
+
+function setPendingUpload(uploadId: string, pending: PendingUpload): void {
+  pendingUploads.set(uploadId, pending);
+  syncPendingUploadIds();
+}
+
+function deletePendingUpload(uploadId: string): boolean {
+  const removed = pendingUploads.delete(uploadId);
+  if (removed) syncPendingUploadIds();
+  return removed;
+}
+
 export function pendingUploadCountForTests(): number {
   return pendingUploads.size;
 }
 
 /** ACK/ERROR 到达后释放 File 引用与 ACK 跟踪器 */
 export function finishPendingUpload(uploadId: string): void {
-  pendingUploads.delete(uploadId);
+  deletePendingUpload(uploadId);
   removePersistedUpload(uploadId);
   void removeSourceHandle(uploadId);
   releaseUploadAckTracker(uploadId);
@@ -301,7 +335,7 @@ export function finishPendingUpload(uploadId: string): void {
 
 /** 用户取消后释放 File 引用（Host 侧暂停文件由 TTL 或重连后的取消清理） */
 export function cancelPendingUpload(uploadId: string): void {
-  pendingUploads.delete(uploadId);
+  deletePendingUpload(uploadId);
   removePersistedUpload(uploadId);
   void removeSourceHandle(uploadId);
   releaseUploadAckTracker(uploadId);
@@ -333,12 +367,13 @@ export function movePendingUploadToRetry(uploadId: string): void {
   const pending = pendingUploads.get(uploadId);
   removePersistedUpload(uploadId);
   if (!pending) return;
-  pendingUploads.delete(uploadId);
+  deletePendingUpload(uploadId);
   rememberRetryableUpload(uploadId, pending.file, pending.options);
 }
 
 export function clearPendingUploads(): void {
   pendingUploads.clear();
+  syncPendingUploadIds();
   clearPersistedUploads();
 }
 
@@ -678,6 +713,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   connectionStatus: 'disconnected',
   ...loadPersistedSession(),
   wsInstance: null,
+  pendingUploadIds: [],
   currentPath: null,
   dirEntries: [],
   allowedDirs: [],
@@ -925,7 +961,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       uploadStatus: 'uploading',
       uploadProgress: 0,
     });
-    pendingUploads.set(uploadId, {
+    setPendingUpload(uploadId, {
       file,
       options,
       started: false,
@@ -950,7 +986,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err: any) {
       if (err?.name === 'AbortError') {
         // 用户在传输中心取消：不发送 UPLOAD_START，也没有需要通知 Host 的临时文件
-        pendingUploads.delete(uploadId);
+        deletePendingUpload(uploadId);
         return;
       }
       const description = err instanceof FileTooLargeError
@@ -959,7 +995,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().updateFileMessage(uploadId, { uploadStatus: 'error', uploadError: description });
       showErrorToast('文件校验失败', description);
       if (err instanceof FileTooLargeError) {
-        pendingUploads.delete(uploadId);
+        deletePendingUpload(uploadId);
       } else {
         movePendingUploadToRetry(uploadId);
       }
@@ -976,7 +1012,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     const currentMessage = get().messages.find((m) => m.uploadId === uploadId);
     if (!currentMessage || currentMessage.uploadStatus !== 'uploading') {
-      pendingUploads.delete(uploadId);
+      deletePendingUpload(uploadId);
       return;
     }
 
@@ -1090,7 +1126,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!pending.started || pending.resuming) continue;
       const message = get().messages.find((m) => m.uploadId === uploadId);
       if (!message) {
-        pendingUploads.delete(uploadId);
+        deletePendingUpload(uploadId);
         continue;
       }
 
@@ -1133,7 +1169,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           // 等待响应期间用户可能已取消
           const current = get().messages.find((m) => m.uploadId === uploadId);
           if (!current || current.uploadStatus !== 'paused') {
-            pendingUploads.delete(uploadId);
+            deletePendingUpload(uploadId);
             return;
           }
 
@@ -1252,7 +1288,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     }
 
-    pendingUploads.set(uploadId, {
+    setPendingUpload(uploadId, {
       file,
       options: {
         ...(record.targetCategory ? { targetCategory: record.targetCategory } : {}),
