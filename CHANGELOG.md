@@ -88,6 +88,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   用 `page.route`/`page.routeWebSocket` 接管 Relay，覆盖消息投递三段状态、对端
   送达确认、滚动粘性、下载暂存面板、移动端抽屉的 Escape 关闭与焦点返还、区间
   流式预览、视频进度/音量条的键盘操作，以及文本窗口化。
+- **浏览器端 E2E 接入流水线**：新增 `test-e2e` 作业，每次推送都在 Linux runner
+  上安装 Chromium 并执行上述交互与 axe 用例，失败时上传 Playwright 报告与
+  追踪文件。截图基线按平台命名、仓库只提交了 win32 版本，因此该条用例打
+  `@visual-baseline` 标签在 CI 中排除，其余用例照常执行。
 - **弹窗预览按类别分流**：视频、表格、文档只在独立预览页渲染，弹窗内改为给出
   「在新标签页打开」与「下载文件」两个入口，不再是一片空白。分流规则集中在
   `lib/preview-render-mode.ts`，内联类别（图片、文本）与整页类别互斥且覆盖全部
