@@ -71,15 +71,47 @@ function readAll(): PersistedUpload[] {
 function writeAll(records: PersistedUpload[]): void {
   const storage = getStorage();
   if (!storage) return;
+  let changed = false;
   try {
-    if (records.length === 0) {
+    const next = records.length === 0 ? null : JSON.stringify(records);
+    // 只有内容真的变了才通知：loadPersistedUploads 会顺手回写一次（清理过期项），
+    // 无条件通知会让订阅方在「读取 → 回写 → 再读取」之间自激
+    changed = storage.getItem(STORAGE_KEY) !== next;
+    if (next === null) {
       storage.removeItem(STORAGE_KEY);
     } else {
-      storage.setItem(STORAGE_KEY, JSON.stringify(records));
+      storage.setItem(STORAGE_KEY, next);
     }
   } catch {
     // 配额/隐私模式失败不影响上传本身
+    return;
   }
+  // 通知订阅者：恢复面板据此重新读取，否则上传完成（记录被删）后
+  // 仍会按挂载时的快照渲染「等待恢复」
+  if (!changed) return;
+  revision += 1;
+  for (const listener of listeners) listener();
+}
+
+/**
+ * 记录集的变更版本号。
+ *
+ * sessionStorage 没有变更事件，而恢复面板需要感知「这条上传已经结束、
+ * 记录已被删除」。用 `useSyncExternalStore` 订阅这个版本号即可，
+ * 不必轮询，也不用把恢复逻辑塞进 React 状态。
+ */
+let revision = 0;
+const listeners = new Set<() => void>();
+
+export function getPersistedUploadsRevision(): number {
+  return revision;
+}
+
+export function subscribePersistedUploads(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 function pruneExpired(records: PersistedUpload[], now: number = Date.now()): PersistedUpload[] {

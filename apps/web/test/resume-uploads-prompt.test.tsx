@@ -24,6 +24,8 @@ const { store, resume } = vi.hoisted(() => {
 const persisted = vi.hoisted(() => ({
   loadPersistedUploads: vi.fn(),
   removePersistedUpload: vi.fn(),
+  revision: { value: 0 },
+  listeners: new Set<() => void>(),
 }));
 
 const handles = vi.hoisted(() => ({
@@ -44,6 +46,11 @@ vi.mock('@/store/app-store', () => {
 vi.mock('@/lib/upload-resume-store', () => ({
   loadPersistedUploads: persisted.loadPersistedUploads,
   removePersistedUpload: persisted.removePersistedUpload,
+  getPersistedUploadsRevision: () => persisted.revision.value,
+  subscribePersistedUploads: (listener: () => void) => {
+    persisted.listeners.add(listener);
+    return () => persisted.listeners.delete(listener);
+  },
 }));
 
 vi.mock('@/lib/upload/source-handle-store', () => ({
@@ -90,6 +97,8 @@ beforeEach(() => {
   toastError.mockReset();
   persisted.loadPersistedUploads.mockReturnValue([RECORD]);
   persisted.removePersistedUpload.mockReset();
+  persisted.revision.value = 0;
+  persisted.listeners.clear();
   handles.loadSourceHandle.mockResolvedValue(null);
   handles.removeSourceHandle.mockReset();
   handles.requestSourcePermission.mockReset();
@@ -169,6 +178,23 @@ describe('ResumeUploadsPrompt', () => {
     // 此时面板不该再提示用户手动选择文件。
     store.pendingUploadIds = ['up-1'];
     render();
+    await settle();
+
+    expect(container.textContent).not.toContain('等待恢复');
+  });
+
+  it('disappears when the persisted record is removed elsewhere', async () => {
+    // 上传完成后 removePersistedUpload 会删掉记录；面板若只按挂载时的快照渲染，
+    // 就会在文件已经送达后仍然提示「等待恢复」。
+    render();
+    await settle();
+    expect(container.textContent).toContain('等待恢复');
+
+    persisted.loadPersistedUploads.mockReturnValue([]);
+    flushSync(() => {
+      persisted.revision.value += 1;
+      for (const listener of persisted.listeners) listener();
+    });
     await settle();
 
     expect(container.textContent).not.toContain('等待恢复');

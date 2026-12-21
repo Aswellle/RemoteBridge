@@ -1,12 +1,14 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { formatFileSize } from '@remotebridge/shared';
 import { useAppStore } from '@/store/app-store';
 import {
+  getPersistedUploadsRevision,
   loadPersistedUploads,
   removePersistedUpload,
+  subscribePersistedUploads,
   type PersistedUpload,
 } from '@/lib/upload-resume-store';
 import {
@@ -28,24 +30,29 @@ import { RotateCcw, Upload, X, FileKey } from 'lucide-react';
 export function ResumeUploadsPrompt() {
   const sessionId = useAppStore((state) => state.sessionId);
   const pendingUploadIds = useAppStore((state) => state.pendingUploadIds);
-  const [persisted, setPersisted] = useState<PersistedUpload[]>([]);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
   const [handles, setHandles] = useState<Map<string, SourceHandleRecord>>(new Map());
   const [busy, setBusy] = useState<string | null>(null);
 
+  // sessionStorage 没有变更事件：用模块内的版本号订阅记录集的变化。
+  // 上传完成会删除记录，面板必须跟着收缩，不能停在挂载时的快照上。
+  const revision = useSyncExternalStore(
+    subscribePersistedUploads,
+    getPersistedUploadsRevision,
+    getPersistedUploadsRevision,
+  );
+  const persisted = useMemo(() => {
+    if (!sessionId) return [];
+    // revision 只在记录集变化时递增，读进依赖数组是为了让这份快照跟着失效
+    void revision;
+    return loadPersistedUploads(sessionId);
+  }, [sessionId, revision]);
+
   useEffect(() => {
-    if (!sessionId) {
-      setPersisted([]);
-      setDismissed(new Set());
-      setHandles(new Map());
-      return;
-    }
     let cancelled = false;
-    const stored = loadPersistedUploads(sessionId);
-    setPersisted(stored);
     void (async () => {
       const found = new Map<string, SourceHandleRecord>();
-      for (const record of stored) {
+      for (const record of persisted) {
         const handle = await loadSourceHandle(record.uploadId);
         if (handle) found.set(record.uploadId, handle);
       }
@@ -54,7 +61,7 @@ export function ResumeUploadsPrompt() {
     return () => {
       cancelled = true;
     };
-  }, [sessionId]);
+  }, [persisted]);
 
   // 在途集合是响应式的：自动续传接管后（onopen 的 restoreUploadSources）这条
   // 记录要从面板里消失，否则用户会看到「等待恢复」却什么都不用做。
