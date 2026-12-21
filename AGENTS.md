@@ -273,7 +273,7 @@ pnpm --filter @remotebridge/<pkg> test:watch
 Coverage gates: **shared** (v8: statements 80, branches 75, functions 85, lines 80), **desktop** (62/52/52/64) and **web** (44/38/42/45) are enforced by their vitest configs, and CI runs coverage for all three (shared via `vitest run --coverage`). Vitest 5 uses AST-aware V8 remapping, so these thresholds are calibrated to the post-v4 measurement; `coverage.include` is intentionally omitted so only files imported by tests count. **server** has no coverage gate because its suite spawns the relay in a child process, so vitest cannot attribute the served routes/handler to the test process; the file-tunnel, registries, pending requests and utilities are unit-tested directly.
 
 |server|e2e, relay-roundtrip, session-flows (incl. If-Range 200/206), message-outbox-ws, health (incl. cluster block), rate-limit, auth-cookie, startup-secrets, security-logs, messages-auth, host-token-refresh, pin-race, pin-hmac-bench, cors-whitelist, clientid-validation, proxy-ratelimit, session-lifetime, file-tunnel-lifecycle, file-tunnel-chaos, relay-upload-backpressure, soak-backpressure (opt-in), refresh-rotation, refresh-rotation-flow|298 (+1 skipped soak)|
-|web|useWebSocket (reconnect, revoke, backoff), api-interceptor, app-store-disconnect, download-manager, transfer-view, preview-stream, preview-threshold, use-file-stream (StrictMode retry), doc-viewer-windowing, file-browser-view, file-selection, upload-negotiation, upload-plan, file-hash, upload-retry, upload-resume-store, send-backpressure, share-file, doc-viewer-markdown, tailwind-merge, MessagesPage browser|375|
+|web|useWebSocket (reconnect, revoke, backoff), api-interceptor, app-store-disconnect, download-manager, transfer-view, preview-stream, preview-threshold, use-file-stream (StrictMode retry), doc-viewer-windowing, file-browser-view, file-selection, upload-negotiation, upload-plan, file-hash, upload-retry, upload-resume-store, send-backpressure, share-file, doc-viewer-markdown, tailwind-merge, MessagesPage browser|397|
 |desktop|file-server, handlers, path-guard, path-guard-v2, path-guard-symlink, upload-atomic, upload-streaming, upload-quota, upload-conflicts, upload-integrity, upload-resume, upload-restart-resume, range-validation, token-manager, file-tunnel, audit-log|162|
 |shared|security, file-tunnel-codec, file-utils, protocol-schemas (V2), range-validation (V2), transfer-manager, transfer-manager-property, sha256|232|
 
@@ -311,6 +311,11 @@ browser still fails them. Real relay+host chains are covered by `scripts/`.
 `playwright-report/` are gitignored. On machines where Playwright's bundled
 Chromium cannot be downloaded, set `E2E_CHANNEL=chrome` to run on system Chrome
 (baselines still assume the bundled build).
+
+CI runs these specs in the `test-e2e` job with `--grep-invert @visual-baseline`:
+the screenshot baselines are platform-suffixed and only the win32 set is
+committed, so Linux has nothing to compare against and that one case is excluded
+by tag. Everything else (interaction flows, axe) runs on every push.
 
 ### Backpressure soak (opt-in)
 
