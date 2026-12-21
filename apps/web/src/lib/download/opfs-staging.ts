@@ -67,7 +67,12 @@ export interface StagingHandle {
 
 /** 最小化的 OPFS/IndexedDB 接口，便于测试注入 */
 export interface StagingFileHandle {
-  createWritable(): Promise<StagingWritable>;
+  /**
+   * `keepExistingData` 必须显式传：默认值是 false，写入流一打开就把文件截断，
+   * 之后 seek 只是把长度撑到目标偏移，中间全变成零字节。续传时这会产出一个
+   * 长度正确、内容被清零的文件，而调用方只看字节数，完全看不出问题。
+   */
+  createWritable(options?: { keepExistingData?: boolean }): Promise<StagingWritable>;
   getFile(): Promise<{ size: number; stream(): ReadableStream<Uint8Array> }>;
 }
 
@@ -165,13 +170,26 @@ export async function openStaging(
   }
 
   const file = await env.root.getFileHandle(name, { create: true });
-  const writable = await file.createWritable();
+
+  // 记录里的字节数可能大于文件实际长度：写入流只在 close 时提交，标签页在
+  // 两个检查点之间退出时，元数据已经前进了、数据还在流里。以文件实际长度为
+  // 准，否则会从文件尾之后开始写，中间全部补零——字节数对得上、内容是坏的。
   if (resumeFrom > 0) {
-    await writable.seek(resumeFrom);
-  } else {
-    await writable.truncate(0);
-    await writable.seek(0);
+    const onDisk = (await file.getFile()).size;
+    if (onDisk < resumeFrom) {
+      logger.info('下载暂存短于记录，回退到已落盘长度', {
+        downloadId,
+        recorded: resumeFrom,
+        onDisk,
+      });
+      resumeFrom = onDisk;
+    }
   }
+
+  // 续传必须保留已落盘内容：`createWritable()` 默认截断文件，随后的 seek
+  // 只会把长度撑到 resumeFrom、中间填零，续传结果字节数对得上但内容是坏的。
+  let writable = await file.createWritable({ keepExistingData: resumeFrom > 0 });
+  await writable.seek(resumeFrom);
 
   let bytes = resumeFrom;
   const record: StagingRecord = {
@@ -211,6 +229,20 @@ export async function openStaging(
     await writable.close();
     closed = true;
   };
+
+  /**
+   * 把已写入的字节真正落盘，然后重新打开写入流继续追加。
+   *
+   * OPFS 的写入流只在 close 时才提交：不 close 的话，另开句柄读到的文件长度
+   * 仍是 0。检查点必须先落盘再写元数据——顺序反过来时，标签页在两次落盘之间
+   * 退出，记录会指向文件里还不存在的位置，续传就从文件尾之后开始写、中间补零。
+   */
+  const flushToDisk = async (): Promise<void> => {
+    if (closed) return;
+    await writable.close();
+    writable = await file.createWritable({ keepExistingData: true });
+    await writable.seek(bytes);
+  };
   const openStagedFile = async () => {
     const staged = await env.root.getFileHandle(name);
     return staged.getFile();
@@ -224,6 +256,9 @@ export async function openStaging(
       record.bytesWritten = bytes;
       record.updatedAt = now();
       if (bytes - persistedBytes >= STAGING_CHECKPOINT_BYTES || record.updatedAt - persistedAt >= STAGING_CHECKPOINT_MS) {
+        // 先落盘再写元数据：反过来会在两次落盘之间留下「记录已前进、文件还是
+        // 旧的」的窗口，标签页此时退出就会从文件尾之后续传。
+        await flushToDisk();
         await env.store.put(record);
         persistedBytes = bytes;
         persistedAt = record.updatedAt;
