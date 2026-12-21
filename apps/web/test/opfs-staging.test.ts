@@ -53,11 +53,14 @@ class FakeFileSystem implements StagingFileSystem {
     }
     const self = this;
     return {
-      async createWritable() {
+      async createWritable(options?: { keepExistingData?: boolean }) {
         const target = new FakeWritable();
-        // 从已提交内容继续（模拟重新打开同一文件）
-        const base = self.committed.get(name) ?? writable!.data;
-        target.data = new Uint8Array(base);
+        // 真实 OPFS 的默认行为是截断：只有 keepExistingData 才保留旧内容。
+        // 假实现必须照做，否则「续传把文件清零」这类缺陷在测试里看不出来。
+        if (options?.keepExistingData) {
+          const base = self.committed.get(name) ?? writable!.data;
+          target.data = new Uint8Array(base);
+        }
         return {
           write: (chunk) => target.write(chunk),
           close: async () => {

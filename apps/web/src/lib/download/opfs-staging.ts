@@ -67,7 +67,12 @@ export interface StagingHandle {
 
 /** 最小化的 OPFS/IndexedDB 接口，便于测试注入 */
 export interface StagingFileHandle {
-  createWritable(): Promise<StagingWritable>;
+  /**
+   * `keepExistingData` 必须显式传：默认值是 false，写入流一打开就把文件截断，
+   * 之后 seek 只是把长度撑到目标偏移，中间全变成零字节。续传时这会产出一个
+   * 长度正确、内容被清零的文件，而调用方只看字节数，完全看不出问题。
+   */
+  createWritable(options?: { keepExistingData?: boolean }): Promise<StagingWritable>;
   getFile(): Promise<{ size: number; stream(): ReadableStream<Uint8Array> }>;
 }
 
@@ -165,7 +170,9 @@ export async function openStaging(
   }
 
   const file = await env.root.getFileHandle(name, { create: true });
-  const writable = await file.createWritable();
+  // 续传必须保留已落盘内容：`createWritable()` 默认截断文件，随后的 seek
+  // 只会把长度撑到 resumeFrom、中间填零，续传结果字节数对得上但内容是坏的。
+  const writable = await file.createWritable({ keepExistingData: resumeFrom > 0 });
   if (resumeFrom > 0) {
     await writable.seek(resumeFrom);
   } else {
