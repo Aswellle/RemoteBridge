@@ -79,6 +79,10 @@ interface MockState {
   setDirEntries: ReturnType<typeof vi.fn>;
   setCurrentPath: ReturnType<typeof vi.fn>;
   listAllowed: ReturnType<typeof vi.fn>;
+  listDir: ReturnType<typeof vi.fn>;
+  /** HOST_ONLINE 的补拉条件要读它；缺了会让整条分支抛异常并被 onmessage 的 catch 吞掉 */
+  dirEntries: Array<{ name: string }>;
+  isLoadingDir: boolean;
   resumePendingUploads: ReturnType<typeof vi.fn>;
   messages: Array<{ id: string }>;
   restorePersistedDownloads: ReturnType<typeof vi.fn>;
@@ -105,6 +109,9 @@ function createMockStore(sessionId: string | null = 'test-session') {
     setDirEntries: vi.fn(),
     setCurrentPath: vi.fn(),
     listAllowed: vi.fn(),
+    listDir: vi.fn(),
+    dirEntries: [],
+    isLoadingDir: false,
     resumePendingUploads: vi.fn(),
     messages: [],
     restorePersistedDownloads: vi.fn(),
@@ -556,6 +563,42 @@ describe('WebSocketManager', () => {
 
       expect(store.state.setHostInfo).toHaveBeenCalledWith({ hostId: 'h1', name: 'Test Host', os: 'Windows', online: true });
       expect(store.state.resumePendingUploads).toHaveBeenCalled();
+    });
+
+    it('re-fetches the directory after the host comes back when the list is empty', async () => {
+      const { store, ws } = await openConnectedSocket();
+      store.state.currentPath = '/share';
+      store.state.dirEntries = [];
+      store.state.isLoadingDir = false;
+
+      dispatchMessage(ws, {
+        id: 'on2',
+        type: 'HOST_ONLINE',
+        payload: {},
+        timestamp: 1700000000000,
+        sessionId: 'test-session',
+      });
+
+      expect(store.state.listDir).toHaveBeenCalledWith('/share');
+    });
+
+    it('does not re-fetch the directory when it already has entries', async () => {
+      const { store, ws } = await openConnectedSocket();
+      store.state.currentPath = '/share';
+      // 已有数据：主机重连时再拉一次会让列表闪一下，也会白占一次请求
+      store.state.dirEntries = [{ name: 'a.txt' }];
+      store.state.isLoadingDir = false;
+
+      dispatchMessage(ws, {
+        id: 'on3',
+        type: 'HOST_ONLINE',
+        payload: {},
+        timestamp: 1700000000000,
+        sessionId: 'test-session',
+      });
+
+      expect(store.state.listDir).not.toHaveBeenCalled();
+      expect(store.state.listAllowed).not.toHaveBeenCalled();
     });
 
     it('refreshes the allowed-dirs list on HOST_DIRS_UPDATED when at root view', async () => {
