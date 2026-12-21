@@ -63,20 +63,19 @@ class FakeFileSystem implements StagingFileSystem {
         }
         return {
           write: (chunk) => target.write(chunk),
+          // 只有 close 才提交：真实 OPFS 的写入流在关闭前对其它句柄不可见
           close: async () => {
             target.closed = true;
             self.committed.set(name, target.data);
             self.files.set(name, target);
           },
           seek: (pos) => target.seek(pos),
-          truncate: async (size) => {
-            await target.truncate(size);
-            self.committed.set(name, target.data);
-          },
+          truncate: async (size) => { await target.truncate(size); },
         };
       },
       async getFile() {
-        const content = self.committed.get(name) ?? writable!.data;
+        // 未提交的写入流不可见：这里只读 committed，模拟「没 close 就没有数据」
+        const content = self.committed.get(name) ?? new Uint8Array(0);
         return {
           size: content.byteLength,
           stream: () => new ReadableStream<Uint8Array>({
@@ -138,6 +137,33 @@ describe('OPFS download staging', () => {
     await second.write(new Uint8Array([4, 5]));
     const chunks = await second.readAll();
     expect(Array.from(chunks[0])).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('falls back to the on-disk length when the record claims more than was committed', async () => {
+    // 写入流只在 close 时落盘：标签页在两次检查点之间退出时，元数据已经前进，
+    // 文件却还是旧长度。若直接按记录续传，就会从文件尾之后开始写、中间补零。
+    const e = env();
+    const first = await openStaging(e, 'dl-1', identity);
+    await first.write(new Uint8Array([1, 2, 3]));
+    // 不调用 readAll：模拟「元数据写了、数据还在流里」
+    await e.store.put({ ...(await e.store.get('dl-1'))!, bytesWritten: 5 });
+
+    const second = await openStaging(e, 'dl-1', identity);
+    expect(second.bytesWritten()).toBe(0);
+    await second.write(new Uint8Array([7, 8]));
+    const chunks = await second.readAll();
+    expect(Array.from(chunks[0])).toEqual([7, 8]);
+  });
+
+  it('commits bytes to disk at each checkpoint so a refresh resumes from real data', async () => {
+    // 检查点必须先落盘再写元数据；否则刷新后续传偏移指向文件里不存在的位置。
+    const e = env();
+    const first = await openStaging(e, 'dl-1', identity);
+    const chunk = new Uint8Array(4 * 1024 * 1024).fill(5);
+    await first.write(chunk);
+    // 跨过检查点阈值后，不 close 也应该已经落盘
+    const onDisk = (await e.root.getFileHandle(stagingFileName('dl-1'))).getFile();
+    expect((await onDisk).size).toBe(chunk.byteLength);
   });
 
   it('discards stale data when the ETag changes', async () => {
