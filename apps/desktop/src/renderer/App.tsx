@@ -241,11 +241,23 @@ export default function App() {
   const [lrStatus, setLrStatus] = useState<LocalRelayStatus>('stopped');
   const [showFirstLaunchModal, setShowFirstLaunchModal] = useState(false);
 
-  // 检测是否首次启动
+  // 检测是否首次启动：首启时若已经自动连上 Relay，就不再弹出「请先连接」引导
   useEffect(() => {
-    window.electronAPI.isFirstLaunch?.().then((isFirst: boolean) => {
-      if (isFirst) setShowFirstLaunchModal(true);
-    }).catch(() => {});
+    const firstLaunch = window.electronAPI.isFirstLaunch?.();
+    if (!firstLaunch) return;
+    Promise.all([
+      firstLaunch,
+      window.electronAPI.getRelayStatus?.().catch(() => null) ?? Promise.resolve(null),
+    ])
+      .then(([isFirst, relay]) => {
+        if (!isFirst) return;
+        if (relay?.connected) {
+          void window.electronAPI.markFirstLaunchDone?.().catch(() => {});
+          return;
+        }
+        setShowFirstLaunchModal(true);
+      })
+      .catch(() => {});
   }, []);
 
   // 轮询本地中继状态（每 5s），避免与 Settings 页的事件监听器冲突
