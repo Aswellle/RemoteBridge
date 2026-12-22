@@ -232,6 +232,12 @@ test.describe('desktop renderer (mock electronAPI) accessibility', () => {
       await expect(page.getByRole('heading', { name: section, exact: true })).toBeVisible();
       await expect(page.locator('main')).toHaveCount(1);
       await expectHeadingOutline(page, section);
+      if (section === '连接') {
+        const privacy = page.getByRole('button', { name: /隐私与 P2P 说明/ });
+        await expect(privacy).toBeVisible();
+        const decoration = await privacy.evaluate((el) => getComputedStyle(el).textDecorationLine);
+        expect(decoration).toContain('underline');
+      }
       await assertThemesClean(page, `设置-${section}`);
     }
 
