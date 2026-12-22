@@ -176,6 +176,9 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   输入框旁内联提示并通过 `aria-invalid`/`aria-describedby` 关联，提交失败时聚焦
   输入框；补充 `inputMode="text"`、`autoCapitalize="characters"`、
   `autoCorrect="off"` 与 `spellCheck={false}`。
+- **Web 连接页打开即自动聚焦连接码输入框**：输入框带 `autoFocus`，手机打开连接页
+  会主动弹出软键盘并压缩首屏，遮挡主机记录与安全说明。移除 `autoFocus`，初始加载
+  不再自动聚焦；用户点击输入框、点击「去输入连接码」或提交长度不足时仍会聚焦。
 
 ### Changed
 
