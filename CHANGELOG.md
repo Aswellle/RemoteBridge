@@ -323,6 +323,13 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 - **文件内容签名识别**：`packages/shared` 新增 `file-signature`，用 magic bytes
   识别 pdf/png/jpeg/gif/webp/mp4/webm，并提供 `looksLikePdf` 与
   `checkExtensionContent`。Host 与 Web 共用同一张规则表，新增格式只需加一行。
+- **Desktop AppShell 渐进拆分**：`App.tsx` 从 1675 行收敛为只负责导航、共享状态与
+  IPC 事件订阅的壳层。主机状态页提取到 `pages/HostStatus.tsx`（只读视图，可用性
+  推导与诊断区随之迁移）；共享目录页提取到 `pages/Directories.tsx`（目录状态与
+  增删改/别名/权限/清空操作随页面迁移，首次拉取期间显示骨架屏）；`Skeleton` 提升为
+  UI 原语，平台名与检查时刻格式化抽到 `renderer/format.ts`。连接状态、客户端加入、
+  新消息与更新状态的 IPC 监听仍由 `App` 唯一持有，页面切换不重复注册或提前移除；
+  拆分前后明暗主题页面截图一致（仅诊断区实时检查时刻不同）。
 
 ## [3.0.0] - 2026-12-02
 
