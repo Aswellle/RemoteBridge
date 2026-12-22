@@ -169,6 +169,13 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   语义。现在移除整行透明度，仅给右侧表单控件注入真实 `disabled`，行级提供
   `role="group"` + `aria-disabled` 并关联标题与说明；标题和描述保持正常可读配色。
   本地 Relay 设置的「随应用启动」行改用行级 `disabled` 传递禁用状态。
+- **Web 连接码输入未在状态层规范化**：输入框仅在显示层过滤非法字符，状态里可能保留
+  空格、连字符或非 ASCII 字符，导致「看起来 8 位却无法连接」；长度不足的错误也只以
+  toast 提示。现在 `onChange` 入口即过滤非字母数字、转大写并截断到 8 位，显示分组
+  仅用于排版；移除 `maxLength` 避免浏览器在过滤前按原始字符截断粘贴内容；错误改为
+  输入框旁内联提示并通过 `aria-invalid`/`aria-describedby` 关联，提交失败时聚焦
+  输入框；补充 `inputMode="text"`、`autoCapitalize="characters"`、
+  `autoCorrect="off"` 与 `spellCheck={false}`。
 
 ### Changed
 
