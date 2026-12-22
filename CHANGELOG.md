@@ -132,6 +132,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   Tab/Shift+Tab 在抽屉内动态查询可见可用控件并首尾循环，打开期间背景主内容区与
   汉堡按钮标记为 `inert`；关闭按钮补充「关闭导航菜单」名称；窗口放大到桌面断点时
   自动关闭抽屉，避免抽屉被隐藏后主内容仍不可交互。
+- **Web 文件列表 ARIA 结构错位**：外层 `role="list"` 把搜索/筛选工具栏、批量下载栏、
+  列头与分页一起包进列表语义，而文件行本身没有列表项语义。现在外层容器移除
+  `role="list"`，文件/目录条目改用原生 `<ul>/<li>`，列头标记为纯视觉内容
+  （`aria-hidden`），工具栏与分页位于列表之外。
 
 ### Changed
 
