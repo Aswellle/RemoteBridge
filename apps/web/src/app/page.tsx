@@ -1,11 +1,11 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
-import { Shield, Monitor, Loader2, Clock, ChevronRight, History } from 'lucide-react';
+import { Shield, Monitor, Loader2, Clock, ChevronRight, History, Copy, Check, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, HostHistoryEntry } from '@/store/app-store';
 import { initTheme } from '@/lib/theme';
@@ -19,6 +19,11 @@ export default function HomePage() {
   const [pin, setPin] = useState('');
   const [clientLabel, setClientLabel] = useState('我的设备');
   const [hostHistory, setHostHistory] = useState<HostHistoryEntry[]>([]);
+  const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const pinInputRef = useRef<HTMLInputElement>(null);
+  const hostButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -30,6 +35,9 @@ export default function HomePage() {
       const savedLabel = localStorage.getItem('clientLabel');
       if (savedLabel) setClientLabel(savedLabel);
     }
+    return () => {
+      if (copyResetTimerRef.current !== null) clearTimeout(copyResetTimerRef.current);
+    };
   }, []);
 
   // 被动回到连接页时说明原因
@@ -70,10 +78,42 @@ export default function HomePage() {
     if (raw.length <= 8) setPin(raw);
   };
 
-  const handleQuickConnect = (entry: HostHistoryEntry) => {
-    toast.info(`请在「${entry.name}」的 RemoteBridge 应用中生成新连接码`, {
-      description: '连接码为一次性使用，每次连接需重新生成',
-    });
+  const selectedHost = hostHistory.find((entry) => entry.hostId === selectedHostId) ?? null;
+
+  const handleToggleHostHelp = (entry: HostHistoryEntry) => {
+    setCopiedUrl(false);
+    setSelectedHostId((prev) => (prev === entry.hostId ? null : entry.hostId));
+  };
+
+  const handleCloseHostHelp = (hostId: string) => {
+    setCopiedUrl(false);
+    setSelectedHostId(null);
+    hostButtonRefs.current.get(hostId)?.focus();
+  };
+
+  const handleCopyWebUrl = async () => {
+    if (typeof window === 'undefined') return;
+    // 只复制站点入口，不包含任何连接码、令牌或历史会话信息
+    const entryUrl = window.location.origin;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(entryUrl);
+      setCopiedUrl(true);
+      if (copyResetTimerRef.current !== null) clearTimeout(copyResetTimerRef.current);
+      copyResetTimerRef.current = setTimeout(() => {
+        copyResetTimerRef.current = null;
+        setCopiedUrl(false);
+      }, 2500);
+    } catch {
+      toast.error('复制失败', { description: '请手动复制浏览器地址栏中的网址' });
+    }
+  };
+
+  const handleFocusPinInput = () => {
+    const input = pinInputRef.current;
+    if (!input) return;
+    input.scrollIntoView?.({ block: 'center' });
+    input.focus();
   };
 
   const formatDate = (ts: number) =>
@@ -90,43 +130,114 @@ export default function HomePage() {
           <p className="text-xs text-muted-foreground mt-1">远程文件桥接系统</p>
         </div>
 
-        {/* 设备列表标题 */}
-        <div className="flex items-center gap-2 mb-4">
+        {/* 主机列表标题 */}
+        <div className="flex items-center gap-2 mb-1">
           <History className="w-4 h-4 text-muted-foreground" />
-          <span className="text-sm font-medium text-muted-foreground">最近连接的设备</span>
+          <h2 id="recent-hosts-heading" className="text-sm font-medium text-muted-foreground">最近使用的主机</h2>
         </div>
+        <p className="text-xs text-muted-foreground/70 mb-3">连接码一次性使用，点击主机查看重新连接步骤</p>
 
-        {/* 设备卡片列表 */}
+        {/* 最近使用的主机卡片 */}
         {hostHistory.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center py-8">
             <Monitor className="w-10 h-10 text-muted-foreground/30 mb-3" />
-            <p className="text-sm text-muted-foreground">暂无连接记录</p>
-            <p className="text-xs text-muted-foreground/70 mt-1">首次连接后记录将显示在此处</p>
+            <p className="text-sm text-muted-foreground">暂无主机记录</p>
+            <p className="text-xs text-muted-foreground/70 mt-1">首次连接后主机将显示在此处</p>
           </div>
         ) : (
-          <div className="space-y-2 flex-1 overflow-y-auto">
-            {hostHistory.map((entry) => (
-              <motion.button
-                key={entry.hostId}
-                onClick={() => handleQuickConnect(entry)}
-                className="w-full flex items-center gap-3 p-3 bg-background/60 hover:bg-secondary/80 border border-border/50 hover:border-primary/40 rounded-xl transition-colors group text-left"
-                whileHover={{ x: 2 }}
-                transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+          <div className="flex-1 overflow-y-auto space-y-2">
+            <div className="space-y-2" aria-labelledby="recent-hosts-heading">
+              {hostHistory.map((entry) => {
+                const isSelected = selectedHost?.hostId === entry.hostId;
+                return (
+                  <button
+                    key={entry.hostId}
+                    ref={(el) => {
+                      if (el) hostButtonRefs.current.set(entry.hostId, el);
+                    }}
+                    type="button"
+                    onClick={() => handleToggleHostHelp(entry)}
+                    aria-expanded={isSelected}
+                    aria-controls={isSelected ? 'recent-host-help' : undefined}
+                    className={`w-full flex items-center gap-3 p-3 border rounded-xl transition-colors group text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
+                      isSelected
+                        ? 'bg-secondary/80 border-primary/50'
+                        : 'bg-background/60 hover:bg-secondary/80 border-border/50 hover:border-primary/40'
+                    }`}
+                  >
+                    <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
+                      <Monitor className="w-4 h-4 text-primary" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-foreground truncate">{entry.name}</p>
+                      <p className="text-xs text-muted-foreground truncate">{entry.os || '未知系统'}</p>
+                      <p className="text-xs text-muted-foreground/60 mt-0.5 flex items-center gap-1">
+                        <Clock className="w-2.5 h-2.5" />
+                        {formatDate(entry.lastConnected)}
+                      </p>
+                    </div>
+                    <span className="sr-only">，查看重新连接步骤</span>
+                    <ChevronRight
+                      className={`w-4 h-4 text-muted-foreground/60 group-hover:text-primary shrink-0 transition-transform ${isSelected ? 'rotate-90 text-primary' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            {selectedHost && (
+              <div
+                id="recent-host-help"
+                role="region"
+                aria-label={`重新连接「${selectedHost.name}」的步骤`}
+                className="rounded-xl border border-border bg-background/80 p-3 text-xs"
               >
-                <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
-                  <Monitor className="w-4 h-4 text-primary" />
+                <div className="flex items-start justify-between gap-2">
+                  <p className="font-medium text-foreground">重新连接「{selectedHost.name}」</p>
+                  <button
+                    type="button"
+                    onClick={() => handleCloseHostHelp(selectedHost.hostId)}
+                    aria-label="收起重新连接步骤"
+                    className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-foreground truncate">{entry.name}</p>
-                  <p className="text-xs text-muted-foreground truncate">{entry.os || '未知系统'}</p>
-                  <p className="text-xs text-muted-foreground/60 mt-0.5 flex items-center gap-1">
-                    <Clock className="w-2.5 h-2.5" />
-                    {formatDate(entry.lastConnected)}
-                  </p>
+                <p className="mt-1.5 text-muted-foreground">
+                  连接码为一次性使用，浏览器不会保存旧连接码，需要重新授权：
+                </p>
+                <ol className="mt-2 list-decimal space-y-1 pl-4 text-muted-foreground">
+                  <li>打开「{selectedHost.name}」上的 RemoteBridge 桌面端</li>
+                  <li>在桌面端点击「生成连接码」，获取新的 8 位连接码</li>
+                  <li>回到本页输入连接码并点击「连接」</li>
+                </ol>
+                <div className="mt-3 flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyWebUrl()}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-border bg-card text-foreground hover:bg-secondary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {copiedUrl ? (
+                      <Check className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    {copiedUrl ? '已复制 Web 入口地址' : '复制 Web 入口地址'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleFocusPinInput}
+                    className="w-full px-3 py-2 rounded-lg bg-primary text-white font-medium hover:bg-primary/90 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    去输入连接码
+                  </button>
                 </div>
-                <ChevronRight className="w-4 h-4 text-muted-foreground/40 group-hover:text-primary shrink-0 transition-colors" />
-              </motion.button>
-            ))}
+                <p role="status" aria-live="polite" className="mt-2 text-muted-foreground">
+                  {copiedUrl ? '已复制当前站点入口地址，不包含任何凭证' : ''}
+                </p>
+              </div>
+            )}
           </div>
         )}
 
@@ -170,6 +281,7 @@ export default function HomePage() {
                 <label htmlFor="pin-input" className="block text-sm font-medium text-foreground mb-2">连接码</label>
                 <input
                   id="pin-input"
+                  ref={pinInputRef}
                   type="text"
                   value={formatPin(pin)}
                   onChange={handlePinChange}
