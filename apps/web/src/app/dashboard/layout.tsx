@@ -255,6 +255,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   return (
     <div className="flex h-dvh bg-background text-foreground overflow-hidden">
+      {/* 键盘用户首选跳转链接：侧栏有 5+ 个可聚焦项，跳过它直接到主内容 */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-white focus:shadow-lg"
+      >
+        跳到主要内容
+      </a>
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex w-64 bg-card border-r border-border flex-col shrink-0">
         <SidebarContent
@@ -325,7 +332,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </AnimatePresence>
 
       {/* 主内容区 */}
-      <main className="flex-1 min-w-0 overflow-auto pt-14 lg:pt-0" inert={sidebarOpen}>
+      <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 overflow-auto pt-14 lg:pt-0 focus:outline-hidden" inert={sidebarOpen}>
         <ResumeUploadsPrompt />
         {children}
       </main>

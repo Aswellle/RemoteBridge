@@ -133,9 +133,18 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen flex bg-linear-to-br/srgb from-background to-[hsl(var(--secondary)/0.4)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-white focus:shadow-lg"
+      >
+        跳到主要内容
+      </a>
 
       {/* ===== 左侧：设备历史面板 ===== */}
-      <div className="hidden lg:flex w-72 xl:w-80 shrink-0 border-r border-border/50 bg-card/60 flex-col p-6">
+      <aside
+        aria-labelledby="recent-hosts-heading"
+        className="hidden lg:flex w-72 xl:w-80 shrink-0 border-r border-border/50 bg-card/60 flex-col p-6"
+      >
         {/* 品牌标识 */}
         <div className="mb-8">
           <p className="text-xl font-bold text-primary font-system">RemoteBridge</p>
@@ -260,10 +269,14 @@ export default function HomePage() {
             安全连接 · 端到端加密 · 无需开放端口
           </p>
         </div>
-      </div>
+      </aside>
 
       {/* ===== 右侧：连接表单 ===== */}
-      <div className="flex-1 flex items-center justify-center px-12 py-8">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 min-w-0 flex items-center justify-center px-12 py-8 focus:outline-hidden"
+      >
         <div className="w-full max-w-2xl">
           {/* 移动端品牌标识 — 侧边栏隐藏时显示 */}
           <div className="lg:hidden text-center mb-6">
@@ -346,7 +359,7 @@ export default function HomePage() {
             </p>
           </motion.div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }
