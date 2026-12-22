@@ -264,4 +264,86 @@ describe('HomePage 最近使用的主机', () => {
     expect(localStorage.getItem('host-history')).toBe(JSON.stringify(HISTORY));
     expect(localStorage.getItem('clientLabel')).toBe('我的设备');
   });
+
+  async function setInputValue(input: HTMLInputElement, value: string): Promise<void> {
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      valueSetter.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
+  it('连接码在输入时即规范化：过滤空格、连字符、非 ASCII 字符，转大写并截断到 8 位', async () => {
+    const container = await renderPage();
+    const input = container.querySelector<HTMLInputElement>('#pin-input')!;
+    expect(input.getAttribute('inputmode')).toBe('text');
+    expect(input.getAttribute('autocapitalize')).toBe('characters');
+    expect(input.getAttribute('autocorrect')).toBe('off');
+    expect(input.getAttribute('spellcheck')).toBe('false');
+    // 不设置 maxLength：避免浏览器在过滤前按原始字符数截断粘贴内容
+    expect(input.hasAttribute('maxlength')).toBe(false);
+
+    await setInputValue(input, ' ab cd-ef gh 中文123');
+    expect(input.value).toBe('ABCD-EFGH');
+    await setInputValue(input, 'abcd-efgh-jk');
+    expect(input.value).toBe('ABCD-EFGH');
+    await setInputValue(input, 'a1 中-b2');
+    expect(input.value).toBe('A1B2');
+
+    await act(async () => {
+      container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(mocks.connect).not.toHaveBeenCalled();
+
+    await setInputValue(input, 'wxyz 9876!@#');
+    expect(input.value).toBe('WXYZ-9876');
+    await act(async () => {
+      container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(mocks.connect).toHaveBeenCalledWith('WXYZ9876', '我的设备');
+  });
+
+  it('长度不足时在输入框附近显示错误并关联 aria-describedby，继续输入后清除', async () => {
+    const container = await renderPage();
+    const input = container.querySelector<HTMLInputElement>('#pin-input')!;
+    const form = container.querySelector('form')!;
+
+    expect(input.getAttribute('aria-describedby')).toBe('pin-hint');
+    expect(container.querySelector('#pin-hint')?.textContent).toContain('8 位字母+数字');
+
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    const error = container.querySelector('#pin-error');
+    expect(error?.textContent).toBe('请输入 8 位连接码');
+    expect(error?.getAttribute('role')).toBe('alert');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.getAttribute('aria-describedby')).toBe('pin-hint pin-error');
+    expect(input.className).toContain('border-destructive');
+    expect(document.activeElement).toBe(input);
+    expect(mocks.connect).not.toHaveBeenCalled();
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(container.querySelector<HTMLButtonElement>('form button[type="submit"]')!.disabled).toBe(true);
+
+    await setInputValue(input, 'ab');
+    expect(input.value).toBe('AB');
+    expect(container.querySelector('#pin-error')).toBeNull();
+    expect(input.hasAttribute('aria-invalid')).toBe(false);
+    expect(input.getAttribute('aria-describedby')).toBe('pin-hint');
+    expect(input.className).not.toContain('border-destructive');
+
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('#pin-error')).not.toBeNull();
+
+    await setInputValue(input, 'abcd1234');
+    expect(input.value).toBe('ABCD-1234');
+    expect(container.querySelector('#pin-error')).toBeNull();
+    expect(container.querySelector<HTMLButtonElement>('form button[type="submit"]')!.disabled).toBe(false);
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(mocks.connect).toHaveBeenCalledWith('ABCD1234', '我的设备');
+  });
 });
