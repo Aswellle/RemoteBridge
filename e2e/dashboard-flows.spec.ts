@@ -198,4 +198,90 @@ test.describe('navigation — 移动端抽屉', () => {
     await expect(page).toHaveURL(/\/dashboard\/settings$/);
     await expect(drawer).toBeHidden();
   });
+
+  test('Tab and Shift+Tab cycle inside the drawer while the page behind is inert', async ({ page }) => {
+    await seedSession(page);
+    await mockRest(page);
+    await mockWs(page);
+
+    await openMobileConnected(page, '/dashboard/messages');
+
+    const hamburger = page.getByRole('button', { name: '打开导航菜单' });
+    await hamburger.click();
+
+    const drawer = page.getByRole('dialog', { name: '导航菜单' });
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toBeFocused();
+
+    // 抽屉打开时背景（主内容区与汉堡按钮容器）不可聚焦、不可交互
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector('main')?.hasAttribute('inert') ?? false))
+      .toBe(true);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const trigger = document.querySelector('[aria-controls="mobile-nav-drawer"]');
+          return trigger?.parentElement?.hasAttribute('inert') ?? false;
+        }),
+      )
+      .toBe(true);
+    const backgroundFocusBlocked = await page.evaluate(() => {
+      const background = document.querySelector('main button, main a, main input') as HTMLElement | null;
+      if (!background) return true;
+      background.focus();
+      const drawerEl = document.getElementById('mobile-nav-drawer');
+      return !!drawerEl && !!document.activeElement && drawerEl.contains(document.activeElement);
+    });
+    expect(backgroundFocusBlocked).toBe(true);
+
+    const focusables = drawer.locator('a[href], button:not([disabled])');
+    const count = await focusables.count();
+    expect(count).toBeGreaterThan(1);
+    const closeButton = drawer.getByRole('button', { name: '关闭导航菜单' });
+    const lastFocusable = focusables.nth(count - 1);
+
+    // 焦点仍在抽屉容器上时按 Shift+Tab，应进入最后一项而不是遮罩后的页面
+    await page.keyboard.press('Shift+Tab');
+    await expect(lastFocusable).toBeFocused();
+
+    // 最后一项 Tab 回到首项（关闭按钮，读屏可读出名称）
+    await page.keyboard.press('Tab');
+    await expect(closeButton).toBeFocused();
+
+    // 首项 Shift+Tab 回到最后一项
+    await page.keyboard.press('Shift+Tab');
+    await expect(lastFocusable).toBeFocused();
+
+    // 从首项开始正向 Tab 完整一圈，焦点始终留在抽屉内并最终回到首项
+    await page.keyboard.press('Tab');
+    await expect(closeButton).toBeFocused();
+    for (let i = 0; i < count; i += 1) {
+      await page.keyboard.press('Tab');
+      const focusInsideDrawer = await page.evaluate(() => {
+        const drawerEl = document.getElementById('mobile-nav-drawer');
+        return !!drawerEl && !!document.activeElement && drawerEl.contains(document.activeElement);
+      });
+      expect(focusInsideDrawer).toBe(true);
+    }
+    await expect(closeButton).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await expect(hamburger).toBeFocused();
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector('main')?.hasAttribute('inert') ?? false))
+      .toBe(false);
+
+    // 打开抽屉后把窗口放大到桌面断点：抽屉自动关闭，主内容区恢复可交互
+    await hamburger.click();
+    await expect(drawer).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector('main')?.hasAttribute('inert') ?? false))
+      .toBe(true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(drawer).toBeHidden();
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector('main')?.hasAttribute('inert') ?? false))
+      .toBe(false);
+  });
 });
