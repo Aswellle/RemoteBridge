@@ -142,12 +142,15 @@ function NavButton({
   icon,
   label,
   badge,
+  badgeLabel,
 }: {
   active: boolean;
   onClick: () => void;
   icon: React.ReactNode;
   label: string;
   badge?: number;
+  /** 徽标的可访问说明（如「2 个在线」「3 条未读」），视觉徽标对读屏隐藏 */
+  badgeLabel?: string;
 }) {
   return (
     <button
@@ -166,9 +169,15 @@ function NavButton({
       <span className="mr-3 shrink-0">{icon}</span>
       <span className="text-sm font-medium">{label}</span>
       {badge !== undefined && badge > 0 && (
-        <span className="ml-auto bg-destructive text-white text-xs font-bold rounded-full min-w-5 px-1 h-5 flex items-center justify-center">
-          {badge > 99 ? '99+' : badge}
-        </span>
+        <>
+          <span
+            aria-hidden="true"
+            className="ml-auto bg-destructive text-white text-xs font-bold rounded-full min-w-5 px-1 h-5 flex items-center justify-center"
+          >
+            {badge > 99 ? '99+' : badge}
+          </span>
+          <span className="sr-only">{badgeLabel ?? `${badge} 条`}</span>
+        </>
       )}
     </button>
   );
@@ -205,8 +214,16 @@ export default function App() {
   const [generatedPin, setGeneratedPin] = useState('');
   const [directories, setDirectories] = useState<any[]>([]);
   const [clients, setClients] = useState<any[]>([]);
-  const [messages, setMessages] = useState<any[]>([]);
+  // 未读消息按发送方客户端累计；由 App 统一维护，导航徽标与消息中心共用同一份数据
+  const [unreadByClient, setUnreadByClient] = useState<Record<string, number>>({});
+  // 最近一条实时消息（带递增序号），转发给已挂载的消息中心，避免两处争抢 IPC 订阅
+  const [latestIncoming, setLatestIncoming] = useState<{ seq: number; data: any } | null>(null);
+  const incomingSeqRef = useRef(0);
+  const activeTabRef = useRef<'home' | 'dirs' | 'clients' | 'messages' | 'security' | 'settings'>('home');
+  // 消息中心当前正在查看的会话；查看中的会话收到消息不计未读
+  const activeMessageClientRef = useRef<string | null>(null);
   const [activeTab, setActiveTab] = useState<'home' | 'dirs' | 'clients' | 'messages' | 'security' | 'settings'>('home');
+  activeTabRef.current = activeTab;
   const [isLoading, setIsLoading] = useState(true);
   const [copiedPin, setCopiedPin] = useState(false);
   const [pinError, setPinError] = useState('');
@@ -346,7 +363,19 @@ export default function App() {
     });
 
     window.electronAPI.onNewMessage((data: any) => {
-      setMessages(prev => [...prev, data]);
+      incomingSeqRef.current += 1;
+      setLatestIncoming({ seq: incomingSeqRef.current, data });
+      // 只有带发送方标识的会话消息计未读；系统消息不进入任何会话未读
+      const senderId: string | undefined =
+        typeof data?.senderId === 'string' && data.senderId ? data.senderId : undefined;
+      if (!senderId) return;
+      const viewingConversation =
+        activeTabRef.current === 'messages' && activeMessageClientRef.current === senderId;
+      if (viewingConversation) return;
+      setUnreadByClient((prev) => ({
+        ...prev,
+        [senderId]: (prev[senderId] ?? 0) + 1,
+      }));
     });
 
     return () => {
@@ -431,7 +460,8 @@ export default function App() {
     setGeneratedPin('');
     setPinExpiresAt(null);
     setClients([]);
-    setMessages([]);
+    setUnreadByClient({});
+    setLatestIncoming(null);
   };
 
   // PIN 生成后滚动到展示区域完全可见
@@ -545,6 +575,14 @@ export default function App() {
   // 在线客户端与 Web 端版本：版本由客户端握手时上报，仅在线期间可知
   const onlineClients = clients.filter((c: any) => c.online);
   const onlineClientCount = onlineClients.length;
+  const unreadMessageCount = Object.values(unreadByClient).reduce((sum, count) => sum + count, 0);
+
+  const clearUnreadForClient = useCallback((clientId: string) => {
+    setUnreadByClient((prev) => (prev[clientId] ? { ...prev, [clientId]: 0 } : prev));
+  }, []);
+  const handleActiveMessageClientChange = useCallback((clientId: string | null) => {
+    activeMessageClientRef.current = clientId;
+  }, []);
   const webVersion: string | undefined = onlineClients.find((c: any) => c.version)?.version;
 
   return (
@@ -598,14 +636,16 @@ export default function App() {
                 onClick={() => setActiveTab('clients')}
                 icon={Icons.users}
                 label="已连接客户端"
-                badge={clients.length}
+                badge={onlineClientCount}
+                badgeLabel={`${onlineClientCount} 个在线`}
               />
               <NavButton
                 active={activeTab === 'messages'}
                 onClick={() => setActiveTab('messages')}
                 icon={Icons.chat}
                 label="消息中心"
-                badge={messages.length}
+                badge={unreadMessageCount}
+                badgeLabel={`${unreadMessageCount} 条未读`}
               />
               <NavButton
                 active={activeTab === 'security'}
@@ -1077,7 +1117,14 @@ export default function App() {
         {activeTab === 'clients' && <ClientsPage />}
 
         {/* === 消息页 === */}
-        {activeTab === 'messages' && <MessagesPage />}
+        {activeTab === 'messages' && (
+          <MessagesPage
+            unreadMap={unreadByClient}
+            onSelectClient={clearUnreadForClient}
+            onActiveClientChange={handleActiveMessageClientChange}
+            incomingMessage={latestIncoming}
+          />
+        )}
 
         {/* === 安全审计页 === */}
         {activeTab === 'security' && <SecurityLogs onConfigureRelay={() => setActiveTab('settings')} />}

@@ -49,12 +49,40 @@ interface ClientInfo {
   isTrusted: boolean;
 }
 
-export default function MessagesPage() {
+export interface IncomingMessageEvent {
+  seq: number;
+  data: any;
+}
+
+interface MessagesPageProps {
+  /** 由 App 统一维护的按客户端未读数；缺省时页面内部自行维护（独立渲染/测试） */
+  unreadMap?: Record<string, number>;
+  /** 选中或自动进入某会话时通知上层清除该客户端未读 */
+  onSelectClient?: (clientId: string) => void;
+  /** 当前正在查看的会话变化（null 表示未查看任何会话） */
+  onActiveClientChange?: (clientId: string | null) => void;
+  /** 由 App 转发的实时新消息；缺省时页面自行订阅 event:new-message */
+  incomingMessage?: IncomingMessageEvent | null;
+}
+
+export default function MessagesPage({
+  unreadMap: controlledUnreadMap,
+  onSelectClient,
+  onActiveClientChange,
+  incomingMessage,
+}: MessagesPageProps = {}) {
   const [messages, setMessages] = useState<MessageRecord[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [clients, setClients] = useState<ClientInfo[]>([]);
   const [selectedClient, setSelectedClient] = useState<string>('');
-  const [unreadMap, setUnreadMap] = useState<Record<string, number>>({});
+  const [localUnreadMap, setLocalUnreadMap] = useState<Record<string, number>>({});
+  const unreadMap = controlledUnreadMap ?? localUnreadMap;
+  const controlledUnread = controlledUnreadMap !== undefined;
+  const controlledIncoming = incomingMessage !== undefined;
+  const selectedClientRef = useRef(selectedClient);
+  selectedClientRef.current = selectedClient;
+  const onSelectClientRef = useRef(onSelectClient);
+  onSelectClientRef.current = onSelectClient;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   /** 用户是否停在底部附近：向上翻历史时新消息不应劫持滚动位置 */
   const pinnedToBottomRef = useRef(true);
@@ -68,6 +96,7 @@ export default function MessagesPage() {
 
   // 只展示当前在线的客户端（offline 历史会话不在消息中心主动呈现）
   const onlineClients = clients.filter((c) => c.online);
+  const unreadTotal = Object.values(unreadMap).reduce((a, b) => a + b, 0);
 
   const scrollToBottom = useCallback(() => {
     const container = scrollContainerRef.current;
@@ -108,15 +137,15 @@ export default function MessagesPage() {
         if (!alive) return;
         setClients(list);
         const firstOnline = list.find((c) => c.online);
-        if (!firstOnline) {
-          // 无在线客户端时清空选中，避免展示离线历史会话
-          setSelectedClient('');
-        } else {
-          setSelectedClient((prev) => {
-            // 保留已选且仍在线的客户端；否则切到第一个在线客户端
-            const prevStillOnline = prev && list.some((c) => c.clientId === prev && c.online);
-            return prevStillOnline ? prev : firstOnline.clientId;
-          });
+        const prev = selectedClientRef.current;
+        // 保留已选且仍在线的客户端；否则切到第一个在线客户端；无在线客户端时清空
+        const prevStillOnline = Boolean(prev) && list.some((c) => c.clientId === prev && c.online);
+        const next = prevStillOnline ? prev : (firstOnline?.clientId ?? '');
+        if (next !== prev) {
+          selectedClientRef.current = next;
+          setSelectedClient(next);
+          // 自动进入的会话同样视为已读
+          if (next) onSelectClientRef.current?.(next);
         }
       } catch (err) {
         console.error('加载客户端列表失败:', err);
@@ -173,35 +202,57 @@ export default function MessagesPage() {
     loadHistory();
   }, [selectedClient]);
 
-  // 监听新消息
-  useEffect(() => {
-    const handler = (data: any) => {
-      const newMsg: MessageRecord = {
-        id: data.id || `msg-${Date.now()}`,
-        sessionId: data.sessionId || '',
-        direction: 'client_to_host',
-        content: data.content || '',
-        type: toMessageType(data.type),
-        createdAt: data.timestamp || Date.now(),
-        senderId: data.senderId,
-        senderLabel: data.senderLabel,
-      };
-      setMessages((prev) => [...prev, newMsg]);
-
-      // 更新未读计数
-      if (data.senderId && data.senderId !== selectedClient) {
-        setUnreadMap((prev) => ({
-          ...prev,
-          [data.senderId]: (prev[data.senderId] || 0) + 1,
-        }));
-      }
+  const appendIncomingMessage = useCallback((data: any) => {
+    const newMsg: MessageRecord = {
+      id: data.id || `msg-${Date.now()}`,
+      sessionId: data.sessionId || '',
+      direction: 'client_to_host',
+      content: data.content || '',
+      type: toMessageType(data.type),
+      createdAt: data.timestamp || Date.now(),
+      senderId: data.senderId,
+      senderLabel: data.senderLabel,
     };
+    setMessages((prev) => [...prev, newMsg]);
 
+    // 上层统一维护未读时不在这里重复计数；否则按发送方累计
+    if (!controlledUnread && data.senderId && data.senderId !== selectedClient) {
+      setLocalUnreadMap((prev) => ({
+        ...prev,
+        [data.senderId]: (prev[data.senderId] || 0) + 1,
+      }));
+    }
+  }, [controlledUnread, selectedClient]);
+
+  // 监听新消息：由 App 托管时消费转发的 incomingMessage，避免覆盖 App 的 IPC 订阅
+  const initialIncomingSeqRef = useRef<number | null>(null);
+  if (initialIncomingSeqRef.current === null) {
+    initialIncomingSeqRef.current = incomingMessage?.seq ?? 0;
+  }
+  const lastIncomingSeqRef = useRef(initialIncomingSeqRef.current);
+  useEffect(() => {
+    if (!incomingMessage) return;
+    if (incomingMessage.seq <= lastIncomingSeqRef.current) return;
+    lastIncomingSeqRef.current = incomingMessage.seq;
+    appendIncomingMessage(incomingMessage.data);
+  }, [incomingMessage, appendIncomingMessage]);
+
+  useEffect(() => {
+    if (controlledIncoming) return;
+    const handler = (data: any) => appendIncomingMessage(data);
     window.electronAPI.onNewMessage(handler);
     return () => {
       window.electronAPI.removeAllListeners('event:new-message');
     };
-  }, [selectedClient]);
+  }, [controlledIncoming, appendIncomingMessage]);
+
+  // 上报当前正在查看的会话，供上层判断新消息是否计未读
+  useEffect(() => {
+    onActiveClientChange?.(selectedClient || null);
+    return () => {
+      onActiveClientChange?.(null);
+    };
+  }, [selectedClient, onActiveClientChange]);
 
   // 按 selectedClient 过滤消息，并按时间升序排列
   const filteredMessages = useMemo(() => {
@@ -278,7 +329,9 @@ export default function MessagesPage() {
   // 切换选中客户端时清除未读
   const handleSelectClient = (clientId: string) => {
     setSelectedClient(clientId);
-    setUnreadMap((prev) => ({ ...prev, [clientId]: 0 }));
+    selectedClientRef.current = clientId;
+    setLocalUnreadMap((prev) => (prev[clientId] ? { ...prev, [clientId]: 0 } : prev));
+    onSelectClient?.(clientId);
   };
 
   // 格式化时间：今天只显示时分，跨天补日期，跨年补年份
@@ -356,10 +409,8 @@ export default function MessagesPage() {
             </h2>
             <p className="text-xs text-muted-foreground">与远程客户端实时通信</p>
           </div>
-          {Object.values(unreadMap).reduce((a, b) => a + b, 0) > 0 && (
-            <Badge tone="info">
-              {Object.values(unreadMap).reduce((a, b) => a + b, 0)} 条未读
-            </Badge>
+          {unreadTotal > 0 && (
+            <Badge tone="info">{unreadTotal} 条未读</Badge>
           )}
         </div>
 
