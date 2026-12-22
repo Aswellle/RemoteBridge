@@ -109,7 +109,7 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
   return (
     <div>
       <header className="mb-6">
-        <h2 className="text-2xl font-semibold text-foreground">关于</h2>
+        <h1 className="text-2xl font-semibold text-foreground">关于</h1>
         <p className="mt-1 text-sm text-muted-foreground">应用信息与版本更新</p>
       </header>
 

@@ -429,14 +429,14 @@ export default function SettingsShell() {
             ))}
           </div>
         </aside>
-        <main className="flex-1 p-6">
+        <div className="flex-1 p-6">
           <div className="mb-4 h-7 w-40 animate-pulse rounded bg-surface-subtle" />
           <div className="space-y-3">
             {[...Array(4)].map((_, i) => (
               <div key={i} className="h-14 animate-pulse rounded-sm bg-surface-subtle" />
             ))}
           </div>
-        </main>
+        </div>
       </div>
     );
   }
@@ -447,7 +447,7 @@ export default function SettingsShell() {
     <div className="flex h-full min-h-0">
       <SettingsSidebar active={activeSection} onChange={setActiveSection} />
 
-      <main className="flex-1 overflow-y-auto">
+      <div className="flex-1 overflow-y-auto">
         <div className="mx-auto w-full min-w-0 max-w-[760px] px-6 py-6">
           {activeSection === 'general' && (
             <GeneralSettings
@@ -554,7 +554,7 @@ export default function SettingsShell() {
             </div>
           </div>
         )}
-      </main>
+      </div>
     </div>
   );
 }

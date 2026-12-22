@@ -218,6 +218,28 @@ test.describe('preview — 文本窗口化', () => {
     await expect(pre.locator('code')).toContainText('line-100000', { timeout: 15_000 });
     await expect(pre.locator('code')).not.toContainText('line-0');
   });
+
+  test('encoding select and search input show a visible focus ring', async ({ page }) => {
+    await seedSession(page);
+    await mockPreviewProxy(page, {
+      honorRange: false,
+      body: Buffer.from('hello\nworld', 'utf-8'),
+      contentType: 'text/plain; charset=utf-8',
+    });
+    await page.goto('/preview?path=%2Fshare%2Fnote.txt&name=note.txt&ext=txt');
+
+    const encodingSelect = page.locator('select[title="切换文件编码"]');
+    await expect(encodingSelect).toBeVisible({ timeout: 30_000 });
+    await expect(encodingSelect).toHaveAccessibleName('文件编码');
+    await encodingSelect.focus();
+    expect(await encodingSelect.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none');
+
+    await page.locator('button[title="搜索"]').click();
+    const searchInput = page.locator('input[placeholder^="搜索"]');
+    await expect(searchInput).toBeVisible();
+    await searchInput.focus();
+    expect(await searchInput.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none');
+  });
 });
 
 /**
@@ -363,5 +385,11 @@ test.describe('preview — 弹窗文本窗口化', () => {
       .locator('code')
       .evaluate((el) => (el.textContent ?? '').split('\n').length);
     expect(linesAfterScroll).toBeLessThan(2000);
+
+    // 编码选择器聚焦时应有可见焦点环（此前 outline-hidden 把全局焦点环压成 none）
+    const encodingSelect = dialog.locator('select[title="切换文件编码"]');
+    await expect(encodingSelect).toHaveAccessibleName('文件编码');
+    await encodingSelect.focus();
+    expect(await encodingSelect.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none');
   });
 });

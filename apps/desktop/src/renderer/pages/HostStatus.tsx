@@ -143,12 +143,12 @@ export default function HostStatusPage({
                     aria-hidden="true"
                     className={`inline-block size-2.5 shrink-0 rounded-full ${availability.dot}`}
                   />
-                  <h3
+                  <h2
                     id="host-availability-heading"
                     className="text-2xl font-semibold text-foreground"
                   >
                     {availability.title}
-                  </h3>
+                  </h2>
                 </div>
                 <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
                   {availability.detail}
@@ -199,9 +199,9 @@ export default function HostStatusPage({
               aria-labelledby="pin-section-heading"
               className="bg-surface-raised rounded-xl p-6 mb-6 shadow-xs shadow-black/5 dark:shadow-none"
             >
-              <h3 id="pin-section-heading" className="text-lg font-semibold text-foreground">
+              <h2 id="pin-section-heading" className="text-lg font-semibold text-foreground">
                 生成连接码
-              </h3>
+              </h2>
               <p className="mt-1 mb-5 text-sm text-muted-foreground">
                 生成一次性 PIN 码（5 分钟内有效），让远程设备通过浏览器连接到此电脑。
               </p>
@@ -302,7 +302,7 @@ export default function HostStatusPage({
           <details className="group bg-surface-raised rounded-xl shadow-xs shadow-black/5 dark:shadow-none">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-4 rounded-xl px-6 py-4 hover:bg-surface-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas [&::-webkit-details-marker]:hidden">
               <div>
-                <h3 className="text-base font-semibold text-foreground">主机信息与诊断</h3>
+                <h2 className="text-base font-semibold text-foreground">主机信息与诊断</h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   版本、本机信息、延迟与中继检查结果
                 </p>
@@ -315,9 +315,9 @@ export default function HostStatusPage({
             <div className="border-t border-border/60 px-6 pb-6 pt-5">
               <div className="grid gap-x-10 gap-y-6 md:grid-cols-2">
                 <section>
-                  <h4 className="text-xs font-semibold tracking-wider text-muted-foreground">
+                  <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
                     连接诊断
-                  </h4>
+                  </h3>
                   <DataList className="mt-3">
                     <DataRow
                       label="中继可达性"
@@ -380,9 +380,9 @@ export default function HostStatusPage({
                 </section>
 
                 <section>
-                  <h4 className="text-xs font-semibold tracking-wider text-muted-foreground">
+                  <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
                     版本
-                  </h4>
+                  </h3>
                   <DataList className="mt-3">
                     <DataRow
                       label="桌面端"
@@ -405,9 +405,9 @@ export default function HostStatusPage({
                 </section>
 
                 <section>
-                  <h4 className="text-xs font-semibold tracking-wider text-muted-foreground">
+                  <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
                     本机
-                  </h4>
+                  </h3>
                   <DataList className="mt-3">
                     <DataRow
                       label="主机名"

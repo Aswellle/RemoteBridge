@@ -664,6 +664,46 @@ test.describe('files — 移动端传输面板', () => {
     expect(secondRowBox!.y + secondRowBox!.height).toBeLessThanOrEqual(barBox!.y + 1);
   });
 
+  test('文件大小列在窄屏与缩放宽度下完整显示且不换行', async ({ page }) => {
+    await openFilesPage(page, true);
+
+    const measureSizeCell = () =>
+      page.evaluate(() => {
+        const btn = [...document.querySelectorAll('ul li button')].find(
+          (b) => b.textContent?.trim() === 'report-01.pdf',
+        );
+        const row = btn?.closest('li')?.firstElementChild as HTMLElement | null;
+        if (!row) return null;
+        const sizeCell = [...row.children].find((c) => /\d\s?(B|KB|MB|GB)$/.test((c.textContent || '').trim())) as
+          | HTMLElement
+          | undefined;
+        if (!sizeCell) return null;
+        const cs = getComputedStyle(sizeCell);
+        const rect = sizeCell.getBoundingClientRect();
+        return {
+          text: (sizeCell.textContent || '').trim(),
+          whiteSpace: cs.whiteSpace,
+          scrollWidth: sizeCell.scrollWidth,
+          clientWidth: sizeCell.clientWidth,
+          height: rect.height,
+          right: rect.right,
+          rowRight: row.getBoundingClientRect().right,
+        };
+      });
+
+    // 640px 约为 1280 宽窗口 200% 缩放后的 CSS 视口；360/320 覆盖最窄移动视口
+    for (const width of [640, 390, 360, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      const info = await measureSizeCell();
+      expect(info, `${width}px 下未找到大小列`).not.toBeNull();
+      expect(info!.text, `${width}px 下大小文本`).toMatch(/\d\s?(B|KB|MB|GB)$/);
+      expect(info!.whiteSpace, `${width}px 下大小列换行策略`).toBe('nowrap');
+      expect(info!.scrollWidth, `${width}px 下大小列不应溢出`).toBeLessThanOrEqual(info!.clientWidth + 1);
+      expect(info!.height, `${width}px 下大小文本应单行显示`).toBeLessThan(30);
+      expect(info!.right, `${width}px 下大小列不应超出文件行`).toBeLessThanOrEqual(info!.rowRight + 1);
+    }
+  });
+
   test('传输面板打开后焦点圈闭、可关闭并保留面板状态', async ({ page }) => {
     await openFilesPage(page, true);
 

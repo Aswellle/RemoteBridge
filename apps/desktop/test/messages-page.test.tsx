@@ -187,6 +187,13 @@ describe('MessagesPage', () => {
     );
   }
 
+  it('消息输入框通过 aria-label 提供不随状态变化的名称', async () => {
+    const container = await renderPage();
+    const input = container.querySelector<HTMLInputElement>('form input');
+    expect(input).not.toBeNull();
+    expect(input!.getAttribute('aria-label')).toBe('消息输入');
+  });
+
   it('用户停在底部时，新消息自动跟随到底部', async () => {
     const container = await renderPage();
     expect(container.textContent).toContain('第一条');
@@ -294,10 +301,13 @@ describe('MessagesPage', () => {
     expect(findJumpButton(container)).toBeNull();
   });
 
-  it('没有在线客户端时显示空状态', async () => {
+  it('没有在线客户端时显示空状态与可执行的下一步', async () => {
     mockClients = [{ ...CLIENTS[0], online: false }];
     const container = await renderPage();
     expect(container.textContent).toContain('暂无已连接客户端');
+    // 应用没有扫码功能，文案不能把用户引向不存在的步骤
+    expect(container.textContent).toContain('请先在「连接状态」页面生成连接码，再在网页端输入 8 位连接码连接');
+    expect(container.textContent).not.toContain('扫码');
   });
 
   // ===== 发送状态 =====

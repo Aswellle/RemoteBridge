@@ -96,7 +96,7 @@ export default function DashboardPage() {
 
   return (
     <div className="px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-      <h2 className="text-2xl font-semibold mb-6">连接概览</h2>
+      <h1 className="text-2xl font-semibold mb-6">连接概览</h1>
 
       {/* 统计卡片 */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 mb-8">
@@ -187,7 +187,7 @@ export default function DashboardPage() {
 
       {/* 快速操作区 */}
       <div className="mb-8">
-        <h3 className="text-lg font-medium text-foreground mb-4">快速操作</h3>
+        <h2 className="text-lg font-medium text-foreground mb-4">快速操作</h2>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <motion.div custom={0} variants={quickActionVariants} initial="hidden" animate="visible">
             <Link
@@ -235,7 +235,7 @@ export default function DashboardPage() {
 
       {/* 最近活动 */}
       <div>
-        <h3 className="text-lg font-medium text-foreground mb-4">最近活动</h3>
+        <h2 className="text-lg font-medium text-foreground mb-4">最近活动</h2>
         <div className="bg-card rounded-xl border border-border/50 overflow-hidden">
           {recentMessages.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground">

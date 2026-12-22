@@ -460,6 +460,7 @@ describe('Desktop 首次引导与吊销会话迁移', () => {
 
   it('首次引导使用 Dialog：初始焦点在主操作，Tab 圈闭，Escape 关闭并记为已完成', async () => {
     electronAPI.isFirstLaunch.mockResolvedValue(true);
+    electronAPI.getRelayStatus.mockResolvedValue({ connected: false });
     const container = await renderApp();
 
     const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
@@ -488,6 +489,7 @@ describe('Desktop 首次引导与吊销会话迁移', () => {
 
   it('首次引导点击「去设置配置连接」关闭并切换到设置页', async () => {
     electronAPI.isFirstLaunch.mockResolvedValue(true);
+    electronAPI.getRelayStatus.mockResolvedValue({ connected: false });
     const container = await renderApp();
 
     const dialog = container.querySelector('[role="dialog"]') as HTMLElement;

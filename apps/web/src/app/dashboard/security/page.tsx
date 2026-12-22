@@ -120,7 +120,7 @@ export default function SecurityPage() {
 
   return (
     <div className="px-4 sm:px-6 lg:px-8 py-6">
-      <h2 className="text-2xl font-semibold mb-6">安全审计日志</h2>
+      <h1 className="text-2xl font-semibold mb-6">安全审计日志</h1>
 
       {/* 筛选栏 */}
     <div className="bg-card rounded-lg p-5 mb-6 flex flex-wrap gap-4 items-center">

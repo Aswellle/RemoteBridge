@@ -241,11 +241,23 @@ export default function App() {
   const [lrStatus, setLrStatus] = useState<LocalRelayStatus>('stopped');
   const [showFirstLaunchModal, setShowFirstLaunchModal] = useState(false);
 
-  // 检测是否首次启动
+  // 检测是否首次启动：首启时若已经自动连上 Relay，就不再弹出「请先连接」引导
   useEffect(() => {
-    window.electronAPI.isFirstLaunch?.().then((isFirst: boolean) => {
-      if (isFirst) setShowFirstLaunchModal(true);
-    }).catch(() => {});
+    const firstLaunch = window.electronAPI.isFirstLaunch?.();
+    if (!firstLaunch) return;
+    Promise.all([
+      firstLaunch,
+      window.electronAPI.getRelayStatus?.().catch(() => null) ?? Promise.resolve(null),
+    ])
+      .then(([isFirst, relay]) => {
+        if (!isFirst) return;
+        if (relay?.connected) {
+          void window.electronAPI.markFirstLaunchDone?.().catch(() => {});
+          return;
+        }
+        setShowFirstLaunchModal(true);
+      })
+      .catch(() => {});
   }, []);
 
   // 轮询本地中继状态（每 5s），避免与 Settings 页的事件监听器冲突
@@ -548,6 +560,13 @@ export default function App() {
   const webVersion: string | undefined = onlineClients.find((c: any) => c.version)?.version;
   return (
     <div className="flex flex-col h-screen bg-background text-foreground">
+      {/* 键盘用户首选跳转链接：侧栏有 6 个导航按钮，跳过它直接到主内容 */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-accent-solid focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg"
+      >
+        跳到主要内容
+      </a>
       <div className="sr-only" aria-live="polite" aria-atomic="true" role="status">
         {connectionStatus === 'connected' && '已连接到 Relay 服务器'}
         {connectionStatus === 'connecting' && '正在连接'}
@@ -565,7 +584,7 @@ export default function App() {
       <aside className="w-64 bg-surface-subtle flex flex-col shrink-0">
         {/* Logo + 版本号 */}
         <div className="p-4 pb-3">
-          <h1 className="text-xl font-bold text-accent-text">RemoteBridge</h1>
+          <p className="text-xl font-bold text-accent-text">RemoteBridge</p>
           <p className="text-xs text-muted-foreground mt-1">Host 模式{systemInfo?.appVersion ? ` · v${systemInfo.appVersion}` : ''}</p>
         </div>
 
@@ -666,7 +685,7 @@ export default function App() {
 
       </aside>
 
-      <main className="flex-1 overflow-auto bg-surface-canvas">
+      <main id="main-content" tabIndex={-1} className="flex-1 overflow-auto bg-surface-canvas focus:outline-hidden">
         {/* === 连接状态页 === */}
         {activeTab === 'home' && (
           <HostStatusPage

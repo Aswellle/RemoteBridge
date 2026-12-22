@@ -413,15 +413,15 @@ export default function MessagesPage({
           </div>
         )}
       </aside>
-      <main className="flex-1 flex flex-col">
+      <div className="flex-1 flex flex-col">
         {/* 聊天标题 */}
         <div className="px-6 py-3 flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold">
+            <h1 className="text-lg font-semibold">
               {selectedClient
                 ? clients.find((c) => c.clientId === selectedClient)?.label || selectedClient.slice(0, 8)
                 : '消息中心'}
-            </h2>
+            </h1>
             <p className="text-xs text-muted-foreground">与远程客户端实时通信</p>
           </div>
           {unreadTotal > 0 && (
@@ -444,7 +444,7 @@ export default function MessagesPage({
               <EmptyState
                 icon={<MessageSquare />}
                 title="暂无已连接客户端"
-                description={'请先在"连接状态"页面生成连接码，让远程设备扫码连接'}
+                description="请先在「连接状态」页面生成连接码，再在网页端输入 8 位连接码连接"
               />
             ) : filteredMessages.length === 0 ? (
               <EmptyState
@@ -495,6 +495,7 @@ export default function MessagesPage({
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
               placeholder={selectedClient ? '输入消息…' : '请先选择一个客户端'}
+              aria-label="消息输入"
               disabled={!selectedClient}
             />
             <Button
@@ -513,7 +514,7 @@ export default function MessagesPage({
             </Button>
           </form>
         </div>
-      </main>
+      </div>
     </div>
   );
 }

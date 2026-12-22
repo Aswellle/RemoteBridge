@@ -458,4 +458,21 @@ describe('Desktop 主机状态页', () => {
     expect(pinSection.textContent).toContain('EFGH');
     expect(pinSection.textContent).not.toContain('连接码已过期');
   });
+  it('首次启动且未连接 Relay 时显示引导弹窗', async () => {
+    electronAPI.isFirstLaunch.mockResolvedValue(true);
+    electronAPI.getRelayStatus.mockResolvedValue({ connected: false });
+    const container = await renderApp();
+
+    expect(container.querySelector('#first-launch-title')?.textContent).toContain('欢迎使用 RemoteBridge');
+    expect(electronAPI.markFirstLaunchDone).not.toHaveBeenCalled();
+  });
+
+  it('首次启动时已连接 Relay 则不弹出引导并静默完成首次启动标记', async () => {
+    electronAPI.isFirstLaunch.mockResolvedValue(true);
+    electronAPI.getRelayStatus.mockResolvedValue({ connected: true });
+    const container = await renderApp();
+
+    expect(container.querySelector('#first-launch-title')).toBeNull();
+    expect(electronAPI.markFirstLaunchDone).toHaveBeenCalledTimes(1);
+  });
 });

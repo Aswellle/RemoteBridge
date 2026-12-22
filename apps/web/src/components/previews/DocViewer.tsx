@@ -483,8 +483,9 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
             <select
               value={encoding}
               onChange={(e) => setEncoding(e.target.value as TextEncoding)}
-              className="text-xs px-2 py-1 bg-secondary text-foreground rounded-md cursor-pointer border-0 outline-hidden"
+              className="text-xs px-2 py-1 bg-secondary text-foreground rounded-md cursor-pointer border-0 focus:outline-hidden focus:ring-2 focus:ring-ring"
               title="切换文件编码"
+              aria-label="文件编码"
             >
               {ENCODING_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -527,7 +528,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
                 if (e.key === 'Escape') closeSearch();
               }}
               placeholder="搜索…（回车下一个，Shift+回车上一个）"
-              className="flex-1 bg-transparent text-sm px-2 py-1.5 outline-hidden placeholder:text-muted-foreground"
+              className="flex-1 bg-transparent text-sm px-2 py-1.5 focus:outline-hidden focus:ring-2 focus:ring-ring rounded-md placeholder:text-muted-foreground"
             />
             {query && (
               <span className="text-xs text-muted-foreground whitespace-nowrap">

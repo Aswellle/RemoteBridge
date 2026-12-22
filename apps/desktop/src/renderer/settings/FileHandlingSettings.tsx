@@ -54,7 +54,7 @@ export function FileHandlingSettings({
   return (
     <div>
       <header className="mb-6">
-        <h2 className="text-2xl font-semibold text-foreground">文件处理</h2>
+        <h1 className="text-2xl font-semibold text-foreground">文件处理</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Web 端发送的文件将按类型自动存入对应目录。下方显示当前实际使用的完整路径。
         </p>

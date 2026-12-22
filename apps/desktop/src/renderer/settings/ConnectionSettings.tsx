@@ -80,7 +80,7 @@ export function ConnectionSettings({
   return (
     <div>
       <header className="mb-6">
-        <h2 className="text-2xl font-semibold text-foreground">连接</h2>
+        <h1 className="text-2xl font-semibold text-foreground">连接</h1>
         <p className="mt-1 text-sm text-muted-foreground">选择连接方式与文件传输路径</p>
         <SaveModelHint mode="explicit">修改后需点击底部「保存」才会生效</SaveModelHint>
         {saveStatus === 'success' && (
@@ -179,7 +179,7 @@ export function ConnectionSettings({
             <button
               type="button"
               onClick={onOpenPrivacy}
-              className="ml-1 inline-flex items-center gap-0.5 font-medium text-accent-text underline-offset-2 hover:underline"
+              className="ml-1 inline-flex items-center gap-0.5 font-medium text-accent-text underline underline-offset-2"
             >
               隐私与 P2P 说明 <ExternalLink className="size-3" />
             </button>
@@ -217,7 +217,7 @@ export function ConnectionSettings({
             {localRelayAvailable && (
               <button
                 onClick={onFillLocal}
-                className="ml-1 inline-flex items-center gap-0.5 font-medium text-accent-text underline-offset-2 hover:underline"
+                className="ml-1 inline-flex items-center gap-0.5 font-medium text-accent-text underline underline-offset-2"
               >
                 填充本地地址 <ArrowRight className="size-3" />
               </button>

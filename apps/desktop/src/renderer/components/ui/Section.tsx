@@ -19,7 +19,7 @@ export function Section({ title, description, children, className = '' }: Sectio
   return (
     <section className={'mb-6 ' + className}>
       <header className="mb-3">
-        <h3 className="text-base font-semibold text-foreground">{title}</h3>
+        <h2 className="text-base font-semibold text-foreground">{title}</h2>
         {description && (
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
             {description}

@@ -66,6 +66,20 @@ async function runAxe(page: Page, context: string) {
   expect(summary, `${context} 存在严重无障碍问题`).toEqual([]);
 }
 
+/** 每页只允许一个 H1（页面标题），且字号不小于同页任一 H2 */
+async function expectSingleH1(page: Page, title: string) {
+  const h1 = page.locator('h1');
+  await expect(h1).toHaveCount(1);
+  await expect(h1).toHaveText(title);
+  const sizes = await page.evaluate(() => {
+    const px = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
+    const heading = document.querySelector('h1');
+    const h2s = [...document.querySelectorAll('h2')];
+    return { h1: heading ? px(heading) : 0, maxH2: Math.max(0, ...h2s.map(px)) };
+  });
+  expect(sizes.h1, `H1(${sizes.h1}px) 小于标题层级更低的 H2(${sizes.maxH2}px)`).toBeGreaterThanOrEqual(sizes.maxH2);
+}
+
 /** 两套主题分别截图：浅色由 <html class="light"> 控制（见 globals.css） */
 const THEMES = [
   { name: 'dark', apply: null },
@@ -312,6 +326,7 @@ test.describe('accessibility smoke', () => {
       await page.waitForLoadState('networkidle');
       await runAxe(page, `连接页（${theme.name}）`);
     }
+    await expectSingleH1(page, '连接到远程电脑');
   });
 
   test('dashboard renders for an unauthenticated visitor without violations', async ({ page }) => {
@@ -331,6 +346,24 @@ test.describe('accessibility smoke', () => {
       await page.waitForLoadState('networkidle');
       await runAxe(page, `隐私页（${theme.name}）`);
     }
+    await expectSingleH1(page, '隐私与 P2P 说明');
+  });
+
+  test('connect page exposes main and recent-hosts landmarks', async ({ page }) => {
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('main')).toHaveCount(1);
+    await expect(page.locator('main h1')).toHaveText('连接到远程电脑');
+    await expect(page.getByRole('complementary', { name: '最近使用的主机' })).toBeVisible();
+  });
+
+  test('connect page privacy link is underlined by default', async ({ page }) => {
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+    const link = page.getByRole('link', { name: '隐私与 P2P 说明' });
+    await expect(link).toBeVisible();
+    const decoration = await link.evaluate((el) => getComputedStyle(el).textDecorationLine);
+    expect(decoration).toContain('underline');
   });
 
   test('keyboard-only navigation reaches the PIN input', async ({ page }) => {
@@ -349,9 +382,73 @@ test.describe('accessibility smoke', () => {
     }
     expect(reached, 'Tab 键无法到达任何输入框').toBe(true);
   });
+
+  test('prefers-reduced-motion 下不播放位移/缩放动画', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => {
+      const samples: Array<{ transform: string }> = [];
+      (window as unknown as { __motionSamples: typeof samples }).__motionSamples = samples;
+      const t0 = performance.now();
+      const timer = setInterval(() => {
+        const card = document.querySelector('.bg-card.rounded-2xl');
+        if (card) samples.push({ transform: getComputedStyle(card).transform });
+        if (performance.now() - t0 > 1500) clearInterval(timer);
+      }, 25);
+    });
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+
+    // 连接页右侧卡片原本从 scale(0.97) / translateY(24px) 入场；
+    // 减少动效时应直接落到终态（透明淡入可以保留）
+    const samples = await page.evaluate(
+      () => (window as unknown as { __motionSamples: Array<{ transform: string }> }).__motionSamples,
+    );
+    expect(samples.length).toBeGreaterThan(0);
+    // 水合前的服务端样式与动画首帧可能仍是初始矩阵（scale 0.97 / y 24），
+    // 但减少动效时不允许出现任何补间中间帧：非终态矩阵至多一种
+    const staticTransforms = ['none', 'matrix(1, 0, 0, 1, 0, 0)'];
+    const nonStatic = [...new Set(samples.map((s) => s.transform).filter((t) => !staticTransforms.includes(t)))];
+    expect(nonStatic.length, `减少动效时卡片出现缩放/位移动画中间帧: ${nonStatic.join(' | ')}`).toBeLessThanOrEqual(1);
+
+    // CSS 动画与过渡同样被压到即时完成
+    const durations = await page.evaluate(() => {
+      const spinner = document.createElement('div');
+      spinner.className = 'animate-spin';
+      const fade = document.createElement('div');
+      fade.className = 'transition-colors duration-300';
+      document.body.append(spinner, fade);
+      const result = {
+        animation: getComputedStyle(spinner).animationDuration,
+        transition: getComputedStyle(fade).transitionDuration,
+      };
+      spinner.remove();
+      fade.remove();
+      return result;
+    });
+    // 计算值可能序列化为 "1e-05s" 或 "0.01ms"，按秒数比较
+    const seconds = (v: string) => (v.endsWith('ms') ? parseFloat(v) / 1000 : parseFloat(v));
+    expect(seconds(durations.animation)).toBeLessThanOrEqual(0.001);
+    expect(seconds(durations.transition)).toBeLessThanOrEqual(0.001);
+  });
 });
 
 test.describe('authenticated pages accessibility', () => {
+  test('dashboard exposes a single main and a working skip link', async ({ page }) => {
+    await setupAuthenticated(page);
+    await openConnected(page, '/dashboard/files');
+    const main = page.locator('main#main-content');
+    await expect(main).toHaveCount(1);
+    await expect(page.locator('main')).toHaveCount(1);
+
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+    await page.keyboard.press('Tab');
+    const skip = page.getByRole('link', { name: '跳到主要内容' });
+    await expect(skip).toBeFocused();
+    await expect(skip).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(main).toBeFocused();
+  });
+
   test('files page and text preview dialog', async ({ page }) => {
     test.slow();
     const ws = await setupAuthenticated(page);
@@ -368,6 +465,7 @@ test.describe('authenticated pages accessibility', () => {
       }),
     );
     await expect(page.getByText('notes.txt', { exact: true })).toBeVisible({ timeout: 10_000 });
+    await expectSingleH1(page, '文件浏览');
     await assertThemesClean(page, '文件列表');
 
     const stop = await answerPreviewRequests(ws, socket);
@@ -426,6 +524,7 @@ test.describe('authenticated pages accessibility', () => {
     ]);
     await openConnected(page, '/dashboard/messages');
     await expect(page.getByText('我发给主机的历史消息', { exact: true })).toBeVisible({ timeout: 10_000 });
+    await expectSingleH1(page, '消息中心');
     await assertThemesClean(page, '消息页');
   });
 
@@ -433,6 +532,7 @@ test.describe('authenticated pages accessibility', () => {
     await setupAuthenticated(page);
     await openConnected(page, '/dashboard/security');
     await expect(page.getByText('共 2 条记录')).toBeVisible({ timeout: 10_000 });
+    await expectSingleH1(page, '安全审计日志');
     await assertThemesClean(page, '安全日志页');
   });
 
@@ -456,12 +556,15 @@ test.describe('authenticated pages accessibility', () => {
     await setupAuthenticated(page);
     await openConnected(page, '/dashboard/settings');
     await expect(page.getByRole('heading', { name: '客户端信息' })).toBeVisible({ timeout: 10_000 });
+    await expectSingleH1(page, '设置');
     await assertThemesClean(page, '设置页');
 
     for (const theme of THEMES) {
       await setTheme(page, theme.apply);
       await page.getByRole('button', { name: '保存', exact: true }).click();
       await expect(page.getByText('设备标签已保存').last()).toBeVisible({ timeout: 5_000 });
+      // toast 入场有动画，等它结束再扫描，否则 axe 会采到半透明的中间色
+      await setTheme(page, theme.apply);
       await runAxe(page, `保存成功提示（${theme.name}）`);
     }
   });

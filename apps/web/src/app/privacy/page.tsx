@@ -64,7 +64,7 @@ export default function PrivacyPage() {
       </section>
 
       <div className="mt-10">
-        <Link href="/" className="text-sm text-accent-text underline-offset-2 hover:underline">
+        <Link href="/" className="text-sm text-accent-text underline underline-offset-2">
           返回连接页
         </Link>
       </div>

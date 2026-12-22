@@ -26,7 +26,7 @@ export function AppearanceSettings({ theme, onThemeChange, feedback }: Appearanc
   return (
     <div>
       <header className="mb-6">
-        <h2 className="text-2xl font-semibold text-foreground">外观</h2>
+        <h1 className="text-2xl font-semibold text-foreground">外观</h1>
         <p className="mt-1 text-sm text-muted-foreground">切换应用主题</p>
         <SaveModelHint mode="instant" />
         <InstantSaveFeedback feedback={feedback} />
