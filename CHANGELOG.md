@@ -119,6 +119,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   `label` 未通过 `htmlFor`/`id` 绑定，读屏无法读出控件名称，点击标签也不会聚焦。
   现在两个 `label` 分别关联对应控件，客户端 ID 输入框通过 `aria-describedby`
   说明按完整 ID 精确筛选，占位符同步改为「输入完整客户端 ID」。
+- **Desktop 危险徽标文字对比度不足**：danger tone 的 Badge 使用 `text-destructive`
+  落在 10% 红底上，暗色主题实测仅 3.73:1，低于 12px 文字 4.5:1 要求（安全审计页
+  路径拦截、认证失败标签受影响）。改用专为带底色文字设计的 `text-danger-text`
+  （暗色 5.50:1、亮色 5.54:1）。
 
 ### Changed
 
