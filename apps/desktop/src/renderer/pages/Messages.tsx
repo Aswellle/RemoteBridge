@@ -444,7 +444,7 @@ export default function MessagesPage({
               <EmptyState
                 icon={<MessageSquare />}
                 title="暂无已连接客户端"
-                description={'请先在"连接状态"页面生成连接码，让远程设备扫码连接'}
+                description="请先在「连接状态」页面生成连接码，再在网页端输入 8 位连接码连接"
               />
             ) : filteredMessages.length === 0 ? (
               <EmptyState
