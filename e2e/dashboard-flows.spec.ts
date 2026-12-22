@@ -311,6 +311,20 @@ test.describe('messages — 移动端输入区', () => {
     const startButton = dialog.getByRole('button', { name: '发送 1 个', exact: true });
     await expect(startButton).toBeEnabled();
 
+    // 统一 Dialog 行为：初始焦点在对话框内，Tab/Shift+Tab 在对话框内圈闭
+    const focusInDialog = () =>
+      page.evaluate(() => {
+        const dialogEl = document.querySelector('[role="dialog"][aria-label="发送文件"]');
+        return !!dialogEl && !!document.activeElement && dialogEl.contains(document.activeElement);
+      });
+    await expect.poll(focusInDialog).toBe(true);
+    const closeButton = dialog.getByRole('button', { name: '关闭' });
+    await startButton.focus();
+    await page.keyboard.press('Tab');
+    await expect(closeButton).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(startButton).toBeFocused();
+
     // 确认框在移动端视口内完整可见，不超出上下左右边界
     const box = await dialog.boundingBox();
     expect(box).not.toBeNull();
@@ -319,9 +333,10 @@ test.describe('messages — 移动端输入区', () => {
     expect(box!.x + box!.width).toBeLessThanOrEqual(390);
     expect(box!.y + box!.height).toBeLessThanOrEqual(844);
 
-    // Escape 关闭确认框，不产生上传请求帧
+    // Escape 关闭确认框，焦点回到附件入口，不产生上传请求帧
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
+    await expect(attach).toBeFocused();
     await expect(page.getByLabel('消息输入')).toBeVisible();
     expect(ws.sent.some((f) => f.type === 'UPLOAD_START')).toBe(false);
   });
@@ -340,6 +355,80 @@ test.describe('settings — 下载暂存面板', () => {
     await expect(page.getByRole('button', { name: '清理下载暂存' })).toBeDisabled();
     // 面板要说明暂存的 TTL 语义，否则用户不知道这些字节会自己消失
     await expect(page.getByText(/小时未更新的暂存会自动清理/)).toBeVisible();
+  });
+
+  test('清理暂存先确认后果，Escape 取消，确认后清除占用并归还焦点', async ({ page }) => {
+    await seedSession(page);
+    await mockRest(page);
+    await mockWs(page);
+
+    await openConnected(page, '/dashboard/settings');
+    await expect(page.getByRole('heading', { name: '下载暂存' })).toBeVisible({ timeout: 10_000 });
+
+    // 写入一条与 opfs-staging 相同结构的未完成下载记录（STAGING_DB / STAGING_STORE）
+    await page.evaluate(async () => {
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open('rb-download-staging', 1);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains('staging')) {
+            db.createObjectStore('staging', { keyPath: 'downloadId' });
+          }
+        };
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction('staging', 'readwrite');
+          tx.objectStore('staging').put({
+            downloadId: 'e2e-staging-1',
+            fileName: 'partial.bin',
+            totalBytes: 4096,
+            bytesWritten: 2048,
+            updatedAt: Date.now(),
+          });
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+        request.onerror = () => reject(request.error);
+      });
+    });
+
+    await page.getByRole('button', { name: '刷新下载暂存占用' }).click();
+    const clearButton = page.getByRole('button', { name: '清理下载暂存' });
+    await expect(clearButton).toBeEnabled({ timeout: 5_000 });
+    await expect(page.getByText('1 个 · 2 KB')).toBeVisible();
+
+    await clearButton.click();
+    const dialog = page.getByRole('dialog', { name: '清理下载暂存？' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('将取消进行中的下载');
+    await expect(dialog).toContainText('1 个');
+    await expect(dialog).toContainText('2 KB');
+    await expect(dialog).toContainText('无法撤销');
+
+    const cancel = dialog.getByRole('button', { name: '取消' });
+    const confirm = dialog.getByRole('button', { name: '确认清理' });
+    // 危险操作默认聚焦取消；Tab / Shift+Tab 圈闭在对话框内
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(confirm).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(cancel).toBeFocused();
+
+    // Escape 取消：不清理暂存，焦点回到触发按钮
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(clearButton).toBeFocused();
+    await expect(page.getByText('1 个 · 2 KB')).toBeVisible();
+
+    // 确认清理：成功后关闭对话框、刷新占用并禁用按钮
+    await clearButton.click();
+    await dialog.getByRole('button', { name: '确认清理' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(clearButton).toBeDisabled({ timeout: 5_000 });
+    await expect(page.getByText('0 个 · 0 B')).toBeVisible();
   });
 });
 
