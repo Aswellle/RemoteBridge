@@ -187,6 +187,13 @@ describe('MessagesPage', () => {
     );
   }
 
+  it('消息输入框通过 aria-label 提供不随状态变化的名称', async () => {
+    const container = await renderPage();
+    const input = container.querySelector<HTMLInputElement>('form input');
+    expect(input).not.toBeNull();
+    expect(input!.getAttribute('aria-label')).toBe('消息输入');
+  });
+
   it('用户停在底部时，新消息自动跟随到底部', async () => {
     const container = await renderPage();
     expect(container.textContent).toContain('第一条');
