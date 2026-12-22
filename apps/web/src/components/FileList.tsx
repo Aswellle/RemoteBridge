@@ -363,11 +363,13 @@ const FileRow = memo(function FileRow({
   };
   return (
     <div
-      className="grid grid-cols-12 gap-4 px-4 md:px-6 py-3 md:py-4 hover:bg-secondary/50 transition-colors items-center min-h-[44px]"
+      // 移动端两列（名称自适应 + 大小按内容宽度），避免 12 列网格把大小列压到几像素；
+      // md 起恢复 12 列布局
+      className="grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-12 gap-4 px-4 md:px-6 py-3 md:py-4 hover:bg-secondary/50 transition-colors items-center min-h-[44px]"
       onClick={handleClick}
     >
       {/* 名称 */}
-      <div className={`${isRootView ? 'col-span-11 md:col-span-5' : 'col-span-11 md:col-span-6'} flex items-center min-w-0`}>
+      <div className={`${isRootView ? 'md:col-span-5' : 'md:col-span-6'} flex items-center min-w-0`}>
         {!isDir && onToggleSelected ? (
           <input
             type="checkbox"
@@ -416,7 +418,7 @@ const FileRow = memo(function FileRow({
       )}
 
       {/* 大小 - 右对齐，移动端可见 */}
-      <div className="col-span-1 md:col-span-2 text-right text-muted-foreground text-sm">
+      <div className="md:col-span-2 text-right text-muted-foreground text-sm whitespace-nowrap tabular-nums">
         {isDir ? '—' : formatFileSize(entry.size)}
       </div>
 
