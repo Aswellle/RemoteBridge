@@ -8,7 +8,14 @@ import NotConnected from '@/components/ui/NotConnected';
 import UploadDialog from '@/components/UploadDialog';
 import type { UploadPlan } from '@/lib/upload-plan';
 import { useAppStore } from '@/store/app-store';
-import { formatRelativeTime, formatFileSize, type MessageType, type MessageDeliveryState } from '@remotebridge/shared';
+import {
+  formatRelativeTime,
+  formatFileSize,
+  MESSAGE_STATUS_LABELS,
+  MESSAGE_STATUS_HINTS,
+  type MessageType,
+  type MessageDeliveryState,
+} from '@remotebridge/shared';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { logger } from '@/lib/logger';
 
@@ -332,23 +339,8 @@ interface MessageBubbleProps {
   };
 }
 
-// 投递状态文案：区分「服务端已收下」与「对端已收到」，
-// 前者断线也不会丢（可重发），后者才是真正的送达
-const DELIVERY_STATE_LABELS: Record<MessageDeliveryState, string> = {
-  queued: '待发送',
-  accepted: '已保存',
-  delivered: '已送达',
-  read: '已读',
-  failed: '发送失败',
-};
-
-const DELIVERY_STATE_HINTS: Record<MessageDeliveryState, string> = {
-  queued: '尚未确认服务端已保存，重连后会自动重发',
-  accepted: '服务端已保存，对端上线后可拉取',
-  delivered: '对端已收到并保存在本地',
-  read: '对端已读',
-  failed: '多次重发失败，请检查连接后重试',
-};
+// 投递状态文案由 @remotebridge/shared 提供（MESSAGE_STATUS_LABELS/HINTS），
+// 与 Desktop 共用同一份词汇；这里只负责映射底层实际回执状态。
 
 function MessageBubble({ message }: MessageBubbleProps) {
   const isMe = message.direction === 'client_to_host';
@@ -466,10 +458,10 @@ function MessageBubble({ message }: MessageBubbleProps) {
           {isMe && message.deliveryState && (
             <span
               className={message.deliveryState === 'failed' ? 'font-semibold' : undefined}
-              title={DELIVERY_STATE_HINTS[message.deliveryState]}
-              aria-label={DELIVERY_STATE_HINTS[message.deliveryState]}
+              title={MESSAGE_STATUS_HINTS[message.deliveryState]}
+              aria-label={MESSAGE_STATUS_HINTS[message.deliveryState]}
             >
-              {DELIVERY_STATE_LABELS[message.deliveryState]}
+              {MESSAGE_STATUS_LABELS[message.deliveryState]}
             </span>
           )}
         </p>
