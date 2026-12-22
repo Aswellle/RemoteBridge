@@ -495,6 +495,7 @@ export default function MessagesPage({
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
               placeholder={selectedClient ? '输入消息…' : '请先选择一个客户端'}
+              aria-label="消息输入"
               disabled={!selectedClient}
             />
             <Button
