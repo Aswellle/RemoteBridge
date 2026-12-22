@@ -545,10 +545,10 @@ function MessageBubble({
             />
             <div className="min-w-0">
               <p className="text-sm font-medium truncate">{message.content}</p>
-              <p className={`text-xs ${isMe ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>文件传输</p>
+              <p className={`text-xs ${isMe ? 'text-primary-foreground' : 'text-muted-foreground'}`}>文件传输</p>
             </div>
           </div>
-          <p className={`text-xs mt-1 ${isMe ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>
+          <p className={`text-xs mt-1 ${isMe ? 'text-primary-foreground' : 'text-muted-foreground'}`}>
             {formatTime(message.createdAt)}
           </p>
         </div>
@@ -569,7 +569,7 @@ function MessageBubble({
           <p className="text-xs text-muted-foreground mb-1">{message.senderLabel}</p>
         )}
         <p className="text-sm">{message.content}</p>
-        <p className={`text-xs mt-1 ${isMe ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>
+        <p className={`text-xs mt-1 ${isMe ? 'text-primary-foreground' : 'text-muted-foreground'}`}>
           {formatTime(message.createdAt)}
         </p>
       </div>
