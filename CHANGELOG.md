@@ -222,6 +222,19 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   成功通过 toast 与页头提示结果，丢弃同时清除错误；接收路径无改动禁用保存，失败保留
   草稿并显示主进程原因；选中态改用 `accent-border`/`accent-surface`/`accent-solid`
   令牌；三个开关补充可访问名称。
+- **Web 消息页输入区在移动端被软键盘遮挡、发送失败丢草稿**：底部输入栏没有预留
+  iOS home indicator 安全区，软键盘弹出时 iOS Safari 只缩小 visualViewport，输入栏
+  落在键盘后面；`sendMessage` 在无会话或连接未就绪时直接返回，页面却照常清空输入框，
+  用户既看不到失败也丢了草稿；附件按钮只有 `title` 没有可访问名称，消息列表在高度
+  收缩后可滚动却无法用键盘聚焦，发送按钮与占位符使用未定义的样式类。现在输入栏底部
+  增加 `safe-area-inset-bottom` 留白，根布局设置 `interactiveWidget=resizes-content`
+  并在消息页监听 `visualViewport` 收缩高度、键盘弹出时保持最新消息可见；`sendMessage`
+  返回是否进入 outbox，未入队时显示 `role="alert"` 错误并保留草稿，重新编辑即清除；
+  附件按钮补充 `aria-label` 与键盘焦点环，消息列表加 `tabIndex` 与 `overscroll-contain`，
+  输入框声明 `enterKeyHint="send"` 与 `autocomplete="off"`；上传确认框改用 `90dvh`
+  限高并修正暗色主题下重命名提示的对比度；自己消息气泡的时间戳与投递状态改用实色
+  `primary-foreground`，修复暗色主题下叠加透明度/浅红字对比度不足。outbox 的幂等键、
+  重发与投递状态语义保持不变。
 
 ### Changed
 
