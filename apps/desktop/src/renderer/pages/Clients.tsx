@@ -8,9 +8,11 @@ import { X, Users, ClipboardList, RefreshCw, Loader2 } from 'lucide-react';
 import {
   PageHeader,
   Button,
+  ConfirmDialog,
   StatusDot,
   Badge,
   EmptyState,
+  showToast,
 } from '../components/ui';
 import { ElectronAPI } from '../../preload/index';
 
@@ -52,6 +54,10 @@ export default function ClientsPage() {
   const viewTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [pendingRevoke, setPendingRevoke] = useState<ClientRecord | null>(null);
+  const [revoking, setRevoking] = useState(false);
+  const [revokeError, setRevokeError] = useState('');
+  const revokeReturnRef = useRef<HTMLElement | null>(null);
 
   // 加载客户端列表
   const loadClients = useCallback(async () => {
@@ -140,26 +146,38 @@ export default function ClientsPage() {
   };
 
   // 吊销会话（必须用 sessionId；吊销后该客户端会被强制断开）
-  const handleRevoke = async (client: ClientRecord) => {
+  // 先打开确认框说明后果，确认按钮明确写「吊销并断开」；失败时留在框内可重试
+  const handleRevoke = (client: ClientRecord, trigger: HTMLElement) => {
     if (!client.sessionId) {
       setActionError('Relay 不可达，暂时无法吊销');
       return;
     }
-    const name = client.label || `设备 ${client.clientId.slice(0, 8)}`;
-    if (!window.confirm(`确定吊销「${name}」的会话？该设备将被立即断开，需重新输入连接码。`)) {
-      return;
-    }
-    setActionError('');
+    revokeReturnRef.current = trigger;
+    setRevokeError('');
+    setPendingRevoke(client);
+  };
+
+  const handleConfirmRevoke = async () => {
+    const target = pendingRevoke;
+    const sessionId = target?.sessionId;
+    if (!target || !sessionId) return;
+    const name = target.label || `设备 ${target.clientId.slice(0, 8)}`;
+    setRevoking(true);
+    setRevokeError('');
     try {
-      const result = await window.electronAPI.revokeClient(client.sessionId, client.clientId);
+      const result = await window.electronAPI.revokeClient(sessionId, target.clientId);
       if (result.success) {
+        setPendingRevoke(null);
+        showToast('success', `已吊销「${name}」的会话`, '该设备已被立即断开');
         await loadClients();
         await loadAccessLogs();
       } else {
-        setActionError(result.error || '吊销失败');
+        setRevokeError(result.error || '吊销失败');
       }
     } catch (err: any) {
-      setActionError(err?.message || '吊销失败');
+      setRevokeError(err?.message || '吊销失败');
+    } finally {
+      setRevoking(false);
     }
   };
 
@@ -281,10 +299,21 @@ export default function ClientsPage() {
                     >
                       {client.isTrusted ? '取消信任' : '信任'}
                     </Button>
+                    {!client.sessionId && (
+                      <span
+                        id={`revoke-unavailable-${client.clientId}`}
+                        className="max-w-40 text-right text-xs leading-snug text-muted-foreground"
+                      >
+                        Relay 不可达，暂无法吊销
+                      </span>
+                    )}
                     <Button
                       variant="danger"
-                      onClick={() => handleRevoke(client)}
+                      onClick={(event) => handleRevoke(client, event.currentTarget)}
                       disabled={!client.sessionId}
+                      aria-describedby={
+                        client.sessionId ? undefined : `revoke-unavailable-${client.clientId}`
+                      }
                       title={
                         client.sessionId
                           ? '吊销该会话并立即断开连接'
@@ -383,6 +412,25 @@ export default function ClientsPage() {
             </div>
           )}
         </div>
+      )}
+
+      {pendingRevoke && (
+        <ConfirmDialog
+          title={`吊销「${pendingRevoke.label || `设备 ${pendingRevoke.clientId.slice(0, 8)}`}」的会话？`}
+          description="吊销后该设备会被立即断开，需要重新输入新的连接码（PIN）才能再次连接。"
+          confirmLabel="吊销并断开"
+          busyLabel="正在吊销…"
+          tone="danger"
+          busy={revoking}
+          error={revokeError || null}
+          onConfirm={() => { void handleConfirmRevoke(); }}
+          onCancel={() => {
+            if (revoking) return;
+            setPendingRevoke(null);
+            setRevokeError('');
+          }}
+          returnFocusRef={revokeReturnRef}
+        />
       )}
     </div>
   );

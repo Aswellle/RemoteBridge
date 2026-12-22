@@ -30,6 +30,7 @@ import { getPlatformName } from './format';
 import {
   Badge,
   Button,
+  Dialog,
   DataList,
   DataRow,
   EmptyState,
@@ -265,21 +266,6 @@ export default function App() {
     await window.electronAPI.markFirstLaunchDone?.();
     if (goToSettings) setActiveTab('settings');
   };
-
-  const firstLaunchDialogRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!showFirstLaunchModal) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleCloseFirstLaunchModal(false);
-    };
-    document.addEventListener('keydown', onKey);
-    const t = setTimeout(() => {
-      firstLaunchDialogRef.current?.querySelector<HTMLElement>(
-        'button, [tabindex]:not([tabindex="-1"])'
-      )?.focus();
-    }, 60);
-    return () => { document.removeEventListener('keydown', onKey); clearTimeout(t); };
-  }, [showFirstLaunchModal]);
 
   // 加载系统信息
   useEffect(() => {
@@ -741,66 +727,40 @@ export default function App() {
 
       {/* ===== 首次启动模态框 ===== */}
       {showFirstLaunchModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs"
-          onClick={(e) => { if (e.target === e.currentTarget) handleCloseFirstLaunchModal(false); }}>
-          <div
-            ref={firstLaunchDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="first-launch-title"
-            className="bg-card rounded-xl shadow-2xl border border-border p-8 w-full max-w-md mx-4"
-            onKeyDown={(event) => {
-              // 焦点圈闭：role=dialog + aria-modal 宣告了模态，Tab 不应逃到背景
-              if (event.key !== 'Tab') return;
-              const container = firstLaunchDialogRef.current;
-              if (!container) return;
-              const focusable = Array.from(
-                container.querySelectorAll<HTMLElement>(
-                  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-                ),
-              ).filter((el) => el.offsetParent !== null);
-              if (focusable.length === 0) return;
-              const first = focusable[0];
-              const last = focusable[focusable.length - 1];
-              if (event.shiftKey && document.activeElement === first) {
-                event.preventDefault();
-                last.focus();
-              } else if (!event.shiftKey && document.activeElement === last) {
-                event.preventDefault();
-                first.focus();
-              }
-            }}
-          >
-            <h2 id="first-launch-title" className="text-xl font-bold mb-1">欢迎使用 RemoteBridge</h2>
-            <p className="text-sm text-muted-foreground mb-6">
-              桌面端 Host Agent 已就绪。请先连接一个 Relay 服务器（自托管或他人提供的地址），随后即可生成连接码供网页端使用。
+        <Dialog
+          onClose={() => { void handleCloseFirstLaunchModal(false); }}
+          labelledBy="first-launch-title"
+          className="p-8"
+        >
+          <h2 id="first-launch-title" className="text-xl font-bold mb-1">欢迎使用 RemoteBridge</h2>
+          <p className="text-sm text-muted-foreground mb-6">
+            桌面端 Host Agent 已就绪。请先连接一个 Relay 服务器（自托管或他人提供的地址），随后即可生成连接码供网页端使用。
+          </p>
+
+          {/* 连接引导：默认安装包不内置本地 Relay */}
+          <div className="bg-secondary/60 rounded-xl p-4 mb-6">
+            <p className="text-sm font-medium mb-1">连接 Relay 后即可生成连接码</p>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              在「设置 → 连接」中填写 Relay 地址。本地 Relay 属于可选高级能力，默认不随安装包内置或自动启动。
             </p>
-
-            {/* 连接引导：默认安装包不内置本地 Relay */}
-            <div className="bg-secondary/60 rounded-xl p-4 mb-6">
-              <p className="text-sm font-medium mb-1">连接 Relay 后即可生成连接码</p>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                在「设置 → 连接」中填写 Relay 地址。本地 Relay 属于可选高级能力，默认不随安装包内置或自动启动。
-              </p>
-            </div>
-
-            {/* 按钮区 */}
-            <div className="flex gap-3">
-              <button
-                onClick={() => handleCloseFirstLaunchModal(true)}
-                className="flex-1 py-2.5 bg-primary hover:bg-primary/90 rounded-lg text-sm font-medium transition-colors"
-              >
-                去设置配置连接
-              </button>
-              <button
-                onClick={() => handleCloseFirstLaunchModal(false)}
-                className="px-5 py-2.5 bg-secondary hover:bg-secondary/80 rounded-lg text-sm text-muted-foreground transition-colors"
-              >
-                稍后
-              </button>
-            </div>
           </div>
-        </div>
+
+          {/* 按钮区 */}
+          <div className="flex gap-3">
+            <button
+              onClick={() => handleCloseFirstLaunchModal(true)}
+              className="flex-1 py-2.5 bg-primary hover:bg-primary/90 rounded-lg text-sm font-medium transition-colors"
+            >
+              去设置配置连接
+            </button>
+            <button
+              onClick={() => handleCloseFirstLaunchModal(false)}
+              className="px-5 py-2.5 bg-secondary hover:bg-secondary/80 rounded-lg text-sm text-muted-foreground transition-colors"
+            >
+              稍后
+            </button>
+          </div>
+        </Dialog>
       )}
       <ToastContainer />
     </div>
