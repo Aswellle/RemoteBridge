@@ -179,7 +179,7 @@ export function ConnectionSettings({
             <button
               type="button"
               onClick={onOpenPrivacy}
-              className="ml-1 inline-flex items-center gap-0.5 font-medium text-accent-text underline-offset-2 hover:underline"
+              className="ml-1 inline-flex items-center gap-0.5 font-medium text-accent-text underline underline-offset-2"
             >
               隐私与 P2P 说明 <ExternalLink className="size-3" />
             </button>
@@ -217,7 +217,7 @@ export function ConnectionSettings({
             {localRelayAvailable && (
               <button
                 onClick={onFillLocal}
-                className="ml-1 inline-flex items-center gap-0.5 font-medium text-accent-text underline-offset-2 hover:underline"
+                className="ml-1 inline-flex items-center gap-0.5 font-medium text-accent-text underline underline-offset-2"
               >
                 填充本地地址 <ArrowRight className="size-3" />
               </button>
