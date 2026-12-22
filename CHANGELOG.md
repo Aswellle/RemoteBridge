@@ -330,6 +330,13 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   UI 原语，平台名与检查时刻格式化抽到 `renderer/format.ts`。连接状态、客户端加入、
   新消息与更新状态的 IPC 监听仍由 `App` 唯一持有，页面切换不重复注册或提前移除；
   拆分前后明暗主题页面截图一致（仅诊断区实时检查时刻不同）。
+- **Desktop/Web 统一 Dialog/Confirm 弹窗原语**：抽出最小可访问的模态与危险操作确认框，
+  统一初始焦点、Tab/Shift+Tab 圈闭、Escape/遮罩关闭、busy 阻止关闭与关闭后焦点归还，
+  不引入新依赖。Desktop 首次启动引导改用共享 Dialog；客户端吊销改为 ConfirmDialog，
+  确认按钮为「吊销并断开」，失败留在框内可重试，成功后提示并刷新列表，不可吊销时
+  显示原因。Web 上传确认框、预览弹窗、移动端传输面板与导航抽屉复用 `useDialogA11y`，
+  修复上传确认框查看状态时焦点被重置的问题；设置页「清理下载暂存」改为先确认会取消
+  进行中的下载并删除恢复记录，失败留在框内可重试。
 
 ## [3.0.0] - 2026-12-02
 
