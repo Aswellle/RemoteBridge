@@ -10,6 +10,7 @@ import { Section, Input, StatusDot } from '../components/ui';
 import { Plug, ArrowRight, ShieldAlert, ExternalLink } from 'lucide-react';
 import type { LocalRelayState } from './types';
 import { CertificateTrustSection } from './CertificateTrustSection';
+import { SaveModelHint } from './SaveModelHint';
 
 type ConnectionMode = 'local' | 'custom' | 'connect';
 type TransferPolicy = 'auto' | 'relay-only' | 'legacy-ws';
@@ -81,6 +82,10 @@ export function ConnectionSettings({
       <header className="mb-6">
         <h2 className="text-2xl font-semibold text-foreground">连接</h2>
         <p className="mt-1 text-sm text-muted-foreground">选择连接方式与文件传输路径</p>
+        <SaveModelHint mode="explicit">修改后需点击底部「保存」才会生效</SaveModelHint>
+        {saveStatus === 'success' && (
+          <p role="status" className="mt-2 text-sm text-success">{statusMessage || '已保存'}</p>
+        )}
       </header>
 
       <Section title="连接方式">
@@ -98,9 +103,11 @@ export function ConnectionSettings({
                 title={disabled ? '此版本未启用 RemoteBridge Connect' : mode.description}
                 className={`rounded-sm border px-3 py-2 text-left transition-colors ${
                   active
-                    ? 'border-accent bg-accent/10 text-foreground'
-                    : 'border-border text-muted-foreground hover:bg-secondary'
-                } ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
+                    ? 'border-accent-border bg-accent-surface/10 text-foreground'
+                    : disabled
+                      ? 'cursor-not-allowed border-border bg-surface-subtle text-muted-foreground'
+                      : 'border-border text-muted-foreground hover:bg-surface-hover hover:text-foreground'
+                }`}
               >
                 <div className="text-sm font-medium">{mode.label}</div>
                 <div className="mt-0.5 text-xs">{disabled ? '未启用' : mode.description}</div>
@@ -157,8 +164,8 @@ export function ConnectionSettings({
               onClick={() => onPolicyChange(policy.key)}
               className={`rounded-full px-3 py-1 text-xs transition-colors ${
                 transferPolicy === policy.key
-                  ? 'bg-accent text-white'
-                  : 'bg-secondary text-muted-foreground hover:text-foreground'
+                  ? 'bg-accent-solid text-primary-foreground'
+                  : 'bg-surface-subtle text-muted-foreground hover:text-foreground'
               }`}
             >
               {policy.label}
@@ -219,12 +226,6 @@ export function ConnectionSettings({
         </div>
       )}
 
-      {saveStatus === 'success' && (
-        <p className="mt-3 text-sm text-success">{statusMessage || '已保存'}</p>
-      )}
-      {saveStatus === 'error' && (
-        <p className="mt-3 text-sm text-danger-text">{statusMessage || '保存失败'}</p>
-      )}
     </div>
   );
 }

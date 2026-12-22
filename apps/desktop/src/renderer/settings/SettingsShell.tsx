@@ -11,7 +11,7 @@
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { applyTheme } from '../theme';
-import { Button } from '../components/ui';
+import { Button, showToast } from '../components/ui';
 import { SettingsSidebar } from './SettingsSidebar';
 import type {
   SettingsData,
@@ -26,6 +26,15 @@ import { LocalRelaySettings } from './LocalRelaySettings';
 import { FileHandlingSettings } from './FileHandlingSettings';
 import { AboutSettings } from './AboutSettings';
 import type { SettingsSectionId } from './types';
+import type { InstantFeedbackState } from './SaveModelHint';
+
+type ImmediateKey = 'theme' | 'autoStart' | 'minimizeToTray';
+type ImmediateFeedback = InstantFeedbackState & { key: ImmediateKey };
+const IMMEDIATE_LABELS: Record<ImmediateKey, string> = {
+  theme: '主题',
+  autoStart: '开机自启',
+  minimizeToTray: '最小化到托盘',
+};
 
 const INITIAL_SETTINGS: SettingsData = {
   relayUrl: 'ws://127.0.0.1:3002/ws',
@@ -54,14 +63,23 @@ export default function SettingsShell() {
   const [saveStatus, setSaveStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [statusMessage, setStatusMessage] = useState('');
 
+  // === 立即生效设置的保存反馈 ===
+  const [instantFeedback, setInstantFeedback] = useState<ImmediateFeedback | null>(null);
+  const instantTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 始终指向最新的已保存设置，避免连续切换即时设置时用旧快照覆盖另一项
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
   // === 上传路径 ===
   const [uploadPaths, setUploadPaths] = useState<UploadPaths>({
     images: '', videos: '', documents: '', archives: '', markdown: '',
   });
   // 平台默认路径：用于在界面上标记"默认"状态并提供一键恢复默认
   const [uploadPathDefaults, setUploadPathDefaults] = useState<UploadPaths | null>(null);
+  const [savedUploadPaths, setSavedUploadPaths] = useState<UploadPaths | null>(null);
   const [isSavingPaths, setIsSavingPaths] = useState(false);
   const [pathsSaveStatus, setPathsSaveStatus] = useState<'idle' | 'success' | 'error'>('idle');
+  const [pathsSaveError, setPathsSaveError] = useState('');
 
   // === 系统信息 ===
   const [sysInfo, setSysInfo] = useState<SysInfo | null>(null);
@@ -102,6 +120,7 @@ export default function SettingsShell() {
         const result = await window.electronAPI.getUploadPaths();
         if (result.success && result.data) {
           setUploadPaths(result.data.paths);
+          setSavedUploadPaths(result.data.paths);
           setUploadPathDefaults(result.data.defaults);
         }
       } catch {}
@@ -162,25 +181,76 @@ export default function SettingsShell() {
     draftMode !== settings.connectionMode ||
     draftPolicy !== settings.transferPolicy;
 
+  const scheduleInstantClear = useCallback((key: ImmediateKey) => {
+    if (instantTimerRef.current) clearTimeout(instantTimerRef.current);
+    instantTimerRef.current = setTimeout(() => {
+      instantTimerRef.current = null;
+      setInstantFeedback((prev) => (prev && prev.key === key && prev.state === 'success' ? null : prev));
+    }, 3000);
+  }, []);
+
+  useEffect(() => () => {
+    if (instantTimerRef.current) clearTimeout(instantTimerRef.current);
+  }, []);
+
+  // ── 立即生效的设置：先乐观更新，持久化失败则回滚并提示原因 ──
+  const applyImmediateChange = useCallback(
+    async (
+      key: ImmediateKey,
+      value: boolean | 'light' | 'dark',
+      previousValue: boolean | 'light' | 'dark',
+    ) => {
+      const next = { ...settingsRef.current, [key]: value } as SettingsData;
+      settingsRef.current = next;
+      setSettings(next);
+      if (key === 'theme') applyTheme(value as 'light' | 'dark');
+      if (instantTimerRef.current) {
+        clearTimeout(instantTimerRef.current);
+        instantTimerRef.current = null;
+      }
+      setInstantFeedback({ key, state: 'saving' });
+      const label = IMMEDIATE_LABELS[key];
+      try {
+        const result = await window.electronAPI.saveSettings(next);
+        if (result && result.success === false) {
+          throw new Error(result.error || '保存失败');
+        }
+        setInstantFeedback({ key, state: 'success', message: `${label}已保存并立即生效` });
+        scheduleInstantClear(key);
+      } catch (err: any) {
+        // 回滚到变更前的值，保证界面与实际持久化配置一致
+        const latest = settingsRef.current;
+        const reverted = { ...latest, [key]: previousValue } as SettingsData;
+        settingsRef.current = reverted;
+        setSettings(reverted);
+        if (key === 'theme') applyTheme(previousValue as 'light' | 'dark');
+        const reason = err?.message || '请稍后重试';
+        setInstantFeedback({
+          key,
+          state: 'error',
+          message: `${label}保存失败，已恢复原设置：${reason}`,
+          retry: () => {
+            void applyImmediateChange(key, value, previousValue);
+          },
+        });
+      }
+    },
+    [scheduleInstantClear],
+  );
+
   // ── 立即生效: 主题 ──
   const handleThemeChange = useCallback((theme: 'light' | 'dark') => {
-    setSettings((prev) => ({ ...prev, theme }));
-    applyTheme(theme);
-    // 主题也持久化，但不阻塞
-    window.electronAPI.saveSettings({ ...settings, theme }).catch(() => {});
-  }, [settings]);
+    if (settingsRef.current.theme === theme) return;
+    void applyImmediateChange('theme', theme, settingsRef.current.theme);
+  }, [applyImmediateChange]);
 
   // ── 立即生效: 开关 ──
   const handleImmediateToggle = useCallback(
     (key: 'autoStart' | 'minimizeToTray', val: boolean) => {
-      setSettings((prev) => {
-        const next = { ...prev, [key]: val };
-        // 立即持久化
-        window.electronAPI.saveSettings(next).catch(() => {});
-        return next;
-      });
+      if (settingsRef.current[key] === val) return;
+      void applyImmediateChange(key, val, settingsRef.current[key]);
     },
-    [],
+    [applyImmediateChange],
   );
 
   // ── 显式保存: 连接地址 ──
@@ -188,42 +258,56 @@ export default function SettingsShell() {
     if (!hasConnectionDraft) return;
     setIsSaving(true);
     setSaveStatus('idle');
+    setStatusMessage('');
     try {
       const result = await window.electronAPI.saveSettings({
-        ...settings,
+        ...settingsRef.current,
         relayUrl: draftRelayUrl,
         relayApiUrl: draftRelayApiUrl,
         connectionMode: draftMode,
         transferPolicy: draftPolicy,
       });
       if (result.success) {
-        setSettings((prev) => ({
-          ...prev,
+        const saved: SettingsData = {
+          ...settingsRef.current,
           relayUrl: draftRelayUrl,
           relayApiUrl: draftRelayApiUrl,
           connectionMode: draftMode,
           transferPolicy: draftPolicy,
-        }));
+        };
+        settingsRef.current = saved;
+        setSettings(saved);
         setSaveStatus('success');
-        setStatusMessage(result.reconnected ? '已保存并重新连接 Relay' : '已保存');
+        let message = '已保存';
+        if (result.reconnected) {
+          message = '已保存并重新连接 Relay';
+        } else if (result.reconnectError) {
+          message = `已保存，但重新连接 Relay 失败：${result.reconnectError}`;
+        }
+        setStatusMessage(message);
+        // footer 在保存成功后因草稿清空而隐藏，用 toast 保证成功结果始终可见
+        showToast(result.reconnectError && !result.reconnected ? 'warning' : 'success', message);
         setTimeout(() => setSaveStatus('idle'), 3000);
       } else {
+        // 保存失败时保留草稿与 footer，方便直接修改或重试
         setSaveStatus('error');
-        setStatusMessage(result.error || '保存失败');
+        setStatusMessage(result.error || '请稍后重试');
       }
-    } catch {
+    } catch (err: any) {
       setSaveStatus('error');
-      setStatusMessage('保存失败');
+      setStatusMessage(err?.message || '请稍后重试');
     } finally {
       setIsSaving(false);
     }
-  }, [settings, draftRelayUrl, draftRelayApiUrl, draftMode, draftPolicy, hasConnectionDraft]);
+  }, [draftRelayUrl, draftRelayApiUrl, draftMode, draftPolicy, hasConnectionDraft]);
 
   const handleDiscardConnection = useCallback(() => {
     setDraftRelayUrl(settings.relayUrl);
     setDraftRelayApiUrl(settings.relayApiUrl);
     setDraftMode(settings.connectionMode);
     setDraftPolicy(settings.transferPolicy);
+    setSaveStatus('idle');
+    setStatusMessage('');
   }, [settings]);
 
   const handleModeChange = useCallback((mode: SettingsData['connectionMode']) => {
@@ -266,6 +350,7 @@ export default function SettingsShell() {
   const handleSaveUploadPaths = useCallback(async () => {
     setIsSavingPaths(true);
     setPathsSaveStatus('idle');
+    setPathsSaveError('');
     try {
       // 空输入回落到平台默认路径，避免把空字符串写进配置导致后续落盘失败
       const normalized = { ...uploadPaths };
@@ -275,13 +360,19 @@ export default function SettingsShell() {
         });
       }
       const result = await window.electronAPI.setUploadPaths(normalized);
-      setPathsSaveStatus(result.success ? 'success' : 'error');
       if (result.success) {
         setUploadPaths(normalized);
+        setSavedUploadPaths(normalized);
+        setPathsSaveStatus('success');
         setTimeout(() => setPathsSaveStatus('idle'), 3000);
+      } else {
+        // 保存失败时保留草稿，显示主进程返回的原因
+        setPathsSaveStatus('error');
+        setPathsSaveError(result.error || '请稍后重试');
       }
-    } catch {
+    } catch (err: any) {
       setPathsSaveStatus('error');
+      setPathsSaveError(err?.message || '请稍后重试');
     } finally {
       setIsSavingPaths(false);
     }
@@ -322,6 +413,12 @@ export default function SettingsShell() {
     (draftRelayUrl.includes(`127.0.0.1:${lrPort}`) ||
       draftRelayUrl.includes(`localhost:${lrPort}`));
 
+  const hasUploadPathsDraft =
+    !savedUploadPaths ||
+    (Object.keys(uploadPaths) as (keyof UploadPaths)[]).some(
+      (cat) => (uploadPaths[cat] ?? '') !== (savedUploadPaths[cat] ?? ''),
+    );
+
   if (isLoading) {
     return (
       <div className="flex h-full">
@@ -358,6 +455,7 @@ export default function SettingsShell() {
               minimizeToTray={settings.minimizeToTray}
               onAutoStartChange={(v) => handleImmediateToggle('autoStart', v)}
               onMinimizeChange={(v) => handleImmediateToggle('minimizeToTray', v)}
+              feedback={instantFeedback && instantFeedback.key !== 'theme' ? instantFeedback : null}
             />
           )}
 
@@ -365,6 +463,7 @@ export default function SettingsShell() {
             <AppearanceSettings
               theme={settings.theme}
               onThemeChange={handleThemeChange}
+              feedback={instantFeedback && instantFeedback.key === 'theme' ? instantFeedback : null}
             />
           )}
 
@@ -424,6 +523,8 @@ export default function SettingsShell() {
               onResetPath={handleResetUploadPath}
               isSaving={isSavingPaths}
               saveStatus={pathsSaveStatus}
+              saveError={pathsSaveError}
+              hasDraft={hasUploadPathsDraft}
               onSave={handleSaveUploadPaths}
             />
           )}
@@ -435,10 +536,18 @@ export default function SettingsShell() {
 
         {/* ── 未保存变更 sticky footer ── */}
         {connectionFooterVisible && (
-          <div className="sticky bottom-0 flex items-center justify-between border-t border-[color-mix(in_srgb,currentColor_8%,transparent)] bg-surface-canvas/95 px-6 py-3 backdrop-blur">
-            <span className="text-sm text-muted-foreground">有未保存的更改</span>
-            <div className="flex items-center gap-2">
-              <Button variant="ghost" onClick={handleDiscardConnection}>丢弃</Button>
+          <div className="sticky bottom-0 flex items-center justify-between gap-4 border-t border-[color-mix(in_srgb,currentColor_8%,transparent)] bg-surface-canvas/95 px-6 py-3 backdrop-blur">
+            {saveStatus === 'error' ? (
+              <p role="alert" className="min-w-0 text-sm text-danger-text">
+                保存失败，修改仍保留在草稿中：{statusMessage || '请稍后重试'}
+              </p>
+            ) : (
+              <span className="text-sm text-muted-foreground">
+                {isSaving ? '正在保存…' : '有未保存的更改'}
+              </span>
+            )}
+            <div className="flex shrink-0 items-center gap-2">
+              <Button variant="ghost" onClick={handleDiscardConnection} disabled={isSaving}>丢弃</Button>
               <Button variant="primary" onClick={handleSaveConnection} disabled={isSaving}>
                 {isSaving ? '保存中…' : '保存'}
               </Button>

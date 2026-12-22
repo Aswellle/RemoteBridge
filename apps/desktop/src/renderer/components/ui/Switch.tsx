@@ -16,6 +16,8 @@ export interface SwitchProps {
   onChange: (val: boolean) => void;
   label?: string;
   description?: string;
+  /** 无内联 label 时（如配合 SettingRow 使用）为开关提供可访问名称 */
+  ariaLabel?: string;
   disabled?: boolean;
   id?: string;
 }
@@ -25,6 +27,7 @@ export function Switch({
   onChange,
   label,
   description,
+  ariaLabel,
   disabled = false,
   id,
 }: SwitchProps) {
@@ -48,6 +51,7 @@ export function Switch({
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-label={label ? undefined : ariaLabel}
         aria-labelledby={label ? labelId : undefined}
         disabled={disabled}
         onClick={() => !disabled && onChange(!checked)}

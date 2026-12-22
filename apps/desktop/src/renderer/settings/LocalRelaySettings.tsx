@@ -118,14 +118,14 @@ export function LocalRelaySettings({
               onBlur={onPortSave}
               className="h-9 w-24 rounded-sm border border-transparent bg-surface-subtle px-3 font-mono text-sm focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring disabled:cursor-not-allowed disabled:opacity-60"
             />
-            <span className="text-xs text-muted-foreground">修改后重启生效</span>
+            <span className="text-xs text-muted-foreground">失焦自动保存，重启后生效</span>
           </div>
           <Divider />
           <SettingRow
             title="随应用启动"
-            description="打开应用时自动启动本地 Relay"
+            description="打开应用时自动启动本地 Relay（修改后立即生效）"
             disabled={!available}
-            control={<Switch checked={autoStart} onChange={onAutoStart} />}
+            control={<Switch checked={autoStart} onChange={onAutoStart} ariaLabel="随应用启动" />}
           />
         </div>
       </Section>
