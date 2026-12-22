@@ -161,7 +161,9 @@ test.describe('desktop renderer (mock electronAPI) accessibility', () => {
     await input.fill('键盘发送测试');
     await input.press('Enter');
     await expect(page.getByText('键盘发送测试', { exact: true })).toBeVisible();
+    await expect(page.getByText('已提交', { exact: true })).toBeVisible();
     await expect(input).toHaveValue('');
+    await assertThemesClean(page, '消息中心（发送后）');
   });
 
   test('安全审计页：双主题 axe', async ({ page }) => {
