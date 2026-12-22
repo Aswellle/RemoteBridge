@@ -10,6 +10,7 @@ import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { initTheme } from '@/lib/theme';
 import { ResumeUploadsPrompt } from '@/components/ResumeUploadsPrompt';
+import { useDialogA11y } from '@/components/ui/Dialog';
 
 const NAV_ITEMS = [
   { href: '/dashboard', label: '概览', icon: LayoutDashboard, exact: true },
@@ -65,10 +66,12 @@ function SidebarContent({
         </div>
         {/* Close button - mobile only */}
         <button
+          type="button"
           onClick={onClose}
+          aria-label="关闭导航菜单"
           className="lg:hidden p-1 rounded hover:bg-secondary text-muted-foreground"
         >
-          <X className="w-5 h-5" />
+          <X className="w-5 h-5" aria-hidden="true" />
         </button>
       </div>
 
@@ -143,7 +146,7 @@ function SidebarContent({
         {connectionStatus === 'connected' && !confirmingReturn && (
           <button
             onClick={onDisconnect}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-destructive/20 hover:bg-destructive/40 text-destructive text-sm rounded-lg transition-colors"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm rounded-lg transition-colors"
           >
             <Unlink className="w-4 h-4" />
             断开连接
@@ -199,23 +202,26 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const hamburgerRef = useRef<HTMLButtonElement | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
 
-  // 移动端抽屉的键盘可达性：打开时移焦进抽屉、Escape 关闭、
-  // 关闭后把焦点返还给汉堡按钮（此前仅遮罩点击可关）
+  // 移动端抽屉的键盘可达性：打开时移焦进抽屉、Tab/Shift+Tab 在抽屉内循环、
+  // Escape 关闭、关闭后把焦点返还给汉堡按钮。
+  useDialogA11y({
+    open: sidebarOpen,
+    containerRef: drawerRef,
+    onClose: () => setSidebarOpen(false),
+    returnFocusRef: hamburgerRef,
+    focusContainer: true,
+  });
+
+  // 抽屉打开时窗口放大到桌面断点：抽屉被 CSS 隐藏但状态仍在，
+  // 必须关闭它，否则主内容区会因为 inert 持续不可交互
   useEffect(() => {
     if (!sidebarOpen) return;
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    drawerRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        setSidebarOpen(false);
-      }
+    const desktopQuery = window.matchMedia('(min-width: 1024px)');
+    const onDesktopChange = (event: MediaQueryListEvent) => {
+      if (event.matches) setSidebarOpen(false);
     };
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      (previouslyFocused ?? hamburgerRef.current)?.focus?.();
-    };
+    desktopQuery.addEventListener('change', onDesktopChange);
+    return () => desktopQuery.removeEventListener('change', onDesktopChange);
   }, [sidebarOpen]);
 
   // 应用持久化主题（设置页切换时即时生效，这里保证刷新/直达不丢）
@@ -264,7 +270,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </aside>
 
       {/* Mobile hamburger */}
-      <div className="lg:hidden fixed top-0 left-0 z-40 p-3">
+      <div className="lg:hidden fixed top-0 left-0 z-40 p-3" inert={sidebarOpen}>
         <button
           ref={hamburgerRef}
           onClick={() => setSidebarOpen(true)}
@@ -273,7 +279,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           aria-controls="mobile-nav-drawer"
           className="p-2 rounded-lg bg-card border border-border text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
         >
-          <Menu className="w-5 h-5" />
+          <Menu className="w-5 h-5" aria-hidden="true" />
         </button>
       </div>
 
@@ -319,7 +325,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </AnimatePresence>
 
       {/* 主内容区 */}
-      <main className="flex-1 min-w-0 overflow-auto pt-14 lg:pt-0">
+      <main className="flex-1 min-w-0 overflow-auto pt-14 lg:pt-0" inert={sidebarOpen}>
         <ResumeUploadsPrompt />
         {children}
       </main>

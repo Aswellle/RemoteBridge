@@ -11,6 +11,7 @@ import { usePreview } from '@/hooks/usePreview';
 import { useAppStore } from '@/store/app-store';
 import { canShareFile, mimeTypeForExtension, shareFileData } from '@/lib/share-file';
 import { logger } from '@/lib/logger';
+import { useDialogA11y } from '@/components/ui/Dialog';
 
 // 按需加载预览组件：同一时间只会渲染其中一个，拆分后非激活类型不进入主 bundle
 const ImageViewer = dynamic(() => import('@/components/previews/ImageViewer'), { ssr: false });
@@ -62,50 +63,13 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
       clearPreview();
     };
   }, [filePath, requestPreview, clearPreview, localCategory, isPreviewBlocked]);
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
-
-  // 焦点陷阱：模态打开时把 Tab 循环锁定在模态内，关闭后焦点回到触发元素
+  // 统一焦点圈定 + ESC 关闭 + 关闭后焦点归还给触发元素
   const modalRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    triggerRef.current = (document.activeElement as HTMLElement) ?? null;
-    const focusables = () =>
-      Array.from(
-        modalRef.current?.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-        ) ?? []
-      ).filter((el) => !el.hasAttribute('disabled') && el.offsetParent !== null);
-    // 打开后把焦点移到模态内第一个可聚焦元素
-    const first = focusables()[0];
-    first?.focus();
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab') return;
-      const items = focusables();
-      if (items.length === 0) return;
-      const firstEl = items[0];
-      const lastEl = items[items.length - 1];
-      if (e.shiftKey && document.activeElement === firstEl) {
-        e.preventDefault();
-        lastEl.focus();
-      } else if (!e.shiftKey && document.activeElement === lastEl) {
-        e.preventDefault();
-        firstEl.focus();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      // 关闭后焦点回到触发元素
-      triggerRef.current?.focus();
-    };
-  }, []);
+  useDialogA11y({
+    open: true,
+    containerRef: modalRef,
+    onClose,
+  });
 
   // 下载文件
   const handleDownload = useCallback(() => {
@@ -184,6 +148,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
           role="dialog"
           aria-modal="true"
           aria-labelledby="file-preview-title"
+          tabIndex={-1}
           ref={modalRef}
           initial={{ opacity: 0, scale: 0.9, y: 20 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -202,7 +167,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                 onClick={handleOpenNewTab}
                 className="flex items-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
                 title="在新标签页全屏打开"
-                aria-label="在新标签页全屏打开"
+                aria-label="新标签页打开"
               >
                 <ExternalLink className="w-4 h-4" />
                 <span className="hidden sm:inline">新标签页打开</span>

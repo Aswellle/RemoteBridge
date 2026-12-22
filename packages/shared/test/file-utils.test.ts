@@ -1,9 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   buildFileEtag,
   getFileCategory,
   isPreviewableFile,
   formatFileSize,
+  formatRelativeTime,
   getFileExtension,
   getFileName,
   getParentPath,
@@ -53,6 +54,30 @@ describe('formatFileSize', () => {
     expect(formatFileSize(1024)).toBe('1 KB');
     expect(formatFileSize(1536)).toBe('1.5 KB');
     expect(formatFileSize(1024 * 1024)).toBe('1 MB');
+  });
+});
+
+describe('formatRelativeTime', () => {
+  it('formats recent timestamps in Chinese relative units', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    try {
+      expect(formatRelativeTime(Date.now() - 10_000)).toBe('刚刚');
+      expect(formatRelativeTime(Date.now() - 5 * 60_000)).toBe('5 分钟前');
+      expect(formatRelativeTime(Date.now() - 3 * 3600_000)).toBe('3 小时前');
+      expect(formatRelativeTime(Date.now() - 2 * 86400_000)).toBe('2 天前');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('formats older timestamps as zh-CN dates', () => {
+    const timestamp = Date.UTC(2023, 10, 15, 12, 0, 0);
+    expect(formatRelativeTime(timestamp)).toBe(new Date(timestamp).toLocaleDateString('zh-CN'));
+  });
+
+  it('returns Invalid Date instead of throwing for non-finite timestamps', () => {
+    expect(formatRelativeTime(Number.NaN)).toBe('Invalid Date');
   });
 });
 

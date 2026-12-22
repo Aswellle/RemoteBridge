@@ -238,7 +238,11 @@ export interface AppState {
   addDownload: (download: AppState['activeDownloads'][0]) => void;
   updateDownload: (id: string, updates: Partial<AppState['activeDownloads'][0]>) => void;
   clearCompletedDownloads: () => void;
-  sendMessage: (content: string) => void;
+  /**
+   * 发送文本消息：先写入 outbox 再交给 WS 发送，仍走原有 outbox 状态机。
+   * 返回 false 表示当前无会话或连接不可用、消息未进入 outbox（调用方应保留草稿）。
+   */
+  sendMessage: (content: string) => boolean;
   /** 重连后重发仍为 queued 的消息；返回重发条数 */
   flushMessageOutbox: () => number;
   /**
@@ -830,8 +834,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   // 发送消息
   sendMessage: (content) => {
     const { wsInstance, sessionId } = get();
-    if (!sessionId) return;
-    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return;
+    if (!sessionId) return false;
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return false;
 
     const messageId = crypto.randomUUID();
     const now = Date.now();
@@ -870,6 +874,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       timestamp: now,
       deliveryState: 'queued',
     });
+    return true;
   },
 
   /**

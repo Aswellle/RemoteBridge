@@ -8,13 +8,16 @@
  */
 import { Section } from '../components/ui';
 import { Moon, Sun } from 'lucide-react';
+import { InstantSaveFeedback, SaveModelHint, type InstantFeedbackState } from './SaveModelHint';
 
 export interface AppearanceSettingsProps {
   theme: 'light' | 'dark';
   onThemeChange: (theme: 'light' | 'dark') => void;
+  /** 即时保存结果反馈（保存中 / 已保存 / 失败并已回滚） */
+  feedback?: InstantFeedbackState | null;
 }
 
-export function AppearanceSettings({ theme, onThemeChange }: AppearanceSettingsProps) {
+export function AppearanceSettings({ theme, onThemeChange, feedback }: AppearanceSettingsProps) {
   const options: { value: 'dark' | 'light'; label: string; icon: React.ReactNode }[] = [
     { value: 'dark', label: '暗色', icon: <Moon className="[&>svg]:size-[18px]" /> },
     { value: 'light', label: '亮色', icon: <Sun className="[&>svg]:size-[18px]" /> },
@@ -25,6 +28,8 @@ export function AppearanceSettings({ theme, onThemeChange }: AppearanceSettingsP
       <header className="mb-6">
         <h2 className="text-2xl font-semibold text-foreground">外观</h2>
         <p className="mt-1 text-sm text-muted-foreground">切换应用主题</p>
+        <SaveModelHint mode="instant" />
+        <InstantSaveFeedback feedback={feedback} />
       </header>
 
       <Section title="主题">

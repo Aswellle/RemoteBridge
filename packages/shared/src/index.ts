@@ -20,6 +20,9 @@ export * from './file-signature';
 // 安全日志 UI 常量（事件类型标签/颜色）
 export * from './security-log-ui';
 
+// 跨端消息状态展示词汇
+export * from './message-status-ui';
+
 // 跨平台系统字体栈（零网络依赖）
 export * from './ui-fonts';
 export * from './hash';

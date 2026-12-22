@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mockRest, mockWs, openConnected, openMobileConnected, seedSession, waitForFrame } from './support';
 
 /**
@@ -139,6 +139,209 @@ test.describe('messages — outbox 投递状态', () => {
   });
 });
 
+test.describe('messages — 移动端输入区', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test.beforeEach(async ({ page }) => {
+    // Next.js 开发态浮标停在左下角，小视口下会盖住底部左侧的附件按钮
+    await page.addInitScript(() => {
+      const style = document.createElement('style');
+      style.textContent = 'nextjs-portal { display: none !important; }';
+      document.addEventListener('DOMContentLoaded', () => document.head.appendChild(style));
+    });
+  });
+
+  test('输入区贴合安全区，软键盘弹出时消息页收缩到键盘上方', async ({ page }) => {
+    await page.addInitScript(() => {
+      // 模拟 iOS Safari 软键盘：只缩小 visualViewport，布局视口保持不变
+      const listeners = new Map<string, Set<() => void>>();
+      const state = { height: window.innerHeight, offsetTop: 0 };
+      const fake = {
+        get height() {
+          return state.height;
+        },
+        get width() {
+          return window.innerWidth;
+        },
+        get offsetTop() {
+          return state.offsetTop;
+        },
+        get offsetLeft() {
+          return 0;
+        },
+        get scale() {
+          return 1;
+        },
+        addEventListener(type: string, listener: () => void) {
+          const set = listeners.get(type) ?? new Set<() => void>();
+          set.add(listener);
+          listeners.set(type, set);
+        },
+        removeEventListener(type: string, listener: () => void) {
+          listeners.get(type)?.delete(listener);
+        },
+      };
+      Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => fake });
+      (window as unknown as { __setKeyboardInset: (inset: number) => void }).__setKeyboardInset = (inset) => {
+        state.height = window.innerHeight - inset;
+        for (const listener of listeners.get('resize') ?? []) listener();
+      };
+    });
+
+    await seedSession(page);
+    await mockRest(page);
+    await mockWs(page);
+    await openMobileConnected(page, '/dashboard/messages');
+
+    const input = page.getByLabel('消息输入');
+    const attach = page.getByRole('button', { name: '发送文件', exact: true });
+    const send = page.getByRole('button', { name: '发送', exact: true });
+    await expect(input).toBeVisible();
+    await expect(attach).toBeVisible();
+    await expect(send).toBeVisible();
+
+    // 输入区三个控件完整落在 390px 视口内，页面不产生横向滚动
+    for (const box of [await attach.boundingBox(), await input.boundingBox(), await send.boundingBox()]) {
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(844);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    // 底部输入栏预留 iOS home indicator 安全区（桌面模拟下 env() 为 0，仍保留 12px 基础留白）
+    const composerPaddingBottom = await page.evaluate(() => {
+      const form = document.querySelector('main form');
+      return form?.parentElement ? getComputedStyle(form.parentElement).paddingBottom : '';
+    });
+    expect(parseFloat(composerPaddingBottom)).toBeGreaterThanOrEqual(12);
+
+    const rootHeight = () =>
+      page.evaluate(() => {
+        const root = Array.from(document.querySelectorAll('main > div')).find((el) =>
+          el.textContent?.includes('消息中心'),
+        ) as HTMLElement | undefined;
+        return root ? root.style.height : null;
+      });
+
+    // 键盘弹出（可视高度减少 300px）：消息页收缩，输入栏上移后仍完整可见
+    await page.evaluate(() => {
+      (window as unknown as { __setKeyboardInset: (inset: number) => void }).__setKeyboardInset(300);
+    });
+    await expect.poll(rootHeight).toBe('calc(100% - 300px)');
+    await expect
+      .poll(async () => {
+        const box = await input.boundingBox();
+        return box ? Math.round(box.y + box.height) : Infinity;
+      })
+      .toBeLessThanOrEqual(844 - 300);
+
+    // 键盘收起后恢复原高度
+    await page.evaluate(() => {
+      (window as unknown as { __setKeyboardInset: (inset: number) => void }).__setKeyboardInset(0);
+    });
+    await expect.poll(rootHeight).toBe('');
+  });
+
+  test('移动端可通过附件入口选择文件并打开适配视口的发送确认框', async ({ page }) => {
+    await page.addInitScript(() => {
+      // 强制走隐藏 input 路径：File System Access 选择器无法由 Playwright 驱动
+      Object.defineProperty(window, 'showOpenFilePicker', { configurable: true, value: undefined });
+    });
+
+    await seedSession(page);
+    await mockRest(page);
+    const ws = await mockWs(page);
+    await openMobileConnected(page, '/dashboard/messages');
+    const socket = await ws.route;
+
+    const attach = page.getByRole('button', { name: '发送文件', exact: true });
+    await expect(attach).toBeVisible();
+    const chooserPromise = page.waitForEvent('filechooser');
+    await attach.click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles({ name: 'report.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+
+    const dialog = page.getByRole('dialog', { name: '发送文件' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText('report.txt', { exact: true })).toBeVisible();
+
+    // 开发态 StrictMode 会双调用 effect，同一协商请求可能发出两次带不同 requestId 的帧，
+    // 逐个按 requestId 回应，生产构建下的单次请求同样适用
+    const answered = new Set<string>();
+    const answerPending = async () => {
+      for (const frame of ws.sent) {
+        const requestId = frame.payload?.requestId;
+        if (typeof requestId !== 'string' || answered.has(`${frame.type}:${requestId}`)) continue;
+        answered.add(`${frame.type}:${requestId}`);
+        if (frame.type === 'CMD_LIST_UPLOAD_TARGETS') {
+          await socket.send(
+            JSON.stringify({
+              id: `upload-targets-${answered.size}`,
+              type: 'RESP_UPLOAD_TARGETS',
+              payload: {
+                requestId,
+                targets: [{ category: 'documents', path: 'D:\\Uploads\\documents' }],
+              },
+              timestamp: Date.now(),
+            }),
+          );
+        } else if (frame.type === 'CMD_UPLOAD_PRECHECK') {
+          await socket.send(
+            JSON.stringify({
+              id: `upload-precheck-${answered.size}`,
+              type: 'RESP_UPLOAD_PRECHECK',
+              payload: { requestId, fileName: 'report.txt', exists: false },
+              timestamp: Date.now(),
+            }),
+          );
+        }
+      }
+    };
+    await expect
+      .poll(
+        async () => {
+          await answerPending();
+          return dialog.getByText('无冲突', { exact: true }).isVisible();
+        },
+        { timeout: 10_000 },
+      )
+      .toBe(true);
+
+    const startButton = dialog.getByRole('button', { name: '发送 1 个', exact: true });
+    await expect(startButton).toBeEnabled();
+
+    // 统一 Dialog 行为：初始焦点在对话框内，Tab/Shift+Tab 在对话框内圈闭
+    const focusInDialog = () =>
+      page.evaluate(() => {
+        const dialogEl = document.querySelector('[role="dialog"][aria-label="发送文件"]');
+        return !!dialogEl && !!document.activeElement && dialogEl.contains(document.activeElement);
+      });
+    await expect.poll(focusInDialog).toBe(true);
+    const closeButton = dialog.getByRole('button', { name: '关闭' });
+    await startButton.focus();
+    await page.keyboard.press('Tab');
+    await expect(closeButton).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(startButton).toBeFocused();
+
+    // 确认框在移动端视口内完整可见，不超出上下左右边界
+    const box = await dialog.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.y).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(844);
+
+    // Escape 关闭确认框，焦点回到附件入口，不产生上传请求帧
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(attach).toBeFocused();
+    await expect(page.getByLabel('消息输入')).toBeVisible();
+    expect(ws.sent.some((f) => f.type === 'UPLOAD_START')).toBe(false);
+  });
+});
+
 test.describe('settings — 下载暂存面板', () => {
   test('shows the staging section with a disabled clear button when nothing is staged', async ({ page }) => {
     await seedSession(page);
@@ -152,6 +355,80 @@ test.describe('settings — 下载暂存面板', () => {
     await expect(page.getByRole('button', { name: '清理下载暂存' })).toBeDisabled();
     // 面板要说明暂存的 TTL 语义，否则用户不知道这些字节会自己消失
     await expect(page.getByText(/小时未更新的暂存会自动清理/)).toBeVisible();
+  });
+
+  test('清理暂存先确认后果，Escape 取消，确认后清除占用并归还焦点', async ({ page }) => {
+    await seedSession(page);
+    await mockRest(page);
+    await mockWs(page);
+
+    await openConnected(page, '/dashboard/settings');
+    await expect(page.getByRole('heading', { name: '下载暂存' })).toBeVisible({ timeout: 10_000 });
+
+    // 写入一条与 opfs-staging 相同结构的未完成下载记录（STAGING_DB / STAGING_STORE）
+    await page.evaluate(async () => {
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open('rb-download-staging', 1);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains('staging')) {
+            db.createObjectStore('staging', { keyPath: 'downloadId' });
+          }
+        };
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction('staging', 'readwrite');
+          tx.objectStore('staging').put({
+            downloadId: 'e2e-staging-1',
+            fileName: 'partial.bin',
+            totalBytes: 4096,
+            bytesWritten: 2048,
+            updatedAt: Date.now(),
+          });
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+        request.onerror = () => reject(request.error);
+      });
+    });
+
+    await page.getByRole('button', { name: '刷新下载暂存占用' }).click();
+    const clearButton = page.getByRole('button', { name: '清理下载暂存' });
+    await expect(clearButton).toBeEnabled({ timeout: 5_000 });
+    await expect(page.getByText('1 个 · 2 KB')).toBeVisible();
+
+    await clearButton.click();
+    const dialog = page.getByRole('dialog', { name: '清理下载暂存？' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('将取消进行中的下载');
+    await expect(dialog).toContainText('1 个');
+    await expect(dialog).toContainText('2 KB');
+    await expect(dialog).toContainText('无法撤销');
+
+    const cancel = dialog.getByRole('button', { name: '取消' });
+    const confirm = dialog.getByRole('button', { name: '确认清理' });
+    // 危险操作默认聚焦取消；Tab / Shift+Tab 圈闭在对话框内
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(confirm).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(cancel).toBeFocused();
+
+    // Escape 取消：不清理暂存，焦点回到触发按钮
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(clearButton).toBeFocused();
+    await expect(page.getByText('1 个 · 2 KB')).toBeVisible();
+
+    // 确认清理：成功后关闭对话框、刷新占用并禁用按钮
+    await clearButton.click();
+    await dialog.getByRole('button', { name: '确认清理' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(clearButton).toBeDisabled({ timeout: 5_000 });
+    await expect(page.getByText('0 个 · 0 B')).toBeVisible();
   });
 });
 
@@ -197,5 +474,266 @@ test.describe('navigation — 移动端抽屉', () => {
 
     await expect(page).toHaveURL(/\/dashboard\/settings$/);
     await expect(drawer).toBeHidden();
+  });
+
+  test('Tab and Shift+Tab cycle inside the drawer while the page behind is inert', async ({ page }) => {
+    await seedSession(page);
+    await mockRest(page);
+    await mockWs(page);
+
+    await openMobileConnected(page, '/dashboard/messages');
+
+    const hamburger = page.getByRole('button', { name: '打开导航菜单' });
+    await hamburger.click();
+
+    const drawer = page.getByRole('dialog', { name: '导航菜单' });
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toBeFocused();
+
+    // 抽屉打开时背景（主内容区与汉堡按钮容器）不可聚焦、不可交互
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector('main')?.hasAttribute('inert') ?? false))
+      .toBe(true);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const trigger = document.querySelector('[aria-controls="mobile-nav-drawer"]');
+          return trigger?.parentElement?.hasAttribute('inert') ?? false;
+        }),
+      )
+      .toBe(true);
+    const backgroundFocusBlocked = await page.evaluate(() => {
+      const background = document.querySelector('main button, main a, main input') as HTMLElement | null;
+      if (!background) return true;
+      background.focus();
+      const drawerEl = document.getElementById('mobile-nav-drawer');
+      return !!drawerEl && !!document.activeElement && drawerEl.contains(document.activeElement);
+    });
+    expect(backgroundFocusBlocked).toBe(true);
+
+    const focusables = drawer.locator('a[href], button:not([disabled])');
+    const count = await focusables.count();
+    expect(count).toBeGreaterThan(1);
+    const closeButton = drawer.getByRole('button', { name: '关闭导航菜单' });
+    const lastFocusable = focusables.nth(count - 1);
+
+    // 焦点仍在抽屉容器上时按 Shift+Tab，应进入最后一项而不是遮罩后的页面
+    await page.keyboard.press('Shift+Tab');
+    await expect(lastFocusable).toBeFocused();
+
+    // 最后一项 Tab 回到首项（关闭按钮，读屏可读出名称）
+    await page.keyboard.press('Tab');
+    await expect(closeButton).toBeFocused();
+
+    // 首项 Shift+Tab 回到最后一项
+    await page.keyboard.press('Shift+Tab');
+    await expect(lastFocusable).toBeFocused();
+
+    // 从首项开始正向 Tab 完整一圈，焦点始终留在抽屉内并最终回到首项
+    await page.keyboard.press('Tab');
+    await expect(closeButton).toBeFocused();
+    for (let i = 0; i < count; i += 1) {
+      await page.keyboard.press('Tab');
+      const focusInsideDrawer = await page.evaluate(() => {
+        const drawerEl = document.getElementById('mobile-nav-drawer');
+        return !!drawerEl && !!document.activeElement && drawerEl.contains(document.activeElement);
+      });
+      expect(focusInsideDrawer).toBe(true);
+    }
+    await expect(closeButton).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await expect(hamburger).toBeFocused();
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector('main')?.hasAttribute('inert') ?? false))
+      .toBe(false);
+
+    // 打开抽屉后把窗口放大到桌面断点：抽屉自动关闭，主内容区恢复可交互
+    await hamburger.click();
+    await expect(drawer).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector('main')?.hasAttribute('inert') ?? false))
+      .toBe(true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(drawer).toBeHidden();
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector('main')?.hasAttribute('inert') ?? false))
+      .toBe(false);
+  });
+});
+
+test.describe('files — 移动端传输面板', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  const FILE_ENTRIES = [
+    {
+      name: 'docs',
+      path: '/docs',
+      type: 'dir',
+      size: 0,
+      modifiedAt: 1_700_000_000,
+      extension: '',
+      isPreviewable: false,
+      permission: 'readonly',
+    },
+    ...Array.from({ length: 12 }, (_, i) => ({
+      name: `report-${String(i + 1).padStart(2, '0')}.pdf`,
+      path: `/report-${String(i + 1).padStart(2, '0')}.pdf`,
+      type: 'file',
+      size: 1024 * (i + 1),
+      modifiedAt: 1_700_000_000 + i,
+      extension: 'pdf',
+      isPreviewable: true,
+      permission: 'download',
+    })),
+  ];
+
+  /** 打开文件页并返回白名单根目录列表，等待文件行渲染 */
+  async function openFilesPage(page: Page, mobile: boolean) {
+    await seedSession(page);
+    await mockRest(page);
+    const ws = await mockWs(page);
+    if (mobile) {
+      await openMobileConnected(page, '/dashboard/files');
+    } else {
+      await openConnected(page, '/dashboard/files');
+    }
+    const frame = await waitForFrame(ws.sent, 'CMD_LIST_ALLOWED');
+    const socket = await ws.route;
+    await socket.send(
+      JSON.stringify({
+        id: 'dir-list-1',
+        type: 'RESP_DIR_LIST',
+        payload: {
+          requestId: frame.payload?.requestId,
+          path: null,
+          entries: FILE_ENTRIES,
+          parentPath: null,
+        },
+        timestamp: Date.now(),
+      }),
+    );
+    await expect(page.getByText('report-01.pdf', { exact: true })).toBeVisible({ timeout: 10_000 });
+  }
+
+  function transferTrigger(page: Page) {
+    return page.locator('button[aria-controls="mobile-transfer-sheet"]');
+  }
+
+  test('390px 宽度下文件列表占据首屏且传输面板默认收起', async ({ page }) => {
+    await openFilesPage(page, true);
+
+    const trigger = transferTrigger(page);
+    await expect(trigger).toBeVisible();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger).toContainText('传输中心');
+
+    const dialog = page.getByRole('dialog', { name: '传输中心' });
+    await expect(dialog).toBeHidden();
+
+    // 首屏直接显示文件列表与首批文件行，而不是被固定 420px 的传输面板挤到下方
+    const list = page.locator('ul').first();
+    await expect(list).toBeVisible();
+    const listBox = await list.boundingBox();
+    const firstRowBox = await page.getByText('report-01.pdf', { exact: true }).boundingBox();
+    const barBox = await trigger.boundingBox();
+    expect(listBox).not.toBeNull();
+    expect(firstRowBox).not.toBeNull();
+    expect(barBox).not.toBeNull();
+    expect(listBox!.y).toBeLessThan(844 * 0.6);
+    // 第一条文件行完整位于底部摘要条上方
+    expect(firstRowBox!.y + firstRowBox!.height).toBeLessThanOrEqual(barBox!.y + 1);
+  });
+
+  test('360px 短屏下首屏仍保留文件浏览空间', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await openFilesPage(page, true);
+
+    const trigger = transferTrigger(page);
+    await expect(trigger).toBeVisible();
+    await expect(page.getByText('report-01.pdf', { exact: true })).toBeVisible();
+    await expect(page.getByText('report-02.pdf', { exact: true })).toBeVisible();
+
+    const firstRowBox = await page.getByText('report-01.pdf', { exact: true }).boundingBox();
+    const secondRowBox = await page.getByText('report-02.pdf', { exact: true }).boundingBox();
+    const barBox = await trigger.boundingBox();
+    expect(firstRowBox).not.toBeNull();
+    expect(secondRowBox).not.toBeNull();
+    expect(barBox).not.toBeNull();
+    expect(secondRowBox!.y + secondRowBox!.height).toBeLessThanOrEqual(barBox!.y + 1);
+  });
+
+  test('传输面板打开后焦点圈闭、可关闭并保留面板状态', async ({ page }) => {
+    await openFilesPage(page, true);
+
+    const trigger = transferTrigger(page);
+    await trigger.click();
+
+    const dialog = page.getByRole('dialog', { name: '传输中心' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toBeFocused();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+    // 背景文件区域 inert，强制聚焦背景会被拦截
+    await expect
+      .poll(() =>
+        page.evaluate(() => !!document.querySelector('input[aria-label="搜索当前目录"]')?.closest('[inert]')),
+      )
+      .toBe(true);
+    const backgroundFocusBlocked = await page.evaluate(() => {
+      const background = document.querySelector('input[aria-label="搜索当前目录"]') as HTMLElement | null;
+      if (!background) return true;
+      background.focus();
+      const dialogEl = document.getElementById('mobile-transfer-sheet');
+      return !!dialogEl && !!document.activeElement && dialogEl.contains(document.activeElement);
+    });
+    expect(backgroundFocusBlocked).toBe(true);
+
+    const closeButton = dialog.getByRole('button', { name: '关闭传输中心' });
+    await expect(closeButton).toBeVisible();
+
+    // 焦点在面板容器按 Shift+Tab 进入末项，末项 Tab 回到首项（关闭按钮）
+    await page.keyboard.press('Shift+Tab');
+    const focusInsideDialog = await page.evaluate(() => {
+      const dialogEl = document.getElementById('mobile-transfer-sheet');
+      return !!dialogEl && !!document.activeElement && dialogEl.contains(document.activeElement);
+    });
+    expect(focusInsideDialog).toBe(true);
+    await page.keyboard.press('Tab');
+    await expect(closeButton).toBeFocused();
+
+    // 切换面板内标签后关闭再打开，状态仍然保留（面板常驻挂载）
+    const historyTab = dialog.getByRole('button', { name: /^历史/ });
+    await historyTab.click();
+    await expect(historyTab).toHaveAttribute('aria-pressed', 'true');
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect
+      .poll(() =>
+        page.evaluate(() => !!document.querySelector('input[aria-label="搜索当前目录"]')?.closest('[inert]')),
+      )
+      .toBe(false);
+
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /^历史/ })).toHaveAttribute('aria-pressed', 'true');
+
+    // 关闭按钮同样关闭并把焦点归还摘要条
+    await dialog.getByRole('button', { name: '关闭传输中心' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+  });
+
+  test('桌面断点保留右侧传输中心并隐藏移动摘要条', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openFilesPage(page, false);
+
+    await expect(transferTrigger(page)).toBeHidden();
+    await expect(page.getByRole('heading', { name: '传输中心' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: '传输中心' })).toBeHidden();
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildTransferRows, isActiveTransfer } from '../src/lib/transfer-view';
+import { buildTransferRows, isActiveTransfer, isTerminalTransfer } from '../src/lib/transfer-view';
 
 function download(overrides: Record<string, unknown> = {}) {
   return {
@@ -105,12 +105,13 @@ describe('buildTransferRows — uploads', () => {
     expect(row.transferredBytes).toBe(99);
   });
 
-  it('surfaces upload failures', () => {
+  it('marks upload failures as error even without a host reason', () => {
     const [row] = buildTransferRows([], [
       fileMessage({ uploadStatus: 'error' }),
     ]);
     expect(row.status).toBe('error');
-    expect(row.error).toBe('上传失败');
+    expect(row.error).toBeUndefined();
+    expect(isTerminalTransfer(row)).toBe(true);
   });
 
   it('uses the host-provided failure reason when present', () => {
@@ -147,6 +148,34 @@ describe('buildTransferRows — ordering and activity', () => {
       download({ id: 'd-error', status: 'error' }),
     ], []);
     expect(rows.filter(isActiveTransfer).map((r) => r.id)).toEqual(['d-active', 'd-pending']);
+  });
+});
+
+describe('isTerminalTransfer', () => {
+  it('groups completed, error, cancelled and skipped as terminal states', () => {
+    const rows = buildTransferRows(
+      [
+        download({ id: 'd-done', status: 'completed', startedAt: 120 }),
+        download({ id: 'd-error', status: 'error', error: 'HTTP 500', startedAt: 110 }),
+        download({ id: 'd-cancelled', status: 'error', error: '下载已取消', startedAt: 100 }),
+        download({ id: 'd-pending', status: 'pending', startedAt: 150 }),
+        download({ id: 'd-active', status: 'downloading', startedAt: 140 }),
+      ],
+      [
+        fileMessage({
+          uploadId: 'u-skipped', uploadStatus: 'skipped', uploadError: '同名文件已存在，已跳过', timestamp: 90,
+        }),
+        fileMessage({ uploadId: 'u-paused', uploadStatus: 'paused', uploadProgress: 20, timestamp: 130 }),
+      ],
+    );
+    const terminal = rows.filter(isTerminalTransfer).map((row) => [row.id, row.status]);
+    expect(terminal).toEqual([
+      ['d-done', 'completed'],
+      ['d-error', 'error'],
+      ['d-cancelled', 'cancelled'],
+      ['u-skipped', 'skipped'],
+    ]);
+    expect(rows.filter(isActiveTransfer).map((row) => row.id)).toEqual(['d-pending', 'd-active', 'u-paused']);
   });
 });
 

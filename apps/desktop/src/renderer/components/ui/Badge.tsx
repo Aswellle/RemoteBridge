@@ -30,7 +30,8 @@ const toneClasses: Record<BadgeTone, string> = {
   info: 'bg-accent-surface/10 text-accent-text',
   success: 'bg-surface-success/10 text-success',
   warning: 'bg-surface-warning/10 text-warning',
-  danger: 'bg-surface-danger/10 text-destructive',
+  // 10% 红底上 text-destructive 在暗色仅 3.73:1，文字色改用 danger-text（5.50:1）
+  danger: 'bg-surface-danger/10 text-danger-text',
   // 12px 文本需 ≥4.5:1：亮色文字用 700 档（cyan/sky-500 仅 ≈2.4-2.8:1），
   // dark 为 400 档（变体已绑定应用主题的 .light 机制）
   list: 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-400',

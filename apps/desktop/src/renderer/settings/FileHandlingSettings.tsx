@@ -15,6 +15,7 @@ import { FolderOpen, RotateCcw } from 'lucide-react';
 import { Section, Input, Button, Divider } from '../components/ui';
 import type { UploadPaths } from './types';
 import { CATEGORY_LABELS } from './types';
+import { SaveModelHint } from './SaveModelHint';
 
 export interface FileHandlingSettingsProps {
   paths: UploadPaths;
@@ -28,6 +29,10 @@ export interface FileHandlingSettingsProps {
   onResetPath: (category: keyof UploadPaths) => void;
   isSaving: boolean;
   saveStatus: 'idle' | 'success' | 'error';
+  /** 保存失败时的具体原因 */
+  saveError?: string;
+  /** 是否有未保存的路径改动 */
+  hasDraft: boolean;
   onSave: () => void;
 }
 
@@ -40,6 +45,8 @@ export function FileHandlingSettings({
   onResetPath,
   isSaving,
   saveStatus,
+  saveError,
+  hasDraft,
   onSave,
 }: FileHandlingSettingsProps) {
   const categories = Object.keys(CATEGORY_LABELS) as (keyof UploadPaths)[];
@@ -51,6 +58,7 @@ export function FileHandlingSettings({
         <p className="mt-1 text-sm text-muted-foreground">
           Web 端发送的文件将按类型自动存入对应目录。下方显示当前实际使用的完整路径。
         </p>
+        <SaveModelHint mode="explicit">修改后需点击「保存路径」才会生效</SaveModelHint>
       </header>
 
       <Section title="接收路径">
@@ -112,15 +120,20 @@ export function FileHandlingSettings({
       </Section>
 
       {/* 操作 */}
-      <div className="mt-4 flex items-center gap-3">
-        <Button variant="primary" onClick={onSave} disabled={isSaving}>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Button variant="primary" onClick={onSave} disabled={isSaving || !hasDraft}>
           {isSaving ? '保存中…' : '保存路径'}
         </Button>
+        {hasDraft && !isSaving && saveStatus !== 'success' && (
+          <span className="text-sm text-muted-foreground">有未保存的更改</span>
+        )}
         {saveStatus === 'success' && (
-          <span className="flex items-center gap-1 text-sm text-success">已保存</span>
+          <span role="status" className="flex items-center gap-1 text-sm text-success">已保存</span>
         )}
         {saveStatus === 'error' && (
-          <span className="flex items-center gap-1 text-sm text-destructive">保存失败</span>
+          <span role="alert" className="flex items-center gap-1 text-sm text-danger-text">
+            保存失败，修改仍保留在草稿中：{saveError || '请稍后重试'}
+          </span>
         )}
       </div>
     </div>

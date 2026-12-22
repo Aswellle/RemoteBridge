@@ -101,9 +101,11 @@ export function buildTransferRows(
         // 上传进度是 Host 已确认写入的字节；Host 不提供速度，这里不虚构速度/剩余时间
         speed: 0,
         eta: 0,
-        error: status === 'error' || status === 'skipped'
-          ? (message.uploadError || (status === 'skipped' ? '同名文件已存在，已跳过' : '上传失败'))
-          : undefined,
+        error: status === 'skipped'
+          ? (message.uploadError || '同名文件已存在，已跳过')
+          : status === 'error'
+            ? message.uploadError
+            : undefined,
         transport: message.transport,
         peerPath: message.peerPath,
         fallbackReason: message.fallbackReason,
@@ -116,4 +118,14 @@ export function buildTransferRows(
 
 export function isActiveTransfer(row: TransferRow): boolean {
   return row.status === 'pending' || row.status === 'streaming' || row.status === 'paused';
+}
+
+/** 终态：成功、失败、取消、跳过（传输中心「历史」标签的范围） */
+export function isTerminalTransfer(row: TransferRow): boolean {
+  return (
+    row.status === 'completed' ||
+    row.status === 'error' ||
+    row.status === 'cancelled' ||
+    row.status === 'skipped'
+  );
 }

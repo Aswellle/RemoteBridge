@@ -48,6 +48,32 @@ vi.mock('@/components/ui/NotConnected', () => ({
   default: () => null,
 }));
 
+// UploadDialog 依赖 framer-motion 的进出场动画；happy-dom 没有真实动画时钟，
+// 退出动画会被 cancel 成未处理拒绝。这里只保留 DOM 结构，动画行为交给浏览器 E2E。
+vi.mock('framer-motion', () => {
+  const motion = new Proxy({}, {
+    get: (_target, tag: string) => {
+      const Component = ({ children, ...rest }: Record<string, unknown>) => {
+        const {
+          initial: _initial,
+          animate: _animate,
+          exit: _exit,
+          transition: _transition,
+          whileHover: _whileHover,
+          layoutId: _layoutId,
+          ...domProps
+        } = rest;
+        return React.createElement(tag, domProps, children as React.ReactNode);
+      };
+      return Component;
+    },
+  });
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion,
+  };
+});
+
 import MessagesPage from '@/app/dashboard/messages/page';
 
 // ===== 渲染辅助（flushSync 同步冲洗 effect，无需 act 全局）=====
@@ -79,6 +105,14 @@ function render(ui: React.JSX.Element): HTMLElement {
 function rerender(root: ReturnType<typeof createRoot>, ui: React.JSX.Element): void {
   flushSync(() => {
     root.render(ui);
+  });
+}
+
+function setInputValue(input: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  flushSync(() => {
+    setter?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
 
@@ -161,6 +195,142 @@ describe('MessagesPage (component)', () => {
     ];
     const container = render(<MessagesPage />);
     expect(container.textContent).toContain('发送失败');
+  });
+
+  it('keeps the draft and shows an alert when sending fails, and clears it on retry edit', () => {
+    mockState.sendMessage.mockReturnValue(false);
+    const container = render(<MessagesPage />);
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="消息输入"]')!;
+    const form = container.querySelector('form')!;
+
+    setInputValue(input, 'important draft');
+    flushSync(() => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(mockState.sendMessage).toHaveBeenCalledWith('important draft');
+    // 发送失败：草稿保留，输入框标记无效并关联错误说明
+    expect(input.value).toBe('important draft');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.getAttribute('aria-describedby')).toBe('message-send-error');
+    const alert = container.querySelector('#message-send-error');
+    expect(alert?.getAttribute('role')).toBe('alert');
+    expect(alert?.textContent).toContain('发送失败');
+    expect(alert?.textContent).toContain('草稿已保留');
+
+    // 用户继续编辑后错误提示消失，避免陈旧错误常驻
+    setInputValue(input, 'important draft 2');
+    expect(container.querySelector('#message-send-error')).toBeNull();
+    expect(input.getAttribute('aria-invalid')).toBeNull();
+  });
+
+  it('clears the draft and shows no error when the message is queued successfully', () => {
+    mockState.sendMessage.mockReturnValue(true);
+    const container = render(<MessagesPage />);
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="消息输入"]')!;
+    const form = container.querySelector('form')!;
+
+    setInputValue(input, 'queued message');
+    flushSync(() => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(mockState.sendMessage).toHaveBeenCalledWith('queued message');
+    expect(input.value).toBe('');
+    expect(container.querySelector('#message-send-error')).toBeNull();
+  });
+
+  it('reserves bottom safe-area padding, exposes keyboard hints and names the attachment button', () => {
+    const container = render(<MessagesPage />);
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="消息输入"]')!;
+    expect(input.getAttribute('enterkeyhint')).toBe('send');
+    expect(input.getAttribute('autocomplete')).toBe('off');
+
+    const attach = container.querySelector<HTMLButtonElement>('button[aria-label="发送文件"]');
+    expect(attach).not.toBeNull();
+    expect(attach?.getAttribute('title')).toBe('发送文件');
+
+    const inputBar = attach?.closest('div');
+    expect(inputBar?.className).toContain('safe-area-inset-bottom');
+
+    // 消息列表可聚焦，键盘用户也能滚动查看历史
+    const log = container.querySelector('[role="log"][aria-label="消息列表"]');
+    expect(log?.getAttribute('tabindex')).toBe('0');
+  });
+
+  it('uses solid foreground colors for own-bubble timestamp and delivery status', () => {
+    mockState.messages = [
+      {
+        id: 'mine',
+        content: 'mine',
+        direction: 'client_to_host',
+        type: 'text',
+        timestamp: 1000,
+        deliveryState: 'failed',
+      },
+    ];
+    const container = render(<MessagesPage />);
+
+    // 暗色主色背景上叠加透明度的白字/浅红字达不到 AA；统一用 primary-foreground 实色
+    const bubble = container.querySelector('.bg-primary');
+    expect(bubble?.className).toContain('text-primary-foreground');
+    expect(container.innerHTML).not.toContain('text-white/85');
+    expect(container.innerHTML).not.toContain('text-red-200');
+    const status = Array.from(bubble?.querySelectorAll('span') ?? []).find(
+      (el) => el.textContent === '发送失败',
+    );
+    expect(status?.className).toContain('font-semibold');
+    expect(container.textContent).toContain('发送失败');
+  });
+
+  it('shrinks above the software keyboard when visualViewport height shrinks', () => {
+    const originalInnerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    const originalVisualViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+    const vv = new EventTarget() as EventTarget & { height: number; offsetTop: number };
+    vv.height = 800;
+    vv.offsetTop = 0;
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true, writable: true });
+    Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+
+    try {
+      const container = render(<MessagesPage />);
+      const page = container.firstElementChild as HTMLElement;
+      expect(page.style.height).toBe('');
+
+      // iOS 键盘弹出：布局视口仍为 800，可视视口缩到 500
+      vv.height = 500;
+      flushSync(() => {
+        vv.dispatchEvent(new Event('resize'));
+      });
+      expect(page.style.height).toBe('calc(100% - 300px)');
+
+      // 键盘收起后恢复自适应高度
+      vv.height = 800;
+      flushSync(() => {
+        vv.dispatchEvent(new Event('resize'));
+      });
+      expect(page.style.height).toBe('');
+    } finally {
+      if (originalInnerHeight) Object.defineProperty(window, 'innerHeight', originalInnerHeight);
+      if (originalVisualViewport) Object.defineProperty(window, 'visualViewport', originalVisualViewport);
+      else delete (window as unknown as { visualViewport?: unknown }).visualViewport;
+    }
+  });
+
+  it('opens the attachment dialog after choosing a file', () => {
+    const container = render(<MessagesPage />);
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const file = new File(['hello'], 'report.txt', { type: 'text/plain' });
+    Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
+    flushSync(() => {
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    const dialog = container.querySelector('[role="dialog"][aria-label="发送文件"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('report.txt');
+    expect(dialog?.textContent).toContain('保存位置');
+    expect(dialog?.querySelector('button[aria-label="关闭"]')).not.toBeNull();
   });
 
   it('does not throw when messages change repeatedly (regression: effect must not loop)', () => {

@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FolderOpen, Loader2 } from 'lucide-react';
+import { FolderOpen, Loader2, HardDrive, ChevronUp } from 'lucide-react';
 import { toast } from 'sonner';
 import FilePreview from '@/components/previews/FilePreview';
 import TransferCenter from '@/components/TransferCenter';
@@ -10,8 +10,10 @@ import FileList from '@/components/FileList';
 import FileShortcuts from '@/components/FileShortcuts';
 import Breadcrumb from '@/components/Breadcrumb';
 import NotConnected from '@/components/ui/NotConnected';
+import { useDialogA11y } from '@/components/ui/Dialog';
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
+import { buildTransferRows, isActiveTransfer } from '@/lib/transfer-view';
 import { FileEntry } from '@remotebridge/shared';
 
 export default function FilesPage() {
@@ -34,6 +36,32 @@ export default function FilesPage() {
     name: string;
     extension: string;
   } | null>(null);
+
+  // 移动端传输面板：桌面端固定侧栏保持不变，小屏改为底部摘要条 + 可展开面板
+  const [transferOpen, setTransferOpen] = useState(false);
+  const transferTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const transferSheetRef = useRef<HTMLDivElement | null>(null);
+  const closeTransferSheet = useCallback(() => setTransferOpen(false), []);
+
+  // 面板打开时焦点移入面板、Tab/Shift+Tab 在面板内循环、Escape 关闭并归还焦点
+  useDialogA11y({
+    open: transferOpen,
+    containerRef: transferSheetRef,
+    onClose: closeTransferSheet,
+    returnFocusRef: transferTriggerRef,
+    focusContainer: true,
+  });
+
+  // 面板打开时窗口放大到桌面断点：桌面已有固定传输侧栏，关闭面板并解除主内容 inert
+  useEffect(() => {
+    if (!transferOpen) return;
+    const desktopQuery = window.matchMedia('(min-width: 1024px)');
+    const onDesktopChange = (event: MediaQueryListEvent) => {
+      if (event.matches) setTransferOpen(false);
+    };
+    desktopQuery.addEventListener('change', onDesktopChange);
+    return () => desktopQuery.removeEventListener('change', onDesktopChange);
+  }, [transferOpen]);
 
   // 初始化 WebSocket 连接 + 加载共享目录白名单
   // 注意：不能瞎猜 Host 的根目录（之前用浏览器自身的 navigator.platform 猜 C:\ 或 /，
@@ -94,9 +122,9 @@ export default function FilesPage() {
 
   return (
     <>
-      <div className="px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex flex-col lg:flex-row gap-4 lg:gap-6 h-full">
+      <div className="px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-24 lg:pb-8 flex flex-col lg:flex-row gap-4 lg:gap-6 lg:h-full">
         {/* 左侧: 文件浏览 */}
-        <div className="flex-1 min-w-0">
+        <div className="flex-1 min-w-0" inert={transferOpen}>
           <h2 className="text-xl sm:text-2xl font-semibold mb-4 sm:mb-6">文件浏览</h2>
 
           {/* 收藏与最近访问 */}
@@ -125,9 +153,41 @@ export default function FilesPage() {
           </div>
         </div>
 
-        {/* 右侧: 传输中心 */}
-        <div className="w-full lg:w-96 shrink-0 h-[420px] lg:h-[calc(100dvh-12rem)]">
+        {/* 右侧: 桌面端固定传输中心 */}
+        <aside className="hidden lg:block w-96 shrink-0 h-[calc(100dvh-12rem)]">
           <TransferCenter />
+        </aside>
+      </div>
+
+      {/* 移动端: 传输摘要条（固定底部，不占用文件浏览首屏） */}
+      <div
+        className="lg:hidden fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card px-4 py-2 shadow-lg"
+        inert={transferOpen}
+      >
+        <MobileTransferSummary
+          open={transferOpen}
+          onOpen={() => setTransferOpen(true)}
+          buttonRef={transferTriggerRef}
+        />
+      </div>
+
+      {/* 移动端: 传输面板（保持挂载以保留面板内标签选择，关闭时仅隐藏） */}
+      <div className={transferOpen ? 'lg:hidden fixed inset-0 z-50' : 'hidden'}>
+        <div
+          className="absolute inset-0 bg-black/60"
+          onClick={closeTransferSheet}
+          aria-hidden="true"
+        />
+        <div
+          ref={transferSheetRef}
+          id="mobile-transfer-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label="传输中心"
+          tabIndex={-1}
+          className="absolute inset-x-0 bottom-0 flex h-[min(75dvh,560px)] flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card shadow-2xl focus:outline-hidden"
+        >
+          <TransferCenter onClose={closeTransferSheet} />
         </div>
       </div>
 
@@ -141,6 +201,52 @@ export default function FilesPage() {
         />
       )}
     </>
+  );
+}
+
+// ===== 移动端传输摘要条 =====
+function MobileTransferSummary({
+  open,
+  onOpen,
+  buttonRef,
+}: {
+  open: boolean;
+  onOpen: () => void;
+  buttonRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const activeDownloads = useAppStore((s) => s.activeDownloads);
+  const messages = useAppStore((s) => s.messages);
+  const rows = useMemo(
+    () => buildTransferRows(activeDownloads, messages),
+    [activeDownloads, messages],
+  );
+  const activeRows = rows.filter(isActiveTransfer);
+  const summaryRow = activeRows[0] ?? rows[0];
+  const summaryLabel = !summaryRow
+    ? '暂无传输任务'
+    : `${summaryRow.fileName}${activeRows.length > 0 ? ` · ${summaryRow.progress}%` : ''}`;
+
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      onClick={onOpen}
+      aria-expanded={open}
+      aria-controls="mobile-transfer-sheet"
+      className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-foreground transition-colors hover:bg-secondary/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <HardDrive className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+      <span className="shrink-0 font-medium">传输中心</span>
+      {activeRows.length > 0 ? (
+        <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
+          {activeRows.length} 进行中
+        </span>
+      ) : (
+        <span className="shrink-0 text-xs text-muted-foreground">空闲</span>
+      )}
+      <span className="ml-auto min-w-0 truncate text-xs text-muted-foreground">{summaryLabel}</span>
+      <ChevronUp className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+    </button>
   );
 }
 

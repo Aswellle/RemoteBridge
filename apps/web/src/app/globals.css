@@ -1,9 +1,10 @@
 @import 'tailwindcss';
 
 /* dark: 变体跟随应用主题而非 OS 媒体查询：主题由 <html> 的 .light 类切换
-   （dark 为 :root 默认），不绑定时 dark: 只在系统深色时生效，与用户在
-   应用内选择的主题脱节（应用浅色 + 系统深色 → 深色样式落在浅底上） */
-@custom-variant dark (&:where(:not(.light) *));
+   （dark 为 :root 默认）。选择器必须以 html 为锚点：`:not(.light) *` 会匹配
+   任何祖先不是 .light 的元素（浅色主题下 html.light 的 body 也满足），
+   导致暗色文字落在浅色背景上 */
+@custom-variant dark (&:where(html:not(.light) *));
 
 /* shared 包中的 EVENT_TYPE_COLORS 等类名不在 web 源码目录内，v4 的自动
    source detection 不保证扫描工作区外目录，这里显式声明（路径相对本文件）。 */
@@ -24,11 +25,31 @@
   --color-accent-foreground: hsl(var(--accent-foreground));
   --color-destructive: hsl(var(--destructive));
   --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-danger-text: hsl(var(--danger-text));
   --color-success: hsl(var(--success));
+  --color-success-foreground: hsl(var(--success-foreground));
   --color-warning: hsl(var(--warning));
+  --color-warning-foreground: hsl(var(--warning-foreground));
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
+
+  /* 跨端语义令牌（与 Desktop 同一命名与数值）；旧有 primary/secondary/...
+     保留供现有页面继续使用，不在此处批量替换类名。 */
+  --color-surface-canvas: hsl(var(--surface-canvas));
+  --color-surface-subtle: hsl(var(--surface-subtle));
+  --color-surface-raised: hsl(var(--surface-raised));
+  --color-surface-overlay: hsl(var(--surface-overlay));
+  --color-surface-hover: hsl(var(--surface-hover));
+  --color-surface-success: hsl(var(--surface-success));
+  --color-surface-warning: hsl(var(--surface-warning));
+  --color-surface-danger: hsl(var(--surface-danger));
+
+  --color-accent-solid: hsl(var(--accent-solid));
+  --color-accent-text: hsl(var(--accent-text));
+  --color-accent-surface: hsl(var(--accent-surface));
+  --color-accent-border: hsl(var(--accent-border));
+  --color-accent-ring: hsl(var(--accent-ring));
 
   /* 保持 v3 tailwind.config.ts 的圆角映射：lg/md/sm 基于 --radius 派生，
      否则 v4 默认圆角会与 v3 的视觉层级不同。 */
@@ -82,17 +103,38 @@
     --secondary: 217 33% 17%;      /* gray-700 */
     --secondary-foreground: 210 40% 96%;
     --muted: 217 33% 17%;
-    --muted-foreground: 215 20% 55%; /* gray-400 */
+    /* 60%：55% 在 surface-subtle(17%) 上仅 4.12:1，提到 60% 后 4.90:1 */
+    --muted-foreground: 215 20% 60%;
     --accent: 217 33% 17%;
     --accent-foreground: 210 40% 96%;
-    --destructive: 0 84% 60%;      /* red-500 */
-    --destructive-foreground: 210 40% 98%;
-    --success: 142 71% 45%;        /* green-500 */
-    --warning: 38 92% 50%;         /* yellow-500 */
+    /* 语义色与 Desktop 对齐；实心填充配深色前景，文字角色用 danger-text */
+    --destructive: 0 72% 62%;
+    --destructive-foreground: 0 0% 8%;
+    --danger-text: 0 91% 73%;
+    --success: 142 62% 48%;
+    --success-foreground: 142 62% 12%;
+    --warning: 38 90% 55%;
+    --warning-foreground: 30 40% 8%;
     --border: 217 33% 17%;
     --input: 217 33% 17%;
-    --ring: 217 91% 60%;
+    --ring: 217 91% 50%;
     --radius: 0.5rem;
+
+    /* ===== 跨端语义令牌别名：底层沿用 Web 现有 surface 色阶，
+       保证主题切换时自动跟随，不引入第二套背景变量 ===== */
+    --surface-canvas: var(--background);
+    --surface-subtle: var(--secondary);
+    --surface-raised: var(--card);
+    --surface-overlay: var(--popover);
+    --surface-hover: var(--secondary);
+    --surface-success: var(--success);
+    --surface-warning: var(--warning);
+    --surface-danger: var(--destructive);
+    --accent-solid: var(--primary);
+    --accent-text: 220 85% 72%;
+    --accent-surface: var(--primary);
+    --accent-border: var(--primary);
+    --accent-ring: var(--ring);
   }
 
   /* 亮色主题：lib/theme.ts 在 <html> 上切换 .light 类（滚动条等已走变量，自动适配） */
@@ -103,22 +145,27 @@
     --card-foreground: 222 47% 11%;
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
-    /* 与深色主题同理：白字需要 AA 级对比度 */
-    --primary: 217 91% 45%;
-    --primary-foreground: 210 40% 98%;
+    /* 与深色主题同理：白字需要 AA 级对比度；44% 与 Desktop 亮色主色一致 */
+    --primary: 217 91% 44%;
+    --primary-foreground: 0 0% 100%;
     --secondary: 214 32% 91%;
     --secondary-foreground: 222 47% 11%;
     --muted: 214 32% 91%;
     --muted-foreground: 215 16% 40%;
     --accent: 214 32% 91%;
     --accent-foreground: 222 47% 11%;
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 210 40% 98%;
-    --success: 142 71% 35%;
-    --warning: 32 95% 44%;
+    /* 语义色与 Desktop 对齐；浅底上 success/warning 加深到在 surface-subtle 也达 AA */
+    --destructive: 0 70% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --danger-text: 0 70% 39%;
+    --success: 142 62% 28%;
+    --success-foreground: 0 0% 100%;
+    --warning: 32 90% 30%;
+    --warning-foreground: 0 0% 100%;
     --border: 214 32% 85%;
     --input: 214 32% 85%;
-    --ring: 217 91% 55%;
+    --ring: 217 91% 44%;
+    --accent-text: 217 91% 36%;
   }
 
   *:focus-visible {

@@ -132,6 +132,10 @@ jobs:
       - name: Build shared package
         run: pnpm --filter @remotebridge/shared build
 
+      # e2e/desktop-renderer-a11y.spec.ts 加载构建后的桌面 renderer（mock electronAPI）
+      - name: Build desktop renderer
+        run: pnpm --filter @remotebridge/desktop build
+
       # Playwright 自带的 Chromium 与 @playwright/test 版本绑定，
       # --with-deps 一并安装 runner 上缺失的系统库。
       - name: Install Playwright browser

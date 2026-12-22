@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useRouter } from 'next/navigation';
 import { Settings as SettingsIcon, Monitor, Palette, Unlink, Sun, Moon, Save, Info, Activity, RefreshCw, HardDrive, Trash2 } from 'lucide-react';
@@ -12,6 +12,7 @@ import { applyTheme, getSavedTheme } from '@/lib/theme';
 import { clearDownloadStaging, getDownloadStagingUsage } from '@/lib/download-manager';
 import { getStorageEstimate, STAGING_TTL_MS, type StagingUsage } from '@/lib/download/opfs-staging';
 import api from '@/lib/api';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
 interface OverviewData {
   connections: { hostsOnline: number; clientsOnline: number };
@@ -50,6 +51,10 @@ export default function SettingsPage() {
   const [stagingUsage, setStagingUsage] = useState<StagingUsage | null>(null);
   const [stagingQuota, setStagingQuota] = useState<{ usage: number; quota: number } | null>(null);
   const [stagingLoading, setStagingLoading] = useState(false);
+  const [confirmClearStaging, setConfirmClearStaging] = useState(false);
+  const [clearingStaging, setClearingStaging] = useState(false);
+  const [clearStagingError, setClearStagingError] = useState<string | null>(null);
+  const clearStagingTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const loadOverview = () => {
     setOverviewLoading(true);
@@ -99,15 +104,23 @@ export default function SettingsPage() {
     loadStaging();
   }, []);
 
-  const handleClearStaging = () => {
-    void clearDownloadStaging()
-      .then((removed) => {
-        toast.success('已清理下载暂存', {
-          description: removed > 0 ? `删除 ${removed} 个未完成的下载暂存` : '没有需要清理的暂存',
-        });
-        loadStaging();
-      })
-      .catch(() => toast.error('清理下载暂存失败'));
+  const handleClearStaging = async () => {
+    setClearingStaging(true);
+    setClearStagingError(null);
+    try {
+      const removed = await clearDownloadStaging();
+      toast.success('已清理下载暂存', {
+        description: removed > 0 ? `删除 ${removed} 个未完成的下载暂存` : '没有需要清理的暂存',
+      });
+      setConfirmClearStaging(false);
+      loadStaging();
+    } catch {
+      // 失败时保留确认框并展示原因，用户可以重试或取消
+      setClearStagingError('清理下载暂存失败，请稍后重试');
+      toast.error('清理下载暂存失败');
+    } finally {
+      setClearingStaging(false);
+    }
   };
 
   // Load saved values from localStorage
@@ -319,7 +332,11 @@ export default function SettingsPage() {
               超过 {Math.round(STAGING_TTL_MS / (60 * 60 * 1000))} 小时未更新的暂存会自动清理。
             </p>
             <button
-              onClick={handleClearStaging}
+              ref={clearStagingTriggerRef}
+              onClick={() => {
+                setClearStagingError(null);
+                setConfirmClearStaging(true);
+              }}
               disabled={!stagingUsage || stagingUsage.count === 0}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-secondary hover:bg-secondary/80 disabled:opacity-50 disabled:cursor-not-allowed border border-border rounded-lg text-xs text-foreground transition-colors"
             >
@@ -366,7 +383,7 @@ export default function SettingsPage() {
             <button
               onClick={handleDisconnect}
               aria-label="断开连接"
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/20 hover:bg-destructive/40 text-destructive text-sm font-medium rounded-lg transition-colors"
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm font-medium rounded-lg transition-colors"
             >
               <Unlink className="w-4 h-4" />
               断开连接
@@ -374,6 +391,30 @@ export default function SettingsPage() {
           </section>
         )}
       </div>
+
+      {confirmClearStaging && (
+        <ConfirmDialog
+          title="清理下载暂存？"
+          description={
+            <>
+              将取消进行中的下载，并删除 {stagingUsage?.count ?? 0} 个未完成的下载暂存
+              （{formatFileSize(stagingUsage?.bytes ?? 0)}）及其恢复记录。此操作无法撤销。
+            </>
+          }
+          confirmLabel="确认清理"
+          busyLabel="清理中…"
+          tone="danger"
+          busy={clearingStaging}
+          error={clearStagingError}
+          onConfirm={() => { void handleClearStaging(); }}
+          onCancel={() => {
+            if (clearingStaging) return;
+            setConfirmClearStaging(false);
+            setClearStagingError(null);
+          }}
+          returnFocusRef={clearStagingTriggerRef}
+        />
+      )}
     </div>
   );
 }

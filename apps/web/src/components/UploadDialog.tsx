@@ -29,6 +29,7 @@ import {
   UPLOAD_CATEGORY_LABELS,
 } from '@/lib/upload-options';
 import { buildUploadPlan, type UploadPlan } from '@/lib/upload-plan';
+import { useDialogA11y } from '@/components/ui/Dialog';
 
 interface UploadDialogProps {
   files: File[];
@@ -160,44 +161,13 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
     setOverwriteConfirmed(false);
   }, [policy, targetChoice]);
 
-  // 焦点圈定 + ESC 关闭
-  useEffect(() => {
-    const trigger = (document.activeElement as HTMLElement) ?? null;
-    const focusables = () =>
-      Array.from(
-        modalRef.current?.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-        ) ?? [],
-      ).filter((el) => !el.hasAttribute('disabled') && el.offsetParent !== null);
-
-    focusables()[0]?.focus();
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onCancel();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-      const items = focusables();
-      if (items.length === 0) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      trigger?.focus();
-    };
-  }, [onCancel]);
+  // 统一焦点圈定 + ESC 关闭 + 关闭后焦点归还；只在挂载/卸载时运行，
+  // 不随父组件每次渲染传入的新 onCancel 引用重复抢焦点
+  useDialogA11y({
+    open: true,
+    containerRef: modalRef,
+    onClose: onCancel,
+  });
 
   const handleStart = () => {
     onConfirm(plan);
@@ -218,7 +188,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
           ? '将覆盖'
           : `将重命名为 ${result.suggestedName ?? '新名称'}`;
       return (
-        <span className={`text-xs ${policy === 'rename' ? 'text-primary' : 'text-destructive'}`}>
+        <span className={`text-xs ${policy === 'rename' ? 'text-accent-text' : 'text-destructive'}`}>
           {label}
         </span>
       );
@@ -244,7 +214,8 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
           role="dialog"
           aria-modal="true"
           aria-label="发送文件"
-          className="bg-background rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden"
+          tabIndex={-1}
+          className="bg-background rounded-2xl shadow-2xl w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden focus:outline-hidden"
           initial={{ opacity: 0, scale: 0.95, y: 16 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 16 }}

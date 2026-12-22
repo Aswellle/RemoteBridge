@@ -56,8 +56,9 @@ const variants: Record<ButtonVariant, string> = {
     'hover:bg-surface-hover hover:text-foreground ' +
     'disabled:text-muted-foreground/60',
   // danger: 可见的破坏性描边（静息态即可辨识），hover 才填充淡红
+  // 文字色改用 danger-text：暗色下 text-destructive 在淡红底上仅 3.86:1，hover 时不可读
   danger:
-    'border border-destructive/50 bg-transparent text-destructive ' +
+    'border border-destructive/50 bg-transparent text-danger-text ' +
     'hover:border-destructive/70 hover:bg-surface-danger/15 active:scale-[0.96] ' +
     'disabled:border-transparent disabled:text-muted-foreground/60',
   // icon: 纯图标，最小 32×32

@@ -1,6 +1,17 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
+import {
+  API_ORIGIN,
+  corsHeaders,
+  mockRest,
+  mockWs,
+  openConnected,
+  openMobileConnected,
+  seedSession,
+  waitForFrame,
+  type WireFrame,
+} from './support';
 
 /**
  * 无障碍冒烟：在真实 Chromium 里跑 axe-core。
@@ -10,6 +21,10 @@ import { readFileSync } from 'node:fs';
  *
  * 检查范围限定为 critical / serious：moderate 及以下包含大量「建议」类规则，
  * 全量清零会让这个测试变成噪音源，反而没人看。
+ *
+ * 已认证页面通过 `e2e/support.ts` 的 `page.route` / `page.routeWebSocket`
+ * 接管 Relay（不发真实令牌、不依赖真实后端），覆盖文件、消息、安全、设置、
+ * 预览、移动端抽屉、上传对话框与确认框，两套主题分别扫描。
  */
 
 const AXE_SOURCE = readFileSync(
@@ -21,7 +36,7 @@ interface AxeViolation {
   id: string;
   impact: string | null;
   help: string;
-  nodes: Array<{ target: string[]; html: string }>;
+  nodes: Array<{ target: unknown[]; html: string; failureSummary?: string }>;
 }
 
 async function runAxe(page: Page, context: string) {
@@ -42,7 +57,11 @@ async function runAxe(page: Page, context: string) {
     id: v.id,
     impact: v.impact,
     help: v.help,
-    targets: v.nodes.slice(0, 3).map((n) => n.target.join(' ')),
+    nodes: v.nodes.slice(0, 3).map((n) => ({
+      target: n.target.map(String).join(' '),
+      html: n.html.slice(0, 200),
+      failureSummary: n.failureSummary?.slice(0, 260),
+    })),
   }));
   expect(summary, `${context} 存在严重无障碍问题`).toEqual([]);
 }
@@ -54,11 +73,235 @@ const THEMES = [
 ];
 
 async function setTheme(page: Page, theme: string | null) {
-  await page.evaluate((mode) => {
+  await page.evaluate(async (mode) => {
     const root = document.documentElement;
     if (mode === 'light') root.classList.add('light');
     else root.classList.remove('light');
+    // 等颜色过渡动画结束再扫描，否则 axe 会采样到浅/深主题之间的中间色
+    await Promise.all(
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+        .map((animation) => animation.finished.catch(() => undefined)),
+    );
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
   }, theme);
+}
+
+async function assertThemesClean(page: Page, context: string) {
+  for (const theme of THEMES) {
+    await setTheme(page, theme.apply);
+    await runAxe(page, `${context}（${theme.name}）`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 已认证场景的 mock 装置
+// ---------------------------------------------------------------------------
+
+const ENTRIES = [
+  {
+    name: 'docs',
+    path: '/share/docs',
+    type: 'dir',
+    size: 0,
+    modifiedAt: Date.now() - 60_000,
+    extension: '',
+    isPreviewable: false,
+    permission: 'readonly',
+  },
+  {
+    name: 'notes.txt',
+    path: '/share/notes.txt',
+    type: 'file',
+    size: 5,
+    modifiedAt: Date.now() - 30_000,
+    extension: 'txt',
+    isPreviewable: true,
+    permission: 'download',
+  },
+  {
+    name: 'archive.bin',
+    path: '/share/archive.bin',
+    type: 'file',
+    size: 2048,
+    modifiedAt: Date.now() - 200_000_000,
+    extension: 'bin',
+    isPreviewable: false,
+    permission: 'download',
+  },
+];
+
+async function mockSecurityLogs(page: Page, data: unknown) {
+  await page.route(`${API_ORIGIN}/api/v1/security-logs**`, async (route) => {
+    const origin = route.request().headers()['origin'] ?? '*';
+    await route.fulfill({
+      status: 200,
+      headers: { ...corsHeaders(origin), 'content-type': 'application/json' },
+      body: JSON.stringify({ success: true, data, error: null, timestamp: Date.now() }),
+    });
+  });
+}
+
+async function mockPreviewProxyText(page: Page, text: string) {
+  await page.route(`${API_ORIGIN}/api/v1/proxy/preview/**`, async (route) => {
+    const origin = route.request().headers()['origin'] ?? '*';
+    await route.fulfill({
+      status: 200,
+      headers: { ...corsHeaders(origin), 'content-type': 'text/plain; charset=utf-8', 'accept-ranges': 'bytes' },
+      body: text,
+    });
+  });
+}
+
+async function setupAuthenticated(page: Page, history: unknown[] = []) {
+  await seedSession(page);
+  await mockRest(page, { history });
+  await mockSecurityLogs(page, {
+    logs: [
+      {
+        id: 'evt-1',
+        hostId: 'e2e-host-0001',
+        clientId: 'e2e-client-0001',
+        eventType: 'FILE_DOWNLOAD',
+        detail: JSON.stringify({ path: '/share/notes.txt' }),
+        ipAddress: '203.0.113.10',
+        createdAt: Math.floor(Date.now() / 1000) - 120,
+      },
+      {
+        id: 'evt-2',
+        hostId: 'e2e-host-0001',
+        clientId: null,
+        eventType: 'PATH_BLOCKED',
+        detail: JSON.stringify({ path: '/etc/passwd', reason: 'not whitelisted' }),
+        ipAddress: '198.51.100.7',
+        createdAt: Math.floor(Date.now() / 1000) - 3600,
+      },
+    ],
+    total: 2,
+    page: 1,
+    pageSize: 20,
+    totalPages: 1,
+  });
+  return mockWs(page);
+}
+
+function sentFrames(ws: { sent: WireFrame[] }) {
+  return ws.sent;
+}
+
+async function answerPreviewRequests(ws: { sent: WireFrame[] }, socket: WebSocketRoute) {
+  const answered = new Set<string>();
+  let stopped = false;
+  const loop = (async () => {
+    while (!stopped) {
+      for (const frame of sentFrames(ws)) {
+        if (frame.type !== 'CMD_REQUEST_PREVIEW') continue;
+        const requestId = String(frame.payload?.requestId ?? '');
+        if (!requestId || answered.has(requestId)) continue;
+        answered.add(requestId);
+        try {
+          await socket.send(
+            JSON.stringify({
+              id: `preview-${answered.size}`,
+              type: 'RESP_PREVIEW_READY',
+              payload: {
+                requestId,
+                previewUrl: 'http://127.0.0.1:41234/preview',
+                fileName: 'notes.txt',
+                fileSize: 5,
+                extension: 'txt',
+                category: 'text',
+                expiresAt: Date.now() + 600_000,
+              },
+              timestamp: Date.now(),
+            }),
+          );
+        } catch {
+          // 页面/路由已关闭
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  })();
+  return () => {
+    stopped = true;
+    return loop;
+  };
+}
+
+async function answerUploadSetup(
+  ws: { sent: WireFrame[] },
+  socket: WebSocketRoute,
+  dialog: ReturnType<Page['getByRole']>,
+) {
+  const answered = new Set<string>();
+  const answerPending = async () => {
+    for (const frame of sentFrames(ws)) {
+      const requestId = frame.payload?.requestId;
+      if (typeof requestId !== 'string' || answered.has(`${frame.type}:${requestId}`)) continue;
+      answered.add(`${frame.type}:${requestId}`);
+      if (frame.type === 'CMD_LIST_UPLOAD_TARGETS') {
+        await socket.send(
+          JSON.stringify({
+            id: `upload-targets-${answered.size}`,
+            type: 'RESP_UPLOAD_TARGETS',
+            payload: { requestId, targets: [{ category: 'documents', path: 'D:\\Uploads\\documents' }] },
+            timestamp: Date.now(),
+          }),
+        );
+      } else if (frame.type === 'CMD_UPLOAD_PRECHECK') {
+        await socket.send(
+          JSON.stringify({
+            id: `upload-precheck-${answered.size}`,
+            type: 'RESP_UPLOAD_PRECHECK',
+            payload: { requestId, fileName: 'report.txt', exists: false },
+            timestamp: Date.now(),
+          }),
+        );
+      }
+    }
+  };
+  await expect
+    .poll(
+      async () => {
+        await answerPending();
+        return dialog.getByText('无冲突', { exact: true }).isVisible();
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true);
+}
+
+async function seedDownloadStaging(page: Page) {
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open('rb-download-staging', 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains('staging')) db.createObjectStore('staging', { keyPath: 'downloadId' });
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        const tx = db.transaction('staging', 'readwrite');
+        tx.objectStore('staging').put({
+          downloadId: 'e2e-staging-1',
+          fileName: 'partial.bin',
+          totalBytes: 4096,
+          bytesWritten: 2048,
+          updatedAt: Date.now(),
+        });
+        tx.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        tx.onerror = () => reject(tx.error);
+      };
+      request.onerror = () => reject(request.error);
+    });
+  });
 }
 
 test.describe('accessibility smoke', () => {
@@ -105,6 +348,183 @@ test.describe('accessibility smoke', () => {
       }
     }
     expect(reached, 'Tab 键无法到达任何输入框').toBe(true);
+  });
+});
+
+test.describe('authenticated pages accessibility', () => {
+  test('files page and text preview dialog', async ({ page }) => {
+    test.slow();
+    const ws = await setupAuthenticated(page);
+    await mockPreviewProxyText(page, 'hello preview text');
+    await openConnected(page, '/dashboard/files');
+    const frame = await waitForFrame(ws.sent, 'CMD_LIST_ALLOWED');
+    const socket = await ws.route;
+    await socket.send(
+      JSON.stringify({
+        id: 'dir-1',
+        type: 'RESP_DIR_LIST',
+        payload: { requestId: frame.payload?.requestId, path: null, entries: ENTRIES, parentPath: null },
+        timestamp: Date.now(),
+      }),
+    );
+    await expect(page.getByText('notes.txt', { exact: true })).toBeVisible({ timeout: 10_000 });
+    await assertThemesClean(page, '文件列表');
+
+    const stop = await answerPreviewRequests(ws, socket);
+    try {
+      await page.getByRole('button', { name: 'notes.txt' }).click();
+      const dialog = page.getByRole('dialog', { name: 'notes.txt' });
+      await expect(dialog).toBeVisible({ timeout: 15_000 });
+      await expect(dialog.locator('pre').first()).toBeVisible({ timeout: 15_000 });
+      await assertThemesClean(page, '文本预览弹窗');
+    } finally {
+      await stop();
+    }
+  });
+
+  test('unsupported preview dialog', async ({ page }) => {
+    test.slow();
+    const ws = await setupAuthenticated(page);
+    await openConnected(page, '/dashboard/files');
+    const frame = await waitForFrame(ws.sent, 'CMD_LIST_ALLOWED');
+    const socket = await ws.route;
+    await socket.send(
+      JSON.stringify({
+        id: 'dir-1',
+        type: 'RESP_DIR_LIST',
+        payload: { requestId: frame.payload?.requestId, path: null, entries: ENTRIES, parentPath: null },
+        timestamp: Date.now(),
+      }),
+    );
+    await expect(page.getByText('archive.bin', { exact: true })).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: 'archive.bin' }).click();
+    const dialog = page.getByRole('dialog', { name: 'archive.bin' });
+    await expect(dialog).toBeVisible({ timeout: 10_000 });
+    await expect(
+      dialog.getByText('此文件类型暂不支持在线预览，请下载后使用本地应用打开。'),
+    ).toBeVisible({ timeout: 10_000 });
+    await assertThemesClean(page, '不支持类型的预览弹窗');
+  });
+
+  test('messages with incoming and outgoing bubbles', async ({ page }) => {
+    test.slow();
+    await setupAuthenticated(page, [
+      {
+        id: 'hist-1',
+        content: '来自主机的历史消息',
+        direction: 'host_to_client',
+        type: 'text',
+        createdAt: Math.floor(Date.now() / 1000) - 120,
+      },
+      {
+        id: 'hist-2',
+        content: '我发给主机的历史消息',
+        direction: 'client_to_host',
+        type: 'text',
+        createdAt: Math.floor(Date.now() / 1000) - 60,
+      },
+    ]);
+    await openConnected(page, '/dashboard/messages');
+    await expect(page.getByText('我发给主机的历史消息', { exact: true })).toBeVisible({ timeout: 10_000 });
+    await assertThemesClean(page, '消息页');
+  });
+
+  test('security page with log rows', async ({ page }) => {
+    await setupAuthenticated(page);
+    await openConnected(page, '/dashboard/security');
+    await expect(page.getByText('共 2 条记录')).toBeVisible({ timeout: 10_000 });
+    await assertThemesClean(page, '安全日志页');
+  });
+
+  test('security page error banner', async ({ page }) => {
+    await setupAuthenticated(page);
+    await page.route(`${API_ORIGIN}/api/v1/security-logs**`, async (route) => {
+      const origin = route.request().headers()['origin'] ?? '*';
+      await route.fulfill({
+        status: 500,
+        headers: { ...corsHeaders(origin), 'content-type': 'application/json' },
+        body: JSON.stringify({ success: false, data: null, error: 'INTERNAL_ERROR', timestamp: Date.now() }),
+      });
+    });
+    await openConnected(page, '/dashboard/security');
+    await expect(page.locator('.border-destructive\\/50')).toBeVisible({ timeout: 10_000 });
+    await assertThemesClean(page, '安全日志错误提示');
+  });
+
+  test('settings page and saved toast', async ({ page }) => {
+    test.slow();
+    await setupAuthenticated(page);
+    await openConnected(page, '/dashboard/settings');
+    await expect(page.getByRole('heading', { name: '客户端信息' })).toBeVisible({ timeout: 10_000 });
+    await assertThemesClean(page, '设置页');
+
+    for (const theme of THEMES) {
+      await setTheme(page, theme.apply);
+      await page.getByRole('button', { name: '保存', exact: true }).click();
+      await expect(page.getByText('设备标签已保存').last()).toBeVisible({ timeout: 5_000 });
+      await runAxe(page, `保存成功提示（${theme.name}）`);
+    }
+  });
+
+  test('settings clear-staging confirm dialog', async ({ page }) => {
+    test.slow();
+    await setupAuthenticated(page);
+    await openConnected(page, '/dashboard/settings');
+    await expect(page.getByRole('heading', { name: '下载暂存' })).toBeVisible({ timeout: 10_000 });
+    await seedDownloadStaging(page);
+    await page.getByRole('button', { name: '刷新下载暂存占用' }).click();
+    const clearButton = page.getByRole('button', { name: '清理下载暂存' });
+    await expect(clearButton).toBeEnabled({ timeout: 5_000 });
+    await clearButton.click();
+    await expect(page.getByRole('dialog', { name: '清理下载暂存？' })).toBeVisible();
+    await assertThemesClean(page, '清理下载暂存确认框');
+  });
+
+  test('standalone preview page', async ({ page }) => {
+    test.slow();
+    await setupAuthenticated(page);
+    await mockPreviewProxyText(page, 'hello standalone preview\nline 2\nline 3');
+    await page.goto('/preview?path=%2Fshare%2Fnotes.txt&name=notes.txt&ext=txt');
+    await expect(page.locator('pre').first()).toBeVisible({ timeout: 15_000 });
+    await assertThemesClean(page, '独立预览页');
+  });
+});
+
+test.describe('mobile accessibility', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('navigation drawer', async ({ page }) => {
+    test.slow();
+    await setupAuthenticated(page);
+    await openMobileConnected(page, '/dashboard/messages');
+    await page.getByRole('button', { name: '打开导航菜单' }).click();
+    const drawer = page.getByRole('dialog', { name: '导航菜单' });
+    await expect(drawer).toBeVisible({ timeout: 10_000 });
+    await assertThemesClean(page, '导航抽屉');
+  });
+
+  test('upload dialog', async ({ page }) => {
+    test.slow();
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'showOpenFilePicker', { configurable: true, value: undefined });
+      // 开发模式的 Next.js 浮层会盖住移动视口左下角的附件按钮
+      const style = document.createElement('style');
+      style.textContent = 'nextjs-portal { display: none !important; }';
+      document.addEventListener('DOMContentLoaded', () => document.head.appendChild(style));
+    });
+    const ws = await setupAuthenticated(page);
+    await openMobileConnected(page, '/dashboard/messages');
+    const socket = await ws.route;
+    const attach = page.getByRole('button', { name: '发送文件', exact: true });
+    await expect(attach).toBeVisible({ timeout: 10_000 });
+    const chooserPromise = page.waitForEvent('filechooser');
+    await attach.click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles({ name: 'report.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+    const dialog = page.getByRole('dialog', { name: '发送文件' });
+    await expect(dialog).toBeVisible();
+    await answerUploadSetup(ws, socket, dialog);
+    await assertThemesClean(page, '上传对话框');
   });
 });
 
