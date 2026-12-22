@@ -349,6 +349,14 @@ test.describe('accessibility smoke', () => {
     await expectSingleH1(page, '隐私与 P2P 说明');
   });
 
+  test('connect page exposes main and recent-hosts landmarks', async ({ page }) => {
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('main')).toHaveCount(1);
+    await expect(page.locator('main h1')).toHaveText('连接到远程电脑');
+    await expect(page.getByRole('complementary', { name: '最近使用的主机' })).toBeVisible();
+  });
+
   test('keyboard-only navigation reaches the PIN input', async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');
@@ -416,6 +424,22 @@ test.describe('accessibility smoke', () => {
 });
 
 test.describe('authenticated pages accessibility', () => {
+  test('dashboard exposes a single main and a working skip link', async ({ page }) => {
+    await setupAuthenticated(page);
+    await openConnected(page, '/dashboard/files');
+    const main = page.locator('main#main-content');
+    await expect(main).toHaveCount(1);
+    await expect(page.locator('main')).toHaveCount(1);
+
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+    await page.keyboard.press('Tab');
+    const skip = page.getByRole('link', { name: '跳到主要内容' });
+    await expect(skip).toBeFocused();
+    await expect(skip).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(main).toBeFocused();
+  });
+
   test('files page and text preview dialog', async ({ page }) => {
     test.slow();
     const ws = await setupAuthenticated(page);
