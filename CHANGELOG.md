@@ -179,6 +179,17 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 - **Web 连接页打开即自动聚焦连接码输入框**：输入框带 `autoFocus`，手机打开连接页
   会主动弹出软键盘并压缩首屏，遮挡主机记录与安全说明。移除 `autoFocus`，初始加载
   不再自动聚焦；用户点击输入框、点击「去输入连接码」或提交长度不足时仍会聚焦。
+- **跨端设计令牌缺少统一合同**：Desktop 与 Web 各自维护一套 CSS 变量，语义色与
+  对比度漂移：Desktop 暗色主色 62% 亮度配白字仅 3.2:1、破坏性色白字 4.05:1，
+  `destructive-foreground` 还误映射回 `--destructive`，`success-foreground` /
+  `warning-foreground` 未映射到主题；Web 缺少 `surface-*`、`accent-*`、
+  `danger-text` 等规范令牌（隐私页 `text-accent-text` 悬空），暗色次级文字在
+  surface-subtle 上仅 4.12:1，亮色 success/warning 在浅底不足 4.5:1。现在两端的
+  共享语义色（primary / accent / 状态色及其前景 / danger-text）在暗亮主题取同一组
+  数值，文字与实心填充组合均达到 WCAG AA；Web 用别名补齐规范令牌映射，保留原有
+  surface 色阶、圆角与类名不做批量迁移；Desktop 修正前景映射、补充亮色边框与
+  状态按钮前景兜底，导航未读徽标与复制成功按钮改用各自 `*-foreground`。新增契约
+  测试解析两端 `globals.css`，校验令牌映射、跨端取值一致与对比度。
 
 ### Changed
 
