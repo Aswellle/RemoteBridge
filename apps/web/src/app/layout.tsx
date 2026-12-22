@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { Toaster } from 'sonner';
 import PwaRegistration from '@/components/PwaRegistration';
+import MotionProvider from '@/components/MotionProvider';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -42,7 +43,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: `(function(){var t=localStorage.getItem('theme');document.documentElement.classList.toggle('light',t!=='dark');}())` }} />
       </head>
       <body>
-        {children}
+        <MotionProvider>{children}</MotionProvider>
         <PwaRegistration />
         <Toaster
           richColors
