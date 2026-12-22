@@ -357,6 +357,15 @@ test.describe('accessibility smoke', () => {
     await expect(page.getByRole('complementary', { name: '最近使用的主机' })).toBeVisible();
   });
 
+  test('connect page privacy link is underlined by default', async ({ page }) => {
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+    const link = page.getByRole('link', { name: '隐私与 P2P 说明' });
+    await expect(link).toBeVisible();
+    const decoration = await link.evaluate((el) => getComputedStyle(el).textDecorationLine);
+    expect(decoration).toContain('underline');
+  });
+
   test('keyboard-only navigation reaches the PIN input', async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');
