@@ -1,6 +1,6 @@
 <div align="center">
 
-![RemoteBridge Logo](https://raw.githubusercontent.com/Aswellle/RemoteBridge/main/apps/desktop/colorfulbridge.png)
+![RemoteBridge Logo](https://raw.githubusercontent.com/Aswellle/RemoteBridge/main/apps/desktop/colorfulbridge.png?v=2)
 
 # RemoteBridge
 
@@ -75,11 +75,12 @@ Run a lightweight Host on your computer; it opens only **outbound** connections.
 
 ### 🚀 I'm a user (download & install)
 
-Download the installer for your platform from [Releases](https://github.com/Aswellle/RemoteBridge/releases), install it, and sign in as Host. Pick any of three connection modes:
+Download the installer for your platform from [Releases](https://github.com/Aswellle/RemoteBridge/releases), install it, and launch the Host. Pick either of two connection modes:
 
-1. **Built-in local Relay**: open Settings → Local Relay Server and click Start — no cloud deployment needed.
-2. **Self-hosted Relay**: point the app at your own relay address (see Deployment below).
-3. **Someone else's Relay**: enter the address they gave you.
+1. **Self-hosted Relay**: point the app at your own relay address (see Deployment below).
+2. **Someone else's Relay**: enter the address they gave you.
+
+> **Local Relay (optional advanced feature)**: the default installer no longer bundles the local Relay, and it does not start automatically. To run a relay on the same machine, use a build that includes it (`pnpm --filter @remotebridge/desktop package:win:local-relay`, or build `apps/server` first in dev mode), then enable it manually under Settings → Advanced → Local Relay. Existing local-relay configs from older versions migrate the "start with the app" setting once while keeping the relay address unchanged.
 
 ### ☁️ I want to self-host (Docker Compose)
 
@@ -106,13 +107,19 @@ Visit `https://<your-domain>` — Caddy automatically obtains a Let's Encrypt ce
 
 ### 🛠 I'm a developer (local development)
 
+Requires Node >= 22.12.0 and pnpm.
+
 ```sh
 git clone https://github.com/Aswellle/RemoteBridge.git
 cd RemoteBridge
-bash scripts/setup.sh          # one-time setup
+bash scripts/setup.sh          # one-time setup (install deps and build shared)
 
-cp apps/server/.env.example apps/server/.env
-# Edit .env with JWT_SECRET, JWT_REFRESH_SECRET, ALLOWED_ORIGINS
+# The relay server does not read .env files: configuration comes from environment
+# variables (the root .env.example documents them; Docker Compose reads .env from
+# the repo root automatically). Export them in your shell as needed:
+export JWT_SECRET="$(openssl rand -base64 48)"
+export JWT_REFRESH_SECRET="$(openssl rand -base64 48)"
+export ALLOWED_ORIGINS=http://localhost:3000
 
 pnpm dev                       # all services with hot reload
 # Relay server  → http://localhost:3002
@@ -135,19 +142,26 @@ pnpm --filter @remotebridge/<pkg> test     # unit tests (shared / server / deskt
 pnpm test:e2e                              # browser E2E (Playwright + axe-core)
 ```
 
-The E2E suite has three parts: `a11y-smoke.spec.ts` runs axe rules and dual-theme
-screenshots in a real Chromium; `dashboard-flows.spec.ts` and
-`preview-flows.spec.ts` stub the relay with `page.route` / `page.routeWebSocket`
-to cover message delivery states, scroll stickiness, the mobile drawer, ranged
-streaming preview and text windowing — no backend needed. If Playwright's bundled
-Chromium cannot be downloaded locally, set `E2E_CHANNEL=chrome` to use the system
-Chrome (screenshot baselines still assume the bundled Chromium):
+The E2E suite lives in `e2e/` and runs in a real browser through Playwright:
+`a11y-smoke.spec.ts` covers axe rules, dual-theme screenshot baselines, heading
+outlines, landmarks, skip links, and reduced motion; `dashboard-flows.spec.ts`
+and `preview-flows.spec.ts` stub the relay with `page.route` /
+`page.routeWebSocket` (message outbox delivery states, the mobile drawer and
+composer, ranged streaming preview, text windowing, focus rings);
+`desktop-renderer-a11y.spec.ts` drives the built desktop renderer with a mocked
+`window.electronAPI`; `file-list-perf.spec.ts` checks large-directory pagination
+and keyboard focus. Only the desktop renderer spec needs a prior
+`pnpm --filter @remotebridge/desktop build`; the rest need no backend. Visual
+baseline tests are tagged `@visual-baseline` and skipped in CI with
+`--grep-invert @visual-baseline`. If Playwright's bundled Chromium cannot be
+downloaded locally, set `E2E_CHANNEL=chrome` to use the system Chrome
+(screenshot baselines still assume the bundled Chromium):
 
 ```sh
-E2E_CHANNEL=chrome pnpm test:e2e
+E2E_CHANNEL=chrome pnpm test:e2e --grep-invert @visual-baseline
 ```
 
-> **Desktop native module note**: `better-sqlite3` must match the Electron ABI. If the desktop app crashes with a `NODE_MODULE_VERSION` mismatch, run `.\scripts\dev-desktop.ps1` on Windows, or `cd apps/desktop && npx @electron/rebuild -f -w better-sqlite3` on macOS / Linux.
+> **Desktop native module note**: `better-sqlite3` v13 is N-API-based and ships platform prebuilds shared by Node 22 and Electron 45, so no Electron-specific rebuild is needed. `node-datachannel` (loaded only when RTC is enabled) is also a native module. Run `node scripts/check-native-modules.cjs` to smoke-check that native modules load on this machine.
 
 ---
 
@@ -181,7 +195,7 @@ flowchart LR
     R ==> B
 ```
 
-> **About RTC / P2P**: the next-gen transport (signaling, WebRTC DataChannel, STUN/TURN) is implemented in the current release but **disabled by default** for stability — enable it with `RB_RTC_ENABLED=1` on the desktop and `NEXT_PUBLIC_RTC_ENABLED=true` on the web. Without TURN configured it is STUN-only or falls back to WSS; it never hard-claims a direct connection on complex networks.
+> **About RTC / P2P**: the next-gen transport (signaling relay, WebRTC DataChannel, short-lived STUN/TURN credentials, P2P upload/download with fallback) is implemented but **disabled by default** — enable it by setting the relay's `RTC_SIGNALING_ENABLED=true` together with `RB_RTC_ENABLED=1` on the desktop and `NEXT_PUBLIC_RTC_ENABLED=true` on the web. Without TURN configured it is STUN-only or falls back to WSS; when P2P fails, confirmed bytes are kept and resumed over Relay HTTP with Range. `RTC_KILL_SWITCH=1` / `RTC_ROLLOUT_PERCENT` provide a kill switch and staged rollout; it never hard-claims a direct connection on complex networks.
 
 ---
 
@@ -193,7 +207,7 @@ flowchart LR
 |---------|-------------|
 | 🔌 **Zero-config connection** | Host opens outbound connections only — no port forwarding, VPN, or dynamic DNS; NAT/firewall traversal inherent |
 | 🔑 **PIN-based pairing** | Short-lived 8-char PIN (default 5 min, up to 24 h), enter in browser to connect; HMAC-indexed O(1) auth |
-| 🖥️ **Built-in local Relay** | One-click start/stop local Relay in the desktop app — no separate deployment |
+| 🖥️ **Optional local Relay** | Advanced feature: with a desktop build that includes the local Relay, start/stop it manually under Settings → Advanced → Local Relay; the default installer does not bundle it |
 | 🔁 **Self-healing reconnect** | Unlimited reconnect with exponential backoff on both ends; Host reconnection rebuilds the session room |
 
 ### File Transfer
@@ -202,9 +216,9 @@ flowchart LR
 |---------|-------------|
 | 📁 **Browse & download** | Whitelisted directory browsing, HTTP Range resume, 256 KB binary-frame streaming |
 | 📤 **Streaming upload** | Browser → Host binary chunked streaming (File.stream + self-describing frames), atomic write, 100 MB per file / 5 concurrent per Host |
-| 👁️ **In-browser preview** | Image, PDF, text preview; PDF in sandboxed iframe; large files (>50 MB) auto partial-load the first 1 MB |
-| ⚡ **Stateful transfer engine** | Explicit lifecycle (cancel/backpressure/integrity), end-to-end backpressure to disk read, runtime WS message schema validation |
-| 🔄 **Resumable transfers** | Download via HTTP Range; uploads keep the temp file 10 min after disconnect and resume from Host-written bytes (including after Host restart) |
+| 👁️ **In-browser preview** | Image, PDF, video, and text preview; PDF opens in the browser's built-in reader (embedded only after the `%PDF-` header check); large files (>50 MB) auto partial-load the first 1 MB |
+| ⚡ **Stateful transfer engine** | Explicit lifecycle (cancel/backpressure/integrity), end-to-end backpressure to disk read, transfer protocol v2 (magic + CRC32C frames) and Host SQLite transfer checkpoints, runtime WS message schema validation |
+| 🔄 **Resumable transfers** | Downloads resume via HTTP Range (a P2P failure keeps the resume point); uploads keep the temp file 10 min after disconnect and resume from Host-written bytes (including after Host restart) |
 | 🧩 **Next-gen transport (optional)** | WebRTC DataChannel peer-to-peer + STUN/TURN NAT traversal + automatic WSS fallback (disabled by default) |
 | 📦 **Batch download** | Multi-select in the list (up to 20) into the transfer center |
 
@@ -221,9 +235,9 @@ flowchart LR
 
 | Feature | Description |
 |---------|-------------|
-| 💬 **Real-time messaging** | Persistent message history, automatic REST fallback when WebSocket is unavailable |
+| 💬 **Real-time messaging** | Outbox-backed message persistence: persisted before delivery, states for queued/saved/delivered, idempotency-key resend after reconnect, redelivery when the Host comes online, read sync |
 | 📊 **Security audit** | All file access (allowed/denied) written to audit logs, viewable in the web client |
-| 🔄 **Auto-update** | Desktop app checks GitHub Releases on startup |
+| 🔄 **Auto-update** | Packaged desktop app checks GitHub Releases shortly after startup; manual check and install on the About page |
 | 🐳 **Fully self-hosted** | One-command Docker Compose deploy, Caddy automatic TLS |
 | 📱 **PWA support** | Installable to desktop/home screen, offline static caching, cache cleared on sign-out |
 | 🛡️ **Production-grade security** | httpOnly cookie tokens, CSP, non-root containers, resource limits, security headers |
@@ -242,8 +256,9 @@ RemoteBridge treats security as the default, not an option:
 - **httpOnly cookies**: web tokens live in `HttpOnly; SameSite=Strict` cookies — invisible to JavaScript, defending against XSS theft
 - **CSRF origin validation**: state-changing requests with cookies validate Origin/Referer, rejecting mismatches with `CSRF_ORIGIN_REJECTED`
 - **Connection & message rate limits**: per-IP/global/per-Host connection caps, per-connection token buckets, malformed messages rate-limited before parsing
+- **Active content isolation**: the desktop file server forces `attachment` + `application/octet-stream` for HTML/HTM/XHTML/SVG, and the web client refuses inline preview for the same extensions, offering download only
 - **Self-hosted certificate trust**: the desktop merges the system trust store and can import your self-hosted relay's root certificate (`REMOTEBRIDGE_EXTRA_CA_CERT` or via Settings) — no need to disable TLS verification
-- **Electron sandbox**: renderer `sandbox: true` + strict CSP; PDF preview in an iframe without `allow-same-origin`
+- **Electron sandbox**: renderer `sandbox: true` + strict CSP, `window.open()` and external navigation denied; PDF preview uses the browser's built-in reader after both Host and browser verify the bytes start with `%PDF-` (mismatches return `CONTENT_MISMATCH` or offer download) instead of relying on an iframe sandbox
 - **Production hardening**: `trustProxy: true` (rate limiting by real client IP), 1 MB body limit, non-root containers, resource limits, security headers
 
 ---
@@ -253,24 +268,26 @@ RemoteBridge treats security as the default, not an option:
 **🖥️ Desktop Host (Electron 45 · Node 24)**
 - Main process: Electron 45 · Node 24; local file server Fastify + per-transfer AbortController
 - Storage: better-sqlite3; `electron-store` for identity/config, `safeStorage` for sensitive fields
+- Optional RTC/P2P: node-datachannel (loaded only when RTC is enabled) + chunked DataChannel transfer
 
 **🔗 Relay Server (Fastify 5)**
 - HTTP/WS: Fastify + `@fastify/websocket`; SQLite (better-sqlite3 + Drizzle typed queries)
-- Transfer: stateful Transfer Engine (cancel/backpressure/integrity) + RTC signaling broker + short-lived STUN/TURN credentials
+- Transfer: stateful Transfer Engine (cancel/backpressure/integrity) + RTC signaling broker + short-lived STUN/TURN credentials + multi-instance control plane (forwarded over Redis Pub/Sub when `RB_REDIS_URL` is set)
 
 **🌐 Web Client (Next.js 16 · React 19)**
-- Next.js 16 App Router · React 19 · Tailwind CSS
-- State: a single Zustand store (connection/files/messages/transfers unified)
+- Next.js 16 App Router · React 19 · Tailwind CSS v4 · framer-motion
+- State: a single Zustand store (connection/files/messages/transfers unified, including the message outbox and transfer recovery)
 
 **📦 Shared Protocol**
-- Protocol types: TypeScript interfaces + runtime message validators + path security
-- Transfer module: Transfer Engine (TransferRecord / BaseTransferManager) + binary frame codec + opaque resource handles
+- Protocol types: TypeScript interfaces + runtime message validators (fail-closed) + path security
+- Transfer module: Transfer Engine (TransferRecord / BaseTransferManager) + binary frame codec (v1 and v2 with magic + CRC32C) + file signature magic table + opaque resource handles
 
 **🛠️ Tooling**
 - pnpm workspaces · Turborepo · electron-vite; testing Vitest · happy-dom
-- CI: build → typecheck → lint → test (including a Windows desktop job + CodeQL analysis)
+- CI: dependency audit → build → typecheck → lint → four test suites (with coverage gates) → E2E (including a Windows desktop job) + CodeQL analysis
+- Workspace versions move independently: currently desktop `3.0.0` · server `1.2.0` · web `1.1.0` · shared `1.1.0`
 
-> **Single-instance constraint**: one relay process handles all WS connections and file proxying (stateful rooms live in memory). `/health` exposes an `instance_id` (generated at startup or set via `RB_INSTANCE_ID`) for load balancers; horizontal scaling would require Redis-backed room state — not currently planned.
+> **Deployment shape**: a single instance runs by default with session room state in memory. With `RB_REDIS_URL` set, RTC signaling, control messages, and session revocation are forwarded between instances over Redis Pub/Sub; binary file frames, however, only travel between WebSockets on the same instance, so multi-instance deployments require session-affinity routing (see Deployment). `/health` returns `instance_id`, version, database probe, active transfers, RTC summary, and the `cluster` self-check block.
 
 ---
 
@@ -292,10 +309,10 @@ docker compose up -d
 ### Bare Metal
 
 ```sh
-bash scripts/deploy-server.sh   # tsc build → run via systemd
+bash scripts/deploy-server.sh   # build shared and server artifacts (run via systemd)
 ```
 
-systemd unit: `deploy/systemd/remotebridge-server.service`. Health check: `GET /health` returns relay status, DB write probe, and per-table row counts.
+systemd unit: `deploy/systemd/remotebridge-server.service` (reads `/opt/remotebridge/.env` as `EnvironmentFile`). Health check: `GET /health` returns the database write probe and table row counts, `instance_id`, version, active transfers, RTC summary, and (in multi-instance mode) the `cluster` block; `/health/live` only reports process liveness, while `/health/ready` includes the DB write probe and returns 503 on failure.
 
 ### Reverse proxy (single instance + Nginx)
 
@@ -326,7 +343,7 @@ pnpm --filter @remotebridge/desktop package:linux  # Linux AppImage
 
 ## Testing
 
-All four packages have Vitest suites; the server suite auto-spawns a relay on `:3099` — no manual setup:
+All four packages have Vitest suites (24 / 48 / 55 / 53 test files for shared / server / desktop / web); the server suite auto-spawns a relay on `:3099` — no manual setup:
 
 ```sh
 pnpm --filter @remotebridge/shared test
@@ -334,6 +351,8 @@ pnpm --filter @remotebridge/server test    # auto-spawns relay on :3099
 pnpm --filter @remotebridge/desktop test
 pnpm --filter @remotebridge/web test
 ```
+
+Browser E2E runs via `pnpm test:e2e` (see Quick Start); CI also runs `pnpm lint`, per-package typecheck, the desktop packaging assertion, and coverage gates.
 
 ---
 
@@ -352,7 +371,7 @@ pnpm --filter @remotebridge/web test
 1. Fork and clone the repo
 2. Run `bash scripts/setup.sh` to install dependencies
 3. Make changes — after editing the shared package, rebuild with `pnpm --filter @remotebridge/shared build`
-4. Ensure tests pass: `pnpm --filter @remotebridge/server test && pnpm --filter @remotebridge/web test`
+4. Ensure checks pass: `pnpm lint`, per-package typecheck, and all four test suites (`pnpm --filter @remotebridge/<pkg> test`)
 5. Open a Pull Request against `main`
 
 ---

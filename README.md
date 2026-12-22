@@ -21,6 +21,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)](docker-compose.yml)
 [![Downloads](https://img.shields.io/github/downloads/Aswellle/RemoteBridge/total?style=flat-square&color=blue&label=Downloads)](https://github.com/Aswellle/RemoteBridge/releases)
+[![Last Commit](https://img.shields.io/github/last-commit/Aswellle/RemoteBridge?style=flat-square&color=green)](https://github.com/Aswellle/RemoteBridge/commits/main)
 
 </div>
 
@@ -74,7 +75,7 @@
 
 ### 🚀 我只是用户（下载安装）
 
-从 [Releases](https://github.com/Aswellle/RemoteBridge/releases) 下载对应平台的安装包，在你的电脑上安装并登录 Host。两种接入方式任选：
+从 [Releases](https://github.com/Aswellle/RemoteBridge/releases) 下载对应平台的安装包，在你的电脑上安装并启动 Host。两种接入方式任选：
 
 1. **自托管 Relay**：把 Relay 地址填到设置里（详见下方部署）。
 2. **使用别人搭建的 Relay**：直接填入对方提供的地址。
@@ -106,13 +107,18 @@ docker compose up -d
 
 ### 🛠 我是开发者（本地开发）
 
+需要 Node >= 22.12.0 与 pnpm。
+
 ```sh
 git clone https://github.com/Aswellle/RemoteBridge.git
 cd RemoteBridge
-bash scripts/setup.sh          # 一键初始化
+bash scripts/setup.sh          # 一键初始化（安装依赖并构建 shared）
 
-cp apps/server/.env.example apps/server/.env
-# 编辑 .env，填入 JWT_SECRET、JWT_REFRESH_SECRET、ALLOWED_ORIGINS
+# 中继服务器不读取 .env 文件：配置通过环境变量传入（根目录 .env.example 为字段说明模板，
+# Docker Compose 会自动读取根目录 .env）。需要时在 shell 中导出：
+export JWT_SECRET="$(openssl rand -base64 48)"
+export JWT_REFRESH_SECRET="$(openssl rand -base64 48)"
+export ALLOWED_ORIGINS=http://localhost:3000
 
 pnpm dev                       # 全部服务热更新启动
 # 中继服务器 → http://localhost:3002
@@ -135,17 +141,21 @@ pnpm --filter @remotebridge/<pkg> test     # 单元测试（shared / server / de
 pnpm test:e2e                              # 浏览器端 E2E（Playwright + axe-core）
 ```
 
-E2E 分三类：`a11y-smoke.spec.ts` 跑真实 Chromium 里的 axe 规则与双主题截图；
-`dashboard-flows.spec.ts` 与 `preview-flows.spec.ts` 用 `page.route` /
-`page.routeWebSocket` 接管 Relay，验证消息投递状态、滚动粘性、移动端抽屉、
-区间流式预览与文本窗口化，不需要起后端。本机若无法下载 Playwright 自带的
-Chromium，设 `E2E_CHANNEL=chrome` 改用系统 Chrome（截图基线仍以自带 Chromium 为准）：
+E2E 位于 `e2e/`，在真实浏览器里运行：`a11y-smoke.spec.ts` 覆盖 axe 规则、双主题截图基线、
+标题层级、地标与跳转链接、减少动效；`dashboard-flows.spec.ts` 与 `preview-flows.spec.ts`
+用 `page.route` / `page.routeWebSocket` 接管 Relay，覆盖消息 outbox 投递状态、移动端抽屉与
+输入区、区间流式预览、文本窗口化与焦点环等；`desktop-renderer-a11y.spec.ts` 用 mock 的
+`window.electronAPI` 驱动构建后的桌面渲染端；`file-list-perf.spec.ts` 校验大目录分页与
+键盘焦点。除桌面渲染端用例需要先执行 `pnpm --filter @remotebridge/desktop build` 外，其余
+不需要起后端。截图基线用例带 `@visual-baseline` 标签，CI 以 `--grep-invert @visual-baseline`
+跳过。本机若无法下载 Playwright 自带的 Chromium，设 `E2E_CHANNEL=chrome` 改用系统 Chrome
+（截图基线仍以自带 Chromium 为准）：
 
 ```sh
-E2E_CHANNEL=chrome pnpm test:e2e
+E2E_CHANNEL=chrome pnpm test:e2e --grep-invert @visual-baseline
 ```
 
-> **桌面端 Native 模块说明**：`better-sqlite3` 需与 Electron ABI 匹配。若桌面应用崩溃提示 `NODE_MODULE_VERSION` 不匹配，Windows 下运行 `.\scripts\dev-desktop.ps1`，macOS / Linux 下运行 `cd apps/desktop && npx @electron/rebuild -f -w better-sqlite3`。
+> **桌面端 Native 模块说明**：`better-sqlite3` v13 基于 N-API 并提供各平台预编译二进制，Node 22 与 Electron 45 共用同一份即可，无需针对 Electron 重新编译；`node-datachannel`（仅开启 RTC 时加载）同样是原生模块。可用 `node scripts/check-native-modules.cjs` 冒烟校验本机原生模块能否加载。
 
 ---
 
@@ -179,7 +189,7 @@ flowchart LR
     R ==> B
 ```
 
-> **关于 RTC / P2P**：下一代传输（信令、WebRTC DataChannel、STUN/TURN）已在当前版本实现，但出于稳定性考虑**默认关闭**——桌面端通过 `RB_RTC_ENABLED=1`、网页端通过 `NEXT_PUBLIC_RTC_ENABLED=true` 开启，且 TURN 未配置时只会 STUN-only 或回退 WSS，不会在复杂网络下硬宣传「必定直连」。
+> **关于 RTC / P2P**：下一代传输（信令转发、WebRTC DataChannel、STUN/TURN 短时凭证、P2P 上传/下载与失败回退）已实现，但**默认关闭**——需同时开启 Relay 的 `RTC_SIGNALING_ENABLED=true`、桌面端 `RB_RTC_ENABLED=1` 与网页端 `NEXT_PUBLIC_RTC_ENABLED=true`。未配置 TURN 时只走 STUN-only 或回退 WSS；P2P 失败会保留已确认写入的字节，并按 Range 续传回 Relay HTTP。还可用 `RTC_KILL_SWITCH=1` / `RTC_ROLLOUT_PERCENT` 做熔断与灰度，复杂网络下不会硬宣传「必定直连」。
 
 ---
 
@@ -200,9 +210,9 @@ flowchart LR
 |------|------|
 | 📁 **浏览与下载** | 白名单目录浏览，HTTP Range 断点续传，256 KB 二进制帧流式传输 |
 | 📤 **流式上传** | 浏览器 → Host 二进制分块流式传输（File.stream + 自描述帧），原子写入，单文件 100 MB、每 Host 5 并发 |
-| 👁️ **浏览器内预览** | 图片、PDF、文本预览；PDF 在沙盒 iframe 中打开；大文件（>50 MB）自动分片加载前 1 MB |
-| ⚡ **有状态传输引擎** | 显式生命周期（取消/背压/完整性校验），端到端背压反馈至磁盘读取，运行时 WS 消息 schema 校验 |
-| 🔄 **断点续传** | 下载 HTTP Range 续传；上传断线后保留临时文件 10 分钟，重连后从 Host 已写入字节继续（含 Host 重启恢复） |
+| 👁️ **浏览器内预览** | 图片、PDF、视频、文本预览；PDF 使用浏览器内置阅读器（嵌入前校验 `%PDF-` 文件头）；大文件（>50 MB）自动分片加载前 1 MB |
+| ⚡ **有状态传输引擎** | 显式生命周期（取消/背压/完整性校验），端到端背压反馈至磁盘读取，传输协议 v2（magic + CRC32C 帧）与 Host SQLite 传输检查点，运行时 WS 消息 schema 校验 |
+| 🔄 **断点续传** | 下载 HTTP Range 续传（P2P 失败回退保留续传点）；上传断线后保留临时文件 10 分钟，重连后从 Host 已写入字节继续（含 Host 重启恢复） |
 | 🧩 **下一代传输（可选）** | WebRTC DataChannel 点对点直传 + STUN/TURN NAT 穿透 + 自动回退 WSS（默认关闭） |
 | 📦 **批量下载** | 列表勾选（最多 20 个）一键进入传输中心 |
 
@@ -219,9 +229,9 @@ flowchart LR
 
 | 特性 | 说明 |
 |------|------|
-| 💬 **实时消息** | 持久化消息历史，WebSocket 不可用时自动回退 REST |
+| 💬 **实时消息** | 基于 outbox 的消息持久化：先落库再投递，状态区分待发送/已保存/已送达，断线重连按幂等键重发，Host 上线后补投；支持已读同步 |
 | 📊 **安全审计** | 所有文件访问（允许/拒绝）写入审计日志，Web 端可查看 |
-| 🔄 **自动更新** | 桌面端启动时检查 GitHub Releases 新版本 |
+| 🔄 **自动更新** | 桌面端打包版启动后延迟检查 GitHub Releases 新版本，「关于」页可手动检查与安装 |
 | 🐳 **完全自托管** | Docker Compose 一条命令部署，Caddy 自动 TLS |
 | 📱 **PWA 支持** | 可安装到桌面/主屏，离线静态资源缓存，退出会话清空缓存 |
 | 🛡️ **生产级安全** | httpOnly Cookie 令牌、CSP、非 root 容器、资源限制、安全响应头 |
@@ -240,8 +250,9 @@ RemoteBridge 把安全作为默认行为，而非可选项：
 - **httpOnly Cookie**：网页端令牌存于 `HttpOnly; SameSite=Strict` Cookie，JavaScript 不可读，防 XSS 窃取
 - **CSRF 来源校验**：带 cookie 的状态变更请求校验 Origin/Referer，不匹配返回 `CSRF_ORIGIN_REJECTED`
 - **连接与消息限流**：按 IP/全局/单 Host 限制连接数，每连接令牌桶限速，畸形消息解析前即限速
+- **主动内容隔离**：桌面端文件服务器对 HTML/HTM/XHTML/SVG 强制 `attachment` + `application/octet-stream`，网页端对同一组扩展名禁用内联预览、只提供下载
 - **自托管证书信任**：桌面端合并系统信任库，并可导入自托管 Relay 的根证书（`REMOTEBRIDGE_EXTRA_CA_CERT` 或设置页导入），无需关闭 TLS 校验
-- **Electron 沙盒**：渲染进程 `sandbox: true` + 严格 CSP；PDF 预览使用无 `allow-same-origin` 的沙盒 iframe
+- **Electron 沙盒**：渲染进程 `sandbox: true` + 严格 CSP，拒绝 `window.open()` 与外部导航；PDF 预览使用浏览器内置阅读器，嵌入前 Host 与浏览器双重校验文件字节以 `%PDF-` 开头（不匹配返回 `CONTENT_MISMATCH` 或引导下载），而非依赖 iframe sandbox
 - **生产加固**：`trustProxy: true`（反向代理后按真实 IP 限流）、1 MB 请求体上限、非 root 容器、资源限制、安全响应头
 
 ---
@@ -251,24 +262,26 @@ RemoteBridge 把安全作为默认行为，而非可选项：
 **🖥️ 桌面 Host（Electron 45 · Node 24）**
 - 主进程 Electron 45 · Node 24；本地文件服务器 Fastify + 每传输 AbortController
 - 本地存储 better-sqlite3；`electron-store` 持久化身份与配置，`safeStorage` 加密敏感字段
+- 可选 RTC/P2P：node-datachannel（仅在开启 RTC 时加载）+ 基于 DataChannel 的分块传输
 
 **🔗 中继服务器（Fastify 5）**
 - HTTP/WS 服务 Fastify + `@fastify/websocket`；SQLite（better-sqlite3 + Drizzle 类型查询）
-- 传输引擎：有状态 Transfer Engine（取消/背压/完整性校验）+ RTC 信令 Broker + STUN/TURN 短时凭证
+- 传输引擎：有状态 Transfer Engine（取消/背压/完整性校验）+ RTC 信令 Broker + STUN/TURN 短时凭证 + 多实例控制面（`RB_REDIS_URL` 时经 Redis Pub/Sub 转发）
 
 **🌐 网页客户端（Next.js 16 · React 19）**
-- Next.js 16 App Router · React 19 · Tailwind CSS
-- 状态管理：单一 Zustand Store（连接/文件/消息/传输统一状态）
+- Next.js 16 App Router · React 19 · Tailwind CSS v4 · framer-motion
+- 状态管理：单一 Zustand Store（连接/文件/消息/传输统一状态，含消息 outbox 与传输恢复）
 
 **📦 共享协议层**
-- 协议类型：TypeScript 接口 + 运行时消息校验器 + 路径安全校验
-- 传输模块：Transfer Engine（TransferRecord / BaseTransferManager）+ 二进制帧编解码 + 不透明资源句柄
+- 协议类型：TypeScript 接口 + 运行时消息校验器（fail-closed）+ 路径安全校验
+- 传输模块：Transfer Engine（TransferRecord / BaseTransferManager）+ 二进制帧编解码（v1 与带 magic + CRC32C 的 v2）+ 文件签名魔数表 + 不透明资源句柄
 
 **🛠️ 工程化**
 - pnpm workspaces · Turborepo · electron-vite；测试 Vitest · happy-dom
-- CI：构建 → 类型检查 → Lint → 测试（含 Windows 桌面 Job + CodeQL 分析）
+- CI：依赖审计 → 构建 → 类型检查 → Lint → 四个测试套件（覆盖率门槛）→ E2E（含 Windows 桌面 Job）+ CodeQL 分析
+- 工作区版本独立演进：当前 desktop `3.0.0` · server `1.2.0` · web `1.1.0` · shared `1.1.0`
 
-> **单实例约束**：一个 Relay 服务处理所有 WS 连接与文件代理（有状态房间存内存）。`/health` 返回 `instance_id`（启动时生成或 `RB_INSTANCE_ID` 指定），供负载均衡区分实例；水平扩展需 Redis 化房间状态，当前无计划。
+> **部署形态**：默认单实例运行，会话房间状态驻留内存。设置 `RB_REDIS_URL` 后，RTC 信令、控制消息与会话吊销可通过 Redis Pub/Sub 在实例间转发；但二进制文件帧只在同一实例的 WebSocket 间流动，多实例必须按会话做粘性路由（见「部署」）。`/health` 返回 `instance_id`、版本、数据库探针、活跃传输数、RTC 汇总与 `cluster` 自检块。
 
 ---
 
@@ -290,10 +303,10 @@ docker compose up -d
 ### 裸机部署
 
 ```sh
-bash scripts/deploy-server.sh   # tsc 编译 → systemd 运行
+bash scripts/deploy-server.sh   # 构建 shared 与 server 产物（由 systemd 托管运行）
 ```
 
-systemd 单元文件：`deploy/systemd/remotebridge-server.service`。健康检查：`GET /health` 返回中继状态、数据库写入探针及表行数。
+systemd 单元文件：`deploy/systemd/remotebridge-server.service`（读取 `/opt/remotebridge/.env` 作为 `EnvironmentFile`）。健康检查：`GET /health` 返回数据库写入探针与表行数、`instance_id`、版本、活跃传输数、RTC 汇总及（多实例时）`cluster` 块；`/health/live` 仅表示进程存活，`/health/ready` 带 DB 写探测并在失败时返回 503。
 
 ### 反向代理（单实例 + Nginx）
 
@@ -324,7 +337,7 @@ pnpm --filter @remotebridge/desktop package:linux  # Linux AppImage
 
 ## 测试
 
-四个包均有 Vitest 测试套件；服务端套件自动在 `:3099` 启动中继，无需手动准备：
+四个包均有 Vitest 测试套件（shared 24、server 48、desktop 55、web 53 个测试文件）；服务端套件自动在 `:3099` 启动中继，无需手动准备：
 
 ```sh
 pnpm --filter @remotebridge/shared test
@@ -332,6 +345,8 @@ pnpm --filter @remotebridge/server test    # 自动启动中继于 :3099
 pnpm --filter @remotebridge/desktop test
 pnpm --filter @remotebridge/web test
 ```
+
+浏览器 E2E 由 `pnpm test:e2e` 运行（见「快速开始」）；CI 还会执行 `pnpm lint`、各包类型检查、桌面端打包断言与覆盖率门槛。
 
 ---
 
@@ -350,7 +365,7 @@ pnpm --filter @remotebridge/web test
 1. Fork 并克隆仓库
 2. 执行 `bash scripts/setup.sh` 安装依赖
 3. 修改代码——编辑 shared 包后需重新构建（`pnpm --filter @remotebridge/shared build`）
-4. 确保测试通过：`pnpm --filter @remotebridge/server test && pnpm --filter @remotebridge/web test`
+4. 确保检查通过：`pnpm lint`、各包类型检查与四个包的测试（`pnpm --filter @remotebridge/<pkg> test`）
 5. 向 `main` 分支提交 Pull Request
 
 ---
