@@ -20,6 +20,7 @@ export type { PageHeaderProps } from './PageHeader';
 export { SettingRow } from './SettingRow';
 export type { SettingRowProps } from './SettingRow';
 export { Divider } from './Divider';
+export { Skeleton } from './Skeleton';
 export { EmptyState } from './EmptyState';
 export type { EmptyStateProps } from './EmptyState';
 export { DataList, DataRow } from './DataList';
