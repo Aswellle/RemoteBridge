@@ -25,6 +25,8 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   themeColor: '#0B1220',
   viewportFit: 'cover',
+  // 移动端软键盘弹出时让布局视口随可视区域收缩，底部消息输入栏不被键盘遮挡
+  interactiveWidget: 'resizes-content',
 };
 
 export default function RootLayout({

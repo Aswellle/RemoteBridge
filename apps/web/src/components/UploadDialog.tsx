@@ -218,7 +218,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
           ? '将覆盖'
           : `将重命名为 ${result.suggestedName ?? '新名称'}`;
       return (
-        <span className={`text-xs ${policy === 'rename' ? 'text-primary' : 'text-destructive'}`}>
+        <span className={`text-xs ${policy === 'rename' ? 'text-accent-text' : 'text-destructive'}`}>
           {label}
         </span>
       );
@@ -244,7 +244,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
           role="dialog"
           aria-modal="true"
           aria-label="发送文件"
-          className="bg-background rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden"
+          className="bg-background rounded-2xl shadow-2xl w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden"
           initial={{ opacity: 0, scale: 0.95, y: 16 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 16 }}

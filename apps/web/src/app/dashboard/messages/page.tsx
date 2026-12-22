@@ -37,6 +37,8 @@ export default function MessagesPage() {
     })),
   );
   const [inputValue, setInputValue] = useState('');
+  const [sendError, setSendError] = useState('');
+  const [keyboardInset, setKeyboardInset] = useState(0);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<File[] | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -44,6 +46,25 @@ export default function MessagesPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   /** 用户是否停在底部附近：向上翻历史时新消息不应劫持滚动位置 */
   const pinnedToBottomRef = useRef(true);
+
+  // 移动端软键盘：iOS Safari 弹出键盘时只缩小 visualViewport，布局视口不变，
+  // 底部输入栏会被键盘遮住。按两者的高度差让消息页收缩到键盘上方；Android
+  // 由根布局 viewport 的 interactiveWidget=resizes-content 处理。
+  useEffect(() => {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!vv) return;
+    const updateInset = () => {
+      const inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      setKeyboardInset(inset > 1 ? Math.round(inset) : 0);
+    };
+    vv.addEventListener('resize', updateInset);
+    vv.addEventListener('scroll', updateInset);
+    updateInset();
+    return () => {
+      vv.removeEventListener('resize', updateInset);
+      vv.removeEventListener('scroll', updateInset);
+    };
+  }, []);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     // 必须先复制 FileList：把 input.value 置空会同步清空 e.target.files，
@@ -128,6 +149,12 @@ export default function MessagesPage() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
+  // 键盘弹出改变了可视高度：停在底部时保持最新消息与输入栏可见
+  useEffect(() => {
+    if (keyboardInset <= 0 || !pinnedToBottomRef.current) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [keyboardInset]);
+
   // 仅在最新消息来自主机时清零未读：用户自己发的消息不会使未读+1，
   // 但若在用户回复期间主机新消息到达，应等用户看到后再清零，避免角标提前消失。
   useEffect(() => {
@@ -157,7 +184,13 @@ export default function MessagesPage() {
     const content = inputValue.trim();
     if (!content) return;
 
-    sendMessage(content);
+    const queued = sendMessage(content);
+    if (queued === false) {
+      // 消息未进入 outbox（无会话或连接不可用）：保留草稿，方便稍后重试
+      setSendError('发送失败：当前连接不可用，消息未发送。草稿已保留，可稍后重试。');
+      return;
+    }
+    setSendError('');
     setInputValue('');
   };
 
@@ -166,21 +199,25 @@ export default function MessagesPage() {
   }
 
   return (
-    <div className="flex flex-col h-full">
+    <div
+      className="flex flex-col h-full min-h-0"
+      style={keyboardInset > 0 ? { height: `calc(100% - ${keyboardInset}px)` } : undefined}
+    >
       {/* 聊天标题 */}
       <div className="px-3 py-3 sm:px-6 sm:py-4 border-b border-border">
         <h2 className="text-lg font-semibold">消息中心</h2>
         <p className="text-sm text-muted-foreground">与远程主机实时通信</p>
       </div>
 
-      {/* 消息列表 */}
+      {/* 消息列表：可聚焦，键盘/读屏用户也能滚动查看历史 */}
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-3 py-3 sm:px-6 sm:py-4 space-y-4"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 sm:px-6 sm:py-4 space-y-4"
         role="log"
         aria-live="polite"
         aria-label="消息列表"
+        tabIndex={0}
       >
         {isLoadingHistory && (
           <div className="space-y-4">
@@ -208,8 +245,8 @@ export default function MessagesPage() {
         <div ref={messagesEndRef} />
       </div>
 
-      {/* 输入框 */}
-      <div className="px-3 py-3 sm:px-6 sm:py-4">
+      {/* 输入框：底部预留 iOS home indicator 安全区 */}
+      <div className="px-3 pt-3 pb-[calc(0.75rem_+_env(safe-area-inset-bottom))] sm:px-6 sm:py-4">
         {pendingFiles && (
           <UploadDialog
             files={pendingFiles}
@@ -227,29 +264,47 @@ export default function MessagesPage() {
           onChange={handleFileSelect}
           aria-label="选择要发送的文件"
         />
+        {sendError && (
+          <p
+            id="message-send-error"
+            role="alert"
+            className="mb-2 flex items-start gap-1.5 text-sm text-danger-text"
+          >
+            <XCircle className="mt-0.5 w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>{sendError}</span>
+          </p>
+        )}
         <form onSubmit={handleSend} className="flex gap-2">
           <button
             type="button"
             onClick={() => void handlePickFiles()}
             title="发送文件"
-            className="shrink-0 flex items-center justify-center w-12 h-12 bg-card border border-border rounded-lg text-muted-foreground hover:text-primary hover:border-primary/50 transition-colors"
+            aria-label="发送文件"
+            className="shrink-0 flex items-center justify-center w-12 h-12 bg-card border border-border rounded-lg text-muted-foreground hover:text-primary hover:border-primary/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring transition-colors"
           >
-            <Paperclip className="w-5 h-5" />
+            <Paperclip className="w-5 h-5" aria-hidden="true" />
           </button>
           <input
             type="text"
             value={inputValue}
-            onChange={(e) => setInputValue(e.target.value)}
+            onChange={(e) => {
+              setInputValue(e.target.value);
+              if (sendError) setSendError('');
+            }}
             placeholder="输入消息…"
             aria-label="消息输入"
-            className="flex-1 px-4 py-3 bg-card border border-border rounded-lg text-foreground placeholder-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
+            aria-invalid={sendError ? true : undefined}
+            aria-describedby={sendError ? 'message-send-error' : undefined}
+            enterKeyHint="send"
+            autoComplete="off"
+            className="flex-1 min-w-0 px-4 py-3 bg-card border border-border rounded-lg text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
           />
           <button
             type="submit"
             disabled={!inputValue.trim()}
-            className="shrink-0 flex items-center gap-1.5 px-4 sm:px-6 py-3 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-white font-medium rounded-lg transition-colors"
+            className="shrink-0 flex items-center gap-1.5 px-4 sm:px-6 py-3 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-primary-foreground font-medium rounded-lg transition-colors"
           >
-            <ArrowUp className="w-4 h-4" />
+            <ArrowUp className="w-4 h-4" aria-hidden="true" />
             发送
           </button>
         </form>
@@ -397,21 +452,20 @@ function MessageBubble({ message }: MessageBubbleProps) {
       <div
         className={`max-w-[70%] px-4 py-3 rounded-2xl ${
           isMe
-            ? 'bg-primary text-white rounded-br-md'
+            ? 'bg-primary text-primary-foreground rounded-br-md'
             : 'bg-secondary text-foreground rounded-bl-md'
         }`}
       >
         <p className="text-sm">{message.content}</p>
-        {/* isMe 气泡背景是纯色 bg-primary，正文靠外层 text-white 撑出对比度——
-            时间戳之前用 text-primary/70（primary 色叠加透明度）盖在同色背景上，
-            几乎不可读；改成 text-white/70，和正文同一套白字配色，仅降低透明度
-            做层级区分 */}
-        <p className={`text-xs mt-1 flex items-center gap-1.5 ${isMe ? 'text-white/85' : 'text-muted-foreground'}`}>
+        {/* isMe 气泡背景是纯色 bg-primary：时间戳与状态若叠加透明度或用浅红色，
+            在暗色主色上达不到 AA 对比度；统一用 primary-foreground 实色，
+            「发送失败」通过字重和文字本身区分 */}
+        <p className={`text-xs mt-1 flex items-center gap-1.5 ${isMe ? 'text-primary-foreground' : 'text-muted-foreground'}`}>
           <span>{formatRelativeTime(message.timestamp)}</span>
           {/* 只在自己发出的消息上显示投递状态；Host 发来的消息没有 outbox 跟踪 */}
           {isMe && message.deliveryState && (
             <span
-              className={message.deliveryState === 'failed' ? 'text-red-200' : undefined}
+              className={message.deliveryState === 'failed' ? 'font-semibold' : undefined}
               title={DELIVERY_STATE_HINTS[message.deliveryState]}
               aria-label={DELIVERY_STATE_HINTS[message.deliveryState]}
             >
