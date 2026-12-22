@@ -565,7 +565,7 @@ export default function App() {
       <aside className="w-64 bg-surface-subtle flex flex-col shrink-0">
         {/* Logo + 版本号 */}
         <div className="p-4 pb-3">
-          <h1 className="text-xl font-bold text-accent-text">RemoteBridge</h1>
+          <p className="text-xl font-bold text-accent-text">RemoteBridge</p>
           <p className="text-xs text-muted-foreground mt-1">Host 模式{systemInfo?.appVersion ? ` · v${systemInfo.appVersion}` : ''}</p>
         </div>
 

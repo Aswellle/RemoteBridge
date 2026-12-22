@@ -58,7 +58,7 @@ export function LocalRelaySettings({
   return (
     <div>
       <header className="mb-6">
-        <h2 className="text-2xl font-semibold text-foreground">本地 Relay</h2>
+        <h1 className="text-2xl font-semibold text-foreground">本地 Relay</h1>
         <p className="mt-1 text-sm text-muted-foreground">可选高级功能：在此机器上直接运行 Relay，无需另开终端</p>
       </header>
 

@@ -467,9 +467,9 @@ export default function DirectoriesPage({ isLoading }: { isLoading: boolean }) {
           aria-labelledby="dirs-danger-zone-heading"
           className="mt-8 rounded-xl border border-destructive/30 bg-surface-raised p-5"
         >
-          <h3 id="dirs-danger-zone-heading" className="text-sm font-semibold text-foreground">
+          <h2 id="dirs-danger-zone-heading" className="text-sm font-semibold text-foreground">
             危险操作
-          </h3>
+          </h2>
           <p className="mt-1 text-xs text-muted-foreground">
             清空全部共享目录后，远端设备将无法再访问这些目录。此操作不可撤销。
           </p>

@@ -417,11 +417,11 @@ export default function MessagesPage({
         {/* 聊天标题 */}
         <div className="px-6 py-3 flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold">
+            <h1 className="text-lg font-semibold">
               {selectedClient
                 ? clients.find((c) => c.clientId === selectedClient)?.label || selectedClient.slice(0, 8)
                 : '消息中心'}
-            </h2>
+            </h1>
             <p className="text-xs text-muted-foreground">与远程客户端实时通信</p>
           </div>
           {unreadTotal > 0 && (

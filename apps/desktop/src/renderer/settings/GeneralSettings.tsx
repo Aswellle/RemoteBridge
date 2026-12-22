@@ -29,7 +29,7 @@ export function GeneralSettings({
   return (
     <div>
       <header className="mb-6">
-        <h2 className="text-2xl font-semibold text-foreground">通用</h2>
+        <h1 className="text-2xl font-semibold text-foreground">通用</h1>
         <p className="mt-1 text-sm text-muted-foreground">应用启动与窗口行为</p>
         <SaveModelHint mode="instant" />
         <InstantSaveFeedback feedback={feedback} />
