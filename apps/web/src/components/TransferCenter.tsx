@@ -14,7 +14,7 @@ import {
 import { WSMessageType, formatFileSize } from '@remotebridge/shared';
 import { useAppStore, cancelPendingUpload } from '@/store/app-store';
 import { cancelDownload } from '@/lib/download-manager';
-import { buildTransferRows, isActiveTransfer, type TransferRow } from '@/lib/transfer-view';
+import { buildTransferRows, isActiveTransfer, isTerminalTransfer, type TransferRow } from '@/lib/transfer-view';
 import { hasRetryableUpload } from '@/lib/upload-retry';
 
 // ===== 传输中心 =====
@@ -37,7 +37,7 @@ export default function TransferCenter() {
   const messages = useAppStore((s) => s.messages);
   const clearCompletedDownloads = useAppStore((s) => s.clearCompletedDownloads);
 
-  const [activeTab, setActiveTab] = useState<'all' | 'downloading' | 'uploading' | 'completed'>('all');
+  const [activeTab, setActiveTab] = useState<'all' | 'downloading' | 'uploading' | 'history'>('all');
 
   const rows = useMemo(
     () => buildTransferRows(activeDownloads, messages),
@@ -45,16 +45,14 @@ export default function TransferCenter() {
   );
 
   const activeRows = rows.filter(isActiveTransfer);
-  const completedRows = rows.filter(
-    (row) => row.status === 'completed' || row.status === 'cancelled' || row.status === 'error' || row.status === 'skipped',
-  );
+  const historyRows = rows.filter(isTerminalTransfer);
   const completedDownloads = activeDownloads.filter((d) => d.status === 'completed').length;
 
   const filtered = rows.filter((row) => {
     if (activeTab === 'all') return true;
     if (activeTab === 'downloading') return row.kind === 'download' && isActiveTransfer(row);
     if (activeTab === 'uploading') return row.kind === 'upload' && isActiveTransfer(row);
-    return row.status === 'completed' || row.status === 'cancelled' || row.status === 'error' || row.status === 'skipped';
+    return isTerminalTransfer(row);
   });
 
   const totalBytes = rows.reduce((sum, row) => sum + row.transferredBytes, 0);
@@ -102,12 +100,13 @@ export default function TransferCenter() {
         </div>
         {completedDownloads > 0 && (
           <button
+            type="button"
             onClick={clearCompletedDownloads}
             className="flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-secondary rounded transition-colors"
-            title="清除已完成的下载记录"
+            title="仅清除状态为已完成的下载记录，不影响上传与失败/取消的任务"
           >
             <Trash2 className="w-3 h-3" />
-            清除已完成
+            清除已完成下载
           </button>
         )}
       </div>
@@ -118,7 +117,7 @@ export default function TransferCenter() {
           { key: 'all', label: '全部', count: rows.length },
           { key: 'downloading', label: '下载', count: rows.filter((row) => row.kind === 'download' && isActiveTransfer(row)).length },
           { key: 'uploading', label: '上传', count: rows.filter((row) => row.kind === 'upload' && isActiveTransfer(row)).length },
-          { key: 'completed', label: '已完成', count: completedRows.length },
+          { key: 'history', label: '历史', count: historyRows.length },
         ] as const).map((tab) => (
           <button
             key={tab.key}
@@ -293,7 +292,7 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
               {isCompleted && <span>已完成 · {formatFileSize(transfer.fileSize)}</span>}
               {isError && (
                 <span className="text-destructive">
-                  {transfer.error || '传输失败'}
+                  失败{transfer.error ? `：${transfer.error}` : ''}
                   {canRetry && <span className="text-muted-foreground"> · 可点击右侧重试</span>}
                 </span>
               )}
