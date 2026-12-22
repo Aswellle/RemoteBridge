@@ -301,10 +301,13 @@ describe('MessagesPage', () => {
     expect(findJumpButton(container)).toBeNull();
   });
 
-  it('没有在线客户端时显示空状态', async () => {
+  it('没有在线客户端时显示空状态与可执行的下一步', async () => {
     mockClients = [{ ...CLIENTS[0], online: false }];
     const container = await renderPage();
     expect(container.textContent).toContain('暂无已连接客户端');
+    // 应用没有扫码功能，文案不能把用户引向不存在的步骤
+    expect(container.textContent).toContain('请先在「连接状态」页面生成连接码，再在网页端输入 8 位连接码连接');
+    expect(container.textContent).not.toContain('扫码');
   });
 
   // ===== 发送状态 =====
