@@ -65,10 +65,12 @@ function SidebarContent({
         </div>
         {/* Close button - mobile only */}
         <button
+          type="button"
           onClick={onClose}
+          aria-label="关闭导航菜单"
           className="lg:hidden p-1 rounded hover:bg-secondary text-muted-foreground"
         >
-          <X className="w-5 h-5" />
+          <X className="w-5 h-5" aria-hidden="true" />
         </button>
       </div>
 
@@ -199,23 +201,74 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const hamburgerRef = useRef<HTMLButtonElement | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
 
-  // 移动端抽屉的键盘可达性：打开时移焦进抽屉、Escape 关闭、
-  // 关闭后把焦点返还给汉堡按钮（此前仅遮罩点击可关）
+  // 移动端抽屉的键盘可达性：打开时移焦进抽屉、Tab/Shift+Tab 在抽屉内循环、
+  // Escape 关闭、关闭后把焦点返还给汉堡按钮。焦点元素每次按键时重新查询，
+  // 以覆盖动态出现/消失或禁用的控件。
   useEffect(() => {
     if (!sidebarOpen) return;
     const previouslyFocused = document.activeElement as HTMLElement | null;
     drawerRef.current?.focus();
+
+    const getFocusableElements = () =>
+      Array.from(
+        drawerRef.current?.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      ).filter((el) => !el.hasAttribute('disabled') && el.offsetParent !== null);
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
         setSidebarOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const items = getFocusableElements();
+      if (items.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      const activeIsItem =
+        active !== null &&
+        active !== drawerRef.current &&
+        !!drawerRef.current?.contains(active);
+
+      if (!activeIsItem) {
+        // 焦点还在抽屉容器上或意外落到背景：Tab 进首项，Shift+Tab 进末项
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
+
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
       (previouslyFocused ?? hamburgerRef.current)?.focus?.();
     };
+  }, [sidebarOpen]);
+
+  // 抽屉打开时窗口放大到桌面断点：抽屉被 CSS 隐藏但状态仍在，
+  // 必须关闭它，否则主内容区会因为 inert 持续不可交互
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const desktopQuery = window.matchMedia('(min-width: 1024px)');
+    const onDesktopChange = (event: MediaQueryListEvent) => {
+      if (event.matches) setSidebarOpen(false);
+    };
+    desktopQuery.addEventListener('change', onDesktopChange);
+    return () => desktopQuery.removeEventListener('change', onDesktopChange);
   }, [sidebarOpen]);
 
   // 应用持久化主题（设置页切换时即时生效，这里保证刷新/直达不丢）
@@ -264,7 +317,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </aside>
 
       {/* Mobile hamburger */}
-      <div className="lg:hidden fixed top-0 left-0 z-40 p-3">
+      <div className="lg:hidden fixed top-0 left-0 z-40 p-3" inert={sidebarOpen}>
         <button
           ref={hamburgerRef}
           onClick={() => setSidebarOpen(true)}
@@ -273,7 +326,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           aria-controls="mobile-nav-drawer"
           className="p-2 rounded-lg bg-card border border-border text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
         >
-          <Menu className="w-5 h-5" />
+          <Menu className="w-5 h-5" aria-hidden="true" />
         </button>
       </div>
 
@@ -319,7 +372,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </AnimatePresence>
 
       {/* 主内容区 */}
-      <main className="flex-1 min-w-0 overflow-auto pt-14 lg:pt-0">
+      <main className="flex-1 min-w-0 overflow-auto pt-14 lg:pt-0" inert={sidebarOpen}>
         <ResumeUploadsPrompt />
         {children}
       </main>
