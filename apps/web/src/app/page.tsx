@@ -353,7 +353,7 @@ export default function HomePage() {
               </button>
             </form>
             <p className="mt-4 text-center text-xs text-muted-foreground">
-              <Link href="/privacy" className="underline-offset-2 hover:underline">
+              <Link href="/privacy" className="underline underline-offset-2">
                 隐私与 P2P 说明
               </Link>
             </p>
