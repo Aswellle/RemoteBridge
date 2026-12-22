@@ -26,9 +26,13 @@ import MessagesPage from './pages/Messages';
 import ClientsPage from './pages/Clients';
 import SettingsPage from './pages/Settings';
 import {
+  Badge,
   Button,
   DataList,
   DataRow,
+  EmptyState,
+  IconButton,
+  Input,
   PageHeader,
   StatusDot,
   ToastContainer,
@@ -208,6 +212,15 @@ const Icons = {
   settings: <Settings className="w-5 h-5" aria-hidden="true" />,
 };
 
+// 目录在界面上的显示名：优先别名，其次路径最后一段，避免把整条路径当标题
+function getDirectoryDisplayName(dir: { label?: string; path?: string }): string {
+  const label = typeof dir?.label === 'string' ? dir.label.trim() : '';
+  if (label) return label;
+  const path = typeof dir?.path === 'string' ? dir.path : '';
+  const segments = path.split(/[\\/]/).filter(Boolean);
+  return segments[segments.length - 1] || path || '未命名目录';
+}
+
 export default function App() {
   const [systemInfo, setSystemInfo] = useState<{
     hostname: string;
@@ -245,6 +258,16 @@ export default function App() {
   const pinDisplayRef = useRef<HTMLDivElement>(null);
   const [editingAlias, setEditingAlias] = useState<number | null>(null);
   const [aliasValue, setAliasValue] = useState('');
+  const [aliasError, setAliasError] = useState('');
+  const [savingAliasId, setSavingAliasId] = useState<number | null>(null);
+  const [pendingRemoveId, setPendingRemoveId] = useState<number | null>(null);
+  const [removingId, setRemovingId] = useState<number | null>(null);
+  const [showClearAllConfirm, setShowClearAllConfirm] = useState(false);
+  const [isClearingAll, setIsClearingAll] = useState(false);
+  const [updatingPermissionId, setUpdatingPermissionId] = useState<number | null>(null);
+  const [directoryError, setDirectoryError] = useState<{ dirId: number | null; message: string } | null>(null);
+  const removeTriggerRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const clearAllTriggerRef = useRef<HTMLButtonElement>(null);
   const [latency, setLatency] = useState(0);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ state: 'idle' });
   // 用户手动关闭过的更新版本号：同一版本不再弹横幅，出现更新的版本时重新提示
@@ -300,9 +323,28 @@ export default function App() {
   }, [showFirstLaunchModal]);
 
   const handleClearAllDirectories = async () => {
-    if (!window.confirm('确认清空所有共享目录吗？此操作不可撤销。')) return;
-    await window.electronAPI.clearAllDirectories?.();
-    setDirectories([]);
+    if (isClearingAll) return;
+    setDirectoryError(null);
+    setIsClearingAll(true);
+    try {
+      const result = await window.electronAPI.clearAllDirectories();
+      if (!result?.success) {
+        setDirectoryError({ dirId: null, message: '清空共享目录失败，请重试。' });
+        return;
+      }
+      setDirectories([]);
+      setShowClearAllConfirm(false);
+      setPendingRemoveId(null);
+      setEditingAlias(null);
+      showToast('success', '已清空全部共享目录');
+    } catch (err: any) {
+      setDirectoryError({
+        dirId: null,
+        message: `清空共享目录失败：${err?.message || '请稍后重试'}`,
+      });
+    } finally {
+      setIsClearingAll(false);
+    }
   };
 
   // 加载系统信息
@@ -572,39 +614,138 @@ export default function App() {
     }
   };
 
-  // 添加目录
-  const handleAddDirectory = async () => {
-    const path = await window.electronAPI.selectDirectory();
-    if (path) {
-      await window.electronAPI.addDirectory(path);
-      const dirs = await window.electronAPI.listDirectories();
-      setDirectories(dirs);
-    }
-  };
-
-  // 移除目录
-  const handleRemoveDirectory = async (id: number) => {
-    await window.electronAPI.removeDirectory(id);
+  // 复用同一份目录列表刷新逻辑，保存/移除后以主进程返回为准
+  const reloadDirectories = useCallback(async () => {
     const dirs = await window.electronAPI.listDirectories();
     setDirectories(dirs);
+  }, []);
+
+  // 添加目录
+  const handleAddDirectory = async () => {
+    setDirectoryError(null);
+    try {
+      const path = await window.electronAPI.selectDirectory();
+      if (!path) return;
+      const result = await window.electronAPI.addDirectory(path);
+      if (result && result.success === false) {
+        setDirectoryError({
+          dirId: null,
+          message: `添加目录失败：${result.error || '请重试'}`,
+        });
+        return;
+      }
+      await reloadDirectories();
+      showToast('success', '已添加共享目录');
+    } catch (err: any) {
+      setDirectoryError({
+        dirId: null,
+        message: `添加目录失败：${err?.message || '请稍后重试'}`,
+      });
+    }
   };
 
-  // 编辑别名（本地状态，待后端支持后可持久化）
+  // 移除单个目录：先由行内确认区确认，再执行并反馈结果
+  const handleRemoveDirectory = async (dir: any) => {
+    if (removingId !== null) return;
+    setDirectoryError(null);
+    setRemovingId(dir.id);
+    const name = getDirectoryDisplayName(dir);
+    try {
+      const result = await window.electronAPI.removeDirectory(dir.id);
+      if (result && result.success === false) {
+        setDirectoryError({
+          dirId: dir.id,
+          message: `移除「${name}」失败，请重试。`,
+        });
+        return;
+      }
+      await reloadDirectories();
+      setPendingRemoveId(null);
+      showToast('success', `已移除共享目录「${name}」`);
+    } catch (err: any) {
+      setDirectoryError({
+        dirId: dir.id,
+        message: `移除「${name}」失败：${err?.message || '请稍后重试'}`,
+      });
+    } finally {
+      setRemovingId(null);
+    }
+  };
+
+  // 修改远端权限：以主进程返回结果为准，失败时保留原权限并显示原因
+  const handleUpdatePermission = async (dir: any, permission: string) => {
+    if (updatingPermissionId !== null) return;
+    setDirectoryError(null);
+    setUpdatingPermissionId(dir.id);
+    const name = getDirectoryDisplayName(dir);
+    try {
+      const result = (await window.electronAPI.updatePermission(dir.id, permission)) as
+        | { success?: boolean; error?: string }
+        | undefined;
+      if (result && result.success === false) {
+        setDirectoryError({
+          dirId: dir.id,
+          message: `「${name}」权限保存失败：${result.error || '请重试'}`,
+        });
+        return;
+      }
+      await reloadDirectories();
+      showToast('success', '目录权限已更新');
+    } catch (err: any) {
+      setDirectoryError({
+        dirId: dir.id,
+        message: `「${name}」权限保存失败：${err?.message || '请稍后重试'}`,
+      });
+    } finally {
+      setUpdatingPermissionId(null);
+    }
+  };
+
+  // 编辑别名
   const handleEditAlias = (dir: any) => {
+    setDirectoryError(null);
     setEditingAlias(dir.id);
     setAliasValue(dir.label || '');
+    setAliasError('');
+    setPendingRemoveId(null);
   };
 
-  const handleSaveAlias = async (dirId: number) => {
-    try {
-      await window.electronAPI.saveAlias(dirId, aliasValue);
-    } catch (err) {
-      console.error('保存别名失败:', err);
-    }
-    setDirectories(prev =>
-      prev.map(d => d.id === dirId ? { ...d, label: aliasValue } : d)
-    );
+  const handleCancelAliasEdit = () => {
     setEditingAlias(null);
+    setAliasError('');
+  };
+
+  // 保存别名：失败时保留草稿与编辑态，直到用户修改或取消
+  const handleSaveAlias = async (dirId: number) => {
+    if (savingAliasId !== null) return;
+    setAliasError('');
+    setSavingAliasId(dirId);
+    try {
+      const result = await window.electronAPI.saveAlias(dirId, aliasValue);
+      if (result && result.success === false) {
+        setAliasError(`保存别名失败：${result.error || '请重试'}`);
+        return;
+      }
+      setDirectories(prev =>
+        prev.map(d => (d.id === dirId ? { ...d, label: aliasValue } : d))
+      );
+      setEditingAlias(null);
+      showToast('success', '别名已保存');
+    } catch (err: any) {
+      setAliasError(`保存别名失败：${err?.message || '请稍后重试'}`);
+    } finally {
+      setSavingAliasId(null);
+    }
+  };
+
+  // 复制目录完整路径
+  const handleCopyDirectoryPath = async (dir: any) => {
+    try {
+      await navigator.clipboard.writeText(dir.path || '');
+      showToast('success', '目录路径已复制');
+    } catch {
+      showToast('error', '复制路径失败', '请选中路径文本手动复制');
+    }
   };
 
   // 加载目录列表
@@ -1128,33 +1269,38 @@ export default function App() {
         {/* === 共享目录页 === */}
         {activeTab === 'dirs' && (
           <div className="p-8">
-            <div className="flex items-center justify-between mb-6">
-              <h2 className="text-2xl font-semibold">共享目录</h2>
-              <div className="flex gap-2">
-                {directories.length > 0 && (
-                  <button
-                    onClick={handleClearAllDirectories}
-                    className="flex items-center gap-2 px-4 py-2.5 border border-destructive/50 hover:border-destructive/70 hover:bg-surface-danger/15 text-danger-text rounded-lg transition-colors text-sm font-medium active:scale-[0.96]"
+            <PageHeader
+              title="共享目录"
+              subtitle="管理远程设备可访问的目录。只读权限可浏览与预览，允许下载权限可下载原文件。"
+              actions={
+                !isLoading && directories.length > 0 ? (
+                  <Button
+                    variant="primary"
+                    size="md"
+                    onClick={handleAddDirectory}
                   >
-                    {Icons.trash}
-                    清空目录
-                  </button>
-                )}
-                <button
-                  onClick={handleAddDirectory}
-                  className="flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary/90 rounded-lg transition-colors text-sm font-medium"
-                >
-                  {Icons.plus}
-                  添加目录
-                </button>
+                    <Plus className="size-4" aria-hidden="true" />
+                    添加目录
+                  </Button>
+                ) : undefined
+              }
+            />
+
+            {directoryError && directoryError.dirId === null && (
+              <div
+                role="alert"
+                className="mb-4 flex items-start gap-2 rounded-lg border border-destructive/40 bg-surface-danger/10 px-3 py-2 text-sm text-danger-text"
+              >
+                <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>{directoryError.message}</span>
               </div>
-            </div>
+            )}
 
             {isLoading ? (
               // 目录列表骨架屏
               <div className="space-y-3">
                 {[...Array(3)].map((_, i) => (
-                  <div key={i} className="bg-card rounded-xl p-5 flex items-center justify-between">
+                  <div key={i} className="bg-surface-raised rounded-xl p-5 flex items-center justify-between">
                     <div className="flex items-center gap-3 flex-1">
                       <Skeleton className="w-10 h-10 rounded-lg" />
                       <div className="space-y-2 flex-1">
@@ -1170,91 +1316,271 @@ export default function App() {
                 ))}
               </div>
             ) : directories.length === 0 ? (
-              // 空状态动画
-              <div className="text-center py-16">
-                <div className="inline-block mb-4">
-                  <FolderOpen className="w-16 h-16 text-muted-foreground/40 animate-bounce" aria-hidden="true" />
-                </div>
-                <p className="text-muted-foreground text-lg mb-2">尚未添加共享目录</p>
-                <p className="text-muted-foreground text-sm">点击上方按钮添加要远程访问的目录</p>
+              <div className="rounded-xl border border-border/60 bg-surface-raised">
+                <EmptyState
+                  icon={<FolderOpen aria-hidden="true" />}
+                  title="尚未添加共享目录"
+                  description="添加一个本机目录后，远程设备才能浏览其中的文件。只读权限仅可浏览与预览，允许下载权限可下载原文件。"
+                  action={
+                    <Button variant="primary" size="md" onClick={handleAddDirectory}>
+                      <Plus className="size-4" aria-hidden="true" />
+                      添加共享目录
+                    </Button>
+                  }
+                />
               </div>
             ) : (
-              <div className="space-y-3">
-                {directories.map((dir: any) => (
-                  <div
-                    key={dir.id}
-                    className="bg-surface-raised rounded-lg p-4 flex items-center justify-between"
-                  >
-                    <div className="flex items-center gap-4 min-w-0 flex-1">
-                      {/* 目录图标 */}
-                      <div className="size-10 rounded-lg bg-surface-subtle flex items-center justify-center shrink-0">
-                        <FolderOpen className="w-5 h-5 text-muted-foreground" aria-hidden="true" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="font-mono text-sm truncate">{dir.path}</p>
-                        {editingAlias === dir.id ? (
-                          <div className="flex items-center gap-2 mt-1">
-                            <input
-                              type="text"
-                              value={aliasValue}
-                              onChange={(e) => setAliasValue(e.target.value)}
-                              placeholder="输入别名…"
-                              className="h-8 px-2.5 bg-surface-subtle border border-transparent rounded-sm text-xs w-48 focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
-                              autoFocus
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleSaveAlias(dir.id);
-                                if (e.key === 'Escape') setEditingAlias(null);
-                              }}
-                            />
-                            <button
-                              onClick={() => handleSaveAlias(dir.id)}
-                              className="border border-border/60 bg-surface-raised p-2 text-success hover:bg-surface-hover hover:border-border rounded-lg transition-colors"
-                              title="保存别名"
-                              aria-label="保存别名"
-                            >
-                              {Icons.check}
-                            </button>
+              <>
+                <div className="space-y-3">
+                  {directories.map((dir: any) => {
+                    const displayName = getDirectoryDisplayName(dir);
+                    const isDownload = dir.permission === 'download';
+                    const isEditing = editingAlias === dir.id;
+                    const isConfirmingRemove = pendingRemoveId === dir.id;
+                    const isRemoving = removingId === dir.id;
+                    const isUpdatingPermission = updatingPermissionId === dir.id;
+                    const isSavingAlias = savingAliasId === dir.id;
+                    const rowError = directoryError && directoryError.dirId === dir.id
+                      ? directoryError.message
+                      : null;
+                    return (
+                      <div key={dir.id} className="bg-surface-raised rounded-lg p-4">
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="flex items-start gap-4 min-w-0 flex-1">
+                            {/* 目录图标 */}
+                            <div className="size-10 rounded-lg bg-surface-subtle flex items-center justify-center shrink-0">
+                              <FolderOpen className="w-5 h-5 text-muted-foreground" aria-hidden="true" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p
+                                  className="text-sm font-medium text-foreground truncate max-w-full"
+                                  title={displayName}
+                                >
+                                  {displayName}
+                                </p>
+                                <Badge tone={isDownload ? 'info' : 'neutral'}>
+                                  {isDownload ? '允许下载' : '只读'}
+                                </Badge>
+                              </div>
+                              {isEditing ? (
+                                <div className="mt-2">
+                                  <div className="flex items-center gap-2">
+                                    <Input
+                                      type="text"
+                                      value={aliasValue}
+                                      maxLength={64}
+                                      onChange={(e) => {
+                                        setAliasValue(e.target.value);
+                                        if (aliasError) setAliasError('');
+                                      }}
+                                      placeholder="输入别名（最多 64 个字符）…"
+                                      aria-label={`「${displayName}」的别名`}
+                                      className="h-8 w-full max-w-64 text-xs"
+                                      autoFocus
+                                      disabled={isSavingAlias}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          handleSaveAlias(dir.id);
+                                        }
+                                        if (e.key === 'Escape') {
+                                          e.preventDefault();
+                                          handleCancelAliasEdit();
+                                        }
+                                      }}
+                                    />
+                                    <IconButton
+                                      icon={Icons.check}
+                                      label={isSavingAlias ? '保存中…' : '保存别名'}
+                                      disabled={isSavingAlias}
+                                      onClick={() => handleSaveAlias(dir.id)}
+                                    />
+                                    <IconButton
+                                      icon={<X className="w-4 h-4" aria-hidden="true" />}
+                                      label="取消编辑别名"
+                                      disabled={isSavingAlias}
+                                      onClick={handleCancelAliasEdit}
+                                    />
+                                  </div>
+                                  {aliasError && (
+                                    <p role="alert" className="mt-1 text-xs text-danger-text">
+                                      {aliasError}
+                                    </p>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="mt-1 flex items-center gap-1 min-w-0">
+                                  <p
+                                    className="font-mono text-xs text-muted-foreground truncate"
+                                    title={dir.path}
+                                  >
+                                    {dir.path}
+                                  </p>
+                                  <IconButton
+                                    icon={Icons.copy}
+                                    label={`复制「${displayName}」的完整路径`}
+                                    className="size-7"
+                                    onClick={() => handleCopyDirectoryPath(dir)}
+                                  />
+                                </div>
+                              )}
+                              {rowError && (
+                                <p role="alert" className="mt-2 text-xs text-danger-text">
+                                  {rowError}
+                                </p>
+                              )}
+                            </div>
                           </div>
-                        ) : (
-                          <p className="text-xs text-secondary-foreground mt-0.5">
-                            {dir.label || '未设置别名'}
-                          </p>
-                        )}
+                          <div className="flex shrink-0 items-center gap-2 ml-4">
+                            {isConfirmingRemove ? (
+                              <div
+                                role="group"
+                                aria-label={`确认移除「${displayName}」`}
+                                className="flex flex-wrap items-center justify-end gap-2"
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Escape' && !isRemoving) {
+                                    e.stopPropagation();
+                                    setPendingRemoveId(null);
+                                    setTimeout(() => removeTriggerRefs.current.get(dir.id)?.focus(), 0);
+                                  }
+                                }}
+                              >
+                                <p className="text-xs text-danger-text max-w-64">
+                                  移除后，远端设备下一次访问将无法继续读取该目录。
+                                </p>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  autoFocus
+                                  disabled={isRemoving}
+                                  onClick={() => {
+                                    setPendingRemoveId(null);
+                                    setTimeout(() => removeTriggerRefs.current.get(dir.id)?.focus(), 0);
+                                  }}
+                                >
+                                  取消
+                                </Button>
+                                <Button
+                                  variant="danger"
+                                  size="sm"
+                                  disabled={isRemoving}
+                                  onClick={() => handleRemoveDirectory(dir)}
+                                >
+                                  {isRemoving ? '移除中…' : '确认移除'}
+                                </Button>
+                              </div>
+                            ) : (
+                              <>
+                                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                  <span>权限</span>
+                                  <select
+                                    value={dir.permission}
+                                    aria-label={`更改「${displayName}」的远端权限`}
+                                    disabled={isUpdatingPermission}
+                                    onChange={(e) => handleUpdatePermission(dir, e.target.value)}
+                                    className="h-8 px-3 bg-surface-subtle border border-transparent rounded-sm text-sm text-foreground disabled:opacity-60 focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
+                                  >
+                                    <option value="readonly">只读</option>
+                                    <option value="download">允许下载</option>
+                                  </select>
+                                </label>
+                                {isUpdatingPermission && (
+                                  <span role="status" className="text-xs text-muted-foreground">
+                                    保存中…
+                                  </span>
+                                )}
+                                <IconButton
+                                  icon={Icons.edit}
+                                  label={`编辑「${displayName}」的别名`}
+                                  disabled={isUpdatingPermission}
+                                  onClick={() => handleEditAlias(dir)}
+                                />
+                                <IconButton
+                                  icon={Icons.trash}
+                                  tone="danger"
+                                  label={`移除「${displayName}」`}
+                                  disabled={isUpdatingPermission}
+                                  ref={(el) => {
+                                    if (el) removeTriggerRefs.current.set(dir.id, el);
+                                    else removeTriggerRefs.current.delete(dir.id);
+                                  }}
+                                  onClick={() => {
+                                    setPendingRemoveId(dir.id);
+                                    setEditingAlias(null);
+                                  }}
+                                />
+                              </>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0 ml-4">
-                      <select
-                        value={dir.permission}
-                        onChange={async (e) => {
-                          await window.electronAPI.updatePermission(dir.id, e.target.value);
-                          const dirs = await window.electronAPI.listDirectories();
-                          setDirectories(dirs);
+                    );
+                  })}
+                </div>
+
+                {/* 低频危险操作与主操作分离，避免误触 */}
+                <section
+                  aria-labelledby="dirs-danger-zone-heading"
+                  className="mt-8 rounded-xl border border-destructive/30 bg-surface-raised p-5"
+                >
+                  <h3 id="dirs-danger-zone-heading" className="text-sm font-semibold text-foreground">
+                    危险操作
+                  </h3>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    清空全部共享目录后，远端设备将无法再访问这些目录。此操作不可撤销。
+                  </p>
+                  {showClearAllConfirm ? (
+                    <div
+                      role="group"
+                      aria-label="确认清空全部共享目录"
+                      className="mt-3 flex flex-wrap items-center gap-2"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && !isClearingAll) {
+                          e.stopPropagation();
+                          setShowClearAllConfirm(false);
+                          setTimeout(() => clearAllTriggerRef.current?.focus(), 0);
+                        }
+                      }}
+                    >
+                      <p className="text-sm text-danger-text">
+                        确认清空全部 {directories.length} 个共享目录？
+                      </p>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        autoFocus
+                        disabled={isClearingAll}
+                        onClick={() => {
+                          setShowClearAllConfirm(false);
+                          setTimeout(() => clearAllTriggerRef.current?.focus(), 0);
                         }}
-                        className="h-8 px-3 bg-surface-subtle border border-transparent rounded-sm text-sm focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
                       >
-                        <option value="readonly">只读</option>
-                        <option value="download">允许下载</option>
-                      </select>
-                      <button
-                        onClick={() => handleEditAlias(dir)}
-                        className="border border-border/60 bg-surface-raised p-2 text-foreground hover:bg-surface-hover hover:border-border rounded-lg transition-colors"
-                        title="编辑别名"
-                        aria-label="编辑别名"
+                        取消
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        disabled={isClearingAll}
+                        onClick={handleClearAllDirectories}
                       >
-                        {Icons.edit}
-                      </button>
-                      <button
-                        onClick={() => handleRemoveDirectory(dir.id)}
-                        className="border border-border/60 bg-surface-raised p-2 text-foreground hover:bg-surface-danger/15 hover:text-destructive hover:border-destructive/50 rounded-lg transition-colors"
-                        title="移除目录"
-                        aria-label="移除目录"
-                      >
-                        {Icons.trash}
-                      </button>
+                        {isClearingAll ? '清空中…' : '确认清空全部目录'}
+                      </Button>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ) : (
+                    <Button
+                      ref={clearAllTriggerRef}
+                      variant="danger"
+                      size="sm"
+                      className="mt-3"
+                      onClick={() => setShowClearAllConfirm(true)}
+                    >
+                      {Icons.trash}
+                      清空全部目录
+                    </Button>
+                  )}
+                </section>
+              </>
             )}
           </div>
         )}
