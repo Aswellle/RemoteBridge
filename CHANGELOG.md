@@ -164,6 +164,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   与 `aria-live="assertive"`，其余为 polite 的 `role="status"`；容器仅保留命名
   region，不再叠加 live 区域避免重复播报。重复提示合并并重新计时，同屏最多 4 条
   （超出丢弃最早一条），卸载时清理全部计时器，保留主动关闭与动作按钮。
+- **Desktop 设置行禁用时整行降透明度**：`SettingRow` 禁用时对整行套 `opacity-40`
+  与 `pointer-events-none`，标题和说明文字对比度被压低，且只挡鼠标不提供真实禁用
+  语义。现在移除整行透明度，仅给右侧表单控件注入真实 `disabled`，行级提供
+  `role="group"` + `aria-disabled` 并关联标题与说明；标题和描述保持正常可读配色。
+  本地 Relay 设置的「随应用启动」行改用行级 `disabled` 传递禁用状态。
 
 ### Changed
 
