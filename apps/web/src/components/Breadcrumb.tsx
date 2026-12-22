@@ -24,10 +24,10 @@ export default function Breadcrumb({ items, onNavigate }: BreadcrumbProps) {
 
   return (
     <nav className="flex items-center gap-1 text-sm overflow-x-auto">
-      <Folder className="w-4 h-4 text-muted-foreground mr-1" />
+      <Folder className="w-4 h-4 text-muted-foreground mr-1 shrink-0" />
 
       {items.map((item, index) => (
-        <span key={item.path} className="flex items-center">
+        <span key={item.path} className="flex shrink-0 items-center whitespace-nowrap">
           {index > 0 && <span className="text-muted-foreground mx-1">/</span>}
 
           {index === items.length - 1 ? (
