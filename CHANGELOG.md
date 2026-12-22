@@ -210,6 +210,18 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 - **Desktop 危险操作按钮悬停态对比度不足**：danger Button 与 danger IconButton 悬停
   时的淡红底配 `text-destructive` 在暗色主题仅 3.86:1。文字改用 `text-danger-text`，
   与 Badge danger tone 一致，暗亮主题悬停态均达到 AA。
+- **Desktop 设置页保存模型不清、失败被静默吞掉**：同一设置页混用即时生效与显式保存
+  两种模式却没有标注；主题与开关的即时保存失败只 `console`/空 catch，界面已切到新值
+  而配置未落盘，开机自启开关仍在 `setState` 更新函数里触发副作用；连接保存失败提示
+  只在内容区最底部，容易被底部吸附栏挡住；接收路径保存失败只显示「保存失败」没有
+  原因，且无改动时保存按钮也可点；连接方式卡片与传输策略选中态用了已不存在的
+  `accent`/`secondary` 颜色类，亮色模式下选中的策略胶囊只剩白字不可见；无内联标签的
+  开关（开机自启、最小化到托盘、随应用启动）没有可访问名称。现在即时分区标注「修改后
+  立即生效并自动保存」，显式分区标注需点击对应保存按钮；即时保存失败回滚到原值并显示
+  原因与「重试」，成功短暂显示已保存；连接保存失败原因与草稿保留说明直接显示在吸附栏，
+  成功通过 toast 与页头提示结果，丢弃同时清除错误；接收路径无改动禁用保存，失败保留
+  草稿并显示主进程原因；选中态改用 `accent-border`/`accent-surface`/`accent-solid`
+  令牌；三个开关补充可访问名称。
 
 ### Changed
 
