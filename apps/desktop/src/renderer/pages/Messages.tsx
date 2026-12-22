@@ -5,9 +5,12 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { StatusDot, Badge, Input, Button, EmptyState } from '../components/ui';
-import { ElectronAPI } from '../../preload/index';
-import { MessageSquare, File } from 'lucide-react';
+import type { ElectronAPI } from '../../preload/index';
+import { MessageSquare, File, ArrowDown } from 'lucide-react';
 import { MESSAGE_TYPES, type MessageType } from '@remotebridge/shared';
+
+/** 距底部多少像素以内仍视为「停在底部」，与 Web 端采用同一阈值 */
+const NEAR_BOTTOM_THRESHOLD = 100;
 
 declare global {
   interface Window {
@@ -52,15 +55,44 @@ export default function MessagesPage() {
   const [clients, setClients] = useState<ClientInfo[]>([]);
   const [selectedClient, setSelectedClient] = useState<string>('');
   const [unreadMap, setUnreadMap] = useState<Record<string, number>>({});
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  /** 用户是否停在底部附近：向上翻历史时新消息不应劫持滚动位置 */
+  const pinnedToBottomRef = useRef(true);
+  /** 上一次渲染时可见消息的数量，用于计算翻历史期间新增的消息数 */
+  const prevVisibleCountRef = useRef(0);
+  /** 翻历史期间到达的新消息数；为 0 时不显示「跳到最新」 */
+  const [pendingNewCount, setPendingNewCount] = useState(0);
 
   // 只展示当前在线的客户端（offline 历史会话不在消息中心主动呈现）
   const onlineClients = clients.filter((c) => c.online);
 
-  // 自动滚动到底部
+  const scrollToBottom = useCallback(() => {
+    const container = scrollContainerRef.current;
+    if (container) {
+      container.scrollTop = container.scrollHeight;
+    }
+    pinnedToBottomRef.current = true;
+    setPendingNewCount(0);
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const distanceToBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    const atBottom = distanceToBottom <= NEAR_BOTTOM_THRESHOLD;
+    pinnedToBottomRef.current = atBottom;
+    // 用户自己滚回底部时清掉未读提示，后续新消息继续跟随
+    if (atBottom) {
+      setPendingNewCount(0);
+    }
+  }, []);
+
+  // 切换会话：回到底部跟随，并清空上一会话累积的「有新消息」提示
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    pinnedToBottomRef.current = true;
+    prevVisibleCountRef.current = 0;
+    setPendingNewCount(0);
+  }, [selectedClient]);
 
   // 加载客户端列表（挂载时 + 10s 轮询，新连接的客户端才会出现在会话列表里）
   // 窗口隐藏（最小化到托盘）时暂停轮询，重新可见时立即刷新一次
@@ -186,6 +218,19 @@ export default function MessagesPage() {
     }).sort((a, b) => a.createdAt - b.createdAt);
   }, [messages, selectedClient]);
 
+  // 仅在用户原本停在底部时跟随新消息；翻历史时只累计提示，不抢滚动位置
+  useEffect(() => {
+    const nextCount = filteredMessages.length;
+    const grewBy = nextCount - prevVisibleCountRef.current;
+    prevVisibleCountRef.current = nextCount;
+
+    if (pinnedToBottomRef.current) {
+      scrollToBottom();
+    } else if (grewBy > 0) {
+      setPendingNewCount((count) => count + grewBy);
+    }
+  }, [filteredMessages, scrollToBottom]);
+
   // 发送消息
   const [sending, setSending] = useState(false);
   const handleSend = useCallback(async (e: React.FormEvent) => {
@@ -208,6 +253,9 @@ export default function MessagesPage() {
         };
         setMessages((prev) => [...prev, newMsg]);
         setInputValue('');
+        // 自己刚发出的消息应保持可见：无论此前是否在翻历史，发送成功后回到最新消息
+        pinnedToBottomRef.current = true;
+        setPendingNewCount(0);
       }
     } catch (err) {
       console.error('发送消息失败:', err);
@@ -305,25 +353,44 @@ export default function MessagesPage() {
         </div>
 
         {/* 消息列表 */}
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3">
-          {onlineClients.length === 0 ? (
-            <EmptyState
-              icon={<MessageSquare />}
-              title="暂无已连接客户端"
-              description={'请先在"连接状态"页面生成连接码，让远程设备扫码连接'}
-            />
-          ) : filteredMessages.length === 0 ? (
-            <EmptyState
-              icon={<MessageSquare />}
-              title="暂无消息"
-              description="选择左侧客户端后发送消息开始通信"
-            />
-          ) : (
-            filteredMessages.map((msg) => (
-              <MessageBubble key={msg.id} message={msg} formatTime={formatTime} />
-            ))
+        <div className="relative flex-1 min-h-0">
+          <div
+            ref={scrollContainerRef}
+            onScroll={handleScroll}
+            className="h-full overflow-y-auto px-6 py-4 space-y-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-inset"
+            role="log"
+            aria-label="消息列表"
+            aria-live="polite"
+            tabIndex={0}
+          >
+            {onlineClients.length === 0 ? (
+              <EmptyState
+                icon={<MessageSquare />}
+                title="暂无已连接客户端"
+                description={'请先在"连接状态"页面生成连接码，让远程设备扫码连接'}
+              />
+            ) : filteredMessages.length === 0 ? (
+              <EmptyState
+                icon={<MessageSquare />}
+                title="暂无消息"
+                description="选择左侧客户端后发送消息开始通信"
+              />
+            ) : (
+              filteredMessages.map((msg) => (
+                <MessageBubble key={msg.id} message={msg} formatTime={formatTime} />
+              ))
+            )}
+          </div>
+          {pendingNewCount > 0 && (
+            <button
+              type="button"
+              onClick={scrollToBottom}
+              className="absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-accent-border/30 bg-surface-raised px-3 py-1.5 text-xs font-medium text-accent-text shadow-md transition-colors hover:bg-surface-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
+            >
+              <ArrowDown className="size-3.5" aria-hidden="true" />
+              有新消息（{pendingNewCount} 条），跳到最新
+            </button>
           )}
-          <div ref={messagesEndRef} />
         </div>
         {/* 输入框 */}
         <div className="px-6 py-3 border-t border-[color-mix(in_srgb,currentColor_8%,transparent)] bg-surface-canvas">
