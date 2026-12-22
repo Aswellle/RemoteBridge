@@ -261,7 +261,8 @@ function buildBreadcrumbs(currentPath: string | null): Array<{ name: string; pat
     const drive = currentPath.match(/^([A-Z]:)/i)?.[1] || 'C:';
     parts.push({ name: drive, path: `${drive}\\` });
   } else {
-    parts.push({ name: '/', path: '/' });
+    // 根级片段用可读名称：仅一个 "/" 的按钮目标太小，也说不清目的地
+    parts.push({ name: '根目录', path: '/' });
   }
 
   const segments = currentPath
