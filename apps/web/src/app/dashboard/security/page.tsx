@@ -164,7 +164,7 @@ export default function SecurityPage() {
 
       {/* 错误提示 */}
       {error && (
-        <div className="bg-destructive/20 border border-destructive/50 rounded-lg p-4 mb-6 text-destructive flex items-center gap-2">
+        <div className="bg-destructive/20 border border-destructive/50 rounded-lg p-4 mb-6 text-danger-text flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           {error}
         </div>

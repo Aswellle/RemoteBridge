@@ -247,7 +247,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
           <p>没有匹配的文件</p>
           <button
             onClick={() => { changeQuery(''); changeTypeFilter('all'); }}
-            className="mt-2 text-sm text-primary hover:underline"
+            className="mt-2 text-sm text-accent-text hover:underline"
           >
             清除筛选条件
           </button>
@@ -390,7 +390,7 @@ const FileRow = memo(function FileRow({
             handleClick();
           }}
           className={`truncate text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded ${
-            isDir ? 'text-primary hover:underline' : 'text-foreground'
+            isDir ? 'text-accent-text hover:underline' : 'text-foreground'
           }`}
           title={entry.name}
         >

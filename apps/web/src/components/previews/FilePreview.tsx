@@ -167,7 +167,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                 onClick={handleOpenNewTab}
                 className="flex items-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
                 title="在新标签页全屏打开"
-                aria-label="在新标签页全屏打开"
+                aria-label="新标签页打开"
               >
                 <ExternalLink className="w-4 h-4" />
                 <span className="hidden sm:inline">新标签页打开</span>

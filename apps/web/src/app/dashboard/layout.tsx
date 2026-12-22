@@ -146,7 +146,7 @@ function SidebarContent({
         {connectionStatus === 'connected' && !confirmingReturn && (
           <button
             onClick={onDisconnect}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-destructive/20 hover:bg-destructive/40 text-destructive text-sm rounded-lg transition-colors"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm rounded-lg transition-colors"
           >
             <Unlink className="w-4 h-4" />
             断开连接

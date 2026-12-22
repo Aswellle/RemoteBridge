@@ -383,7 +383,7 @@ export default function SettingsPage() {
             <button
               onClick={handleDisconnect}
               aria-label="断开连接"
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/20 hover:bg-destructive/40 text-destructive text-sm font-medium rounded-lg transition-colors"
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm font-medium rounded-lg transition-colors"
             >
               <Unlink className="w-4 h-4" />
               断开连接
