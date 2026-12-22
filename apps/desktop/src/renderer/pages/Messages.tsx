@@ -62,6 +62,9 @@ export default function MessagesPage() {
   const prevVisibleCountRef = useRef(0);
   /** 翻历史期间到达的新消息数；为 0 时不显示「跳到最新」 */
   const [pendingNewCount, setPendingNewCount] = useState(0);
+  const [sending, setSending] = useState(false);
+  /** 最近一次发送失败原因；仅在底层返回失败/拒绝时设置，成功后清空 */
+  const [sendError, setSendError] = useState<string | null>(null);
 
   // 只展示当前在线的客户端（offline 历史会话不在消息中心主动呈现）
   const onlineClients = clients.filter((c) => c.online);
@@ -87,11 +90,12 @@ export default function MessagesPage() {
     }
   }, []);
 
-  // 切换会话：回到底部跟随，并清空上一会话累积的「有新消息」提示
+  // 切换会话：回到底部跟随，并清空上一会话累积的「有新消息」提示与发送错误
   useEffect(() => {
     pinnedToBottomRef.current = true;
     prevVisibleCountRef.current = 0;
     setPendingNewCount(0);
+    setSendError(null);
   }, [selectedClient]);
 
   // 加载客户端列表（挂载时 + 10s 轮询，新连接的客户端才会出现在会话列表里）
@@ -231,22 +235,21 @@ export default function MessagesPage() {
     }
   }, [filteredMessages, scrollToBottom]);
 
-  // 发送消息
-  const [sending, setSending] = useState(false);
-  const handleSend = useCallback(async (e: React.FormEvent) => {
-    e.preventDefault();
-    const content = inputValue.trim();
-    if (!content || !selectedClient) return;
+  // 发送消息：成功才插入本地气泡并清空草稿；失败保留草稿并显示原因与重试
+  const sendContent = useCallback(async (content: string) => {
+    const trimmed = content.trim();
+    if (!trimmed || !selectedClient || sending) return;
 
     setSending(true);
+    setSendError(null);
     try {
-      const result = await window.electronAPI.sendMessage(selectedClient, content);
-      if (result.success) {
+      const result = await window.electronAPI.sendMessage(selectedClient, trimmed);
+      if (result?.success) {
         const newMsg: MessageRecord = {
           id: `local-${Date.now()}`,
           sessionId: selectedClient,
           direction: 'host_to_client',
-          content,
+          content: trimmed,
           type: 'text',
           createdAt: Math.floor(Date.now() / 1000),
           senderId: selectedClient,
@@ -256,13 +259,21 @@ export default function MessagesPage() {
         // 自己刚发出的消息应保持可见：无论此前是否在翻历史，发送成功后回到最新消息
         pinnedToBottomRef.current = true;
         setPendingNewCount(0);
+      } else {
+        setSendError(result?.error ? `发送失败：${result.error}` : '发送失败，请检查连接后重试');
       }
     } catch (err) {
       console.error('发送消息失败:', err);
+      setSendError('发送失败，请检查连接后重试');
     } finally {
       setSending(false);
     }
-  }, [inputValue, selectedClient]);
+  }, [selectedClient, sending]);
+
+  const handleSend = useCallback((e: React.FormEvent) => {
+    e.preventDefault();
+    void sendContent(inputValue);
+  }, [inputValue, sendContent]);
 
   // 切换选中客户端时清除未读
   const handleSelectClient = (clientId: string) => {
@@ -394,6 +405,24 @@ export default function MessagesPage() {
         </div>
         {/* 输入框 */}
         <div className="px-6 py-3 border-t border-[color-mix(in_srgb,currentColor_8%,transparent)] bg-surface-canvas">
+          {sendError && (
+            <div
+              role="alert"
+              className="mb-2 flex items-center justify-between gap-3 rounded-sm border border-destructive/30 bg-surface-danger/10 px-3 py-2 text-xs text-danger-text"
+            >
+              <span className="min-w-0 flex-1">{sendError}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void sendContent(inputValue)}
+                disabled={!inputValue.trim() || sending}
+                className="shrink-0"
+              >
+                重试
+              </Button>
+            </div>
+          )}
           <form onSubmit={handleSend} className="flex gap-3">
             <Input
               type="text"
