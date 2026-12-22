@@ -230,6 +230,7 @@ test.describe('preview — 文本窗口化', () => {
 
     const encodingSelect = page.locator('select[title="切换文件编码"]');
     await expect(encodingSelect).toBeVisible({ timeout: 30_000 });
+    await expect(encodingSelect).toHaveAccessibleName('文件编码');
     await encodingSelect.focus();
     expect(await encodingSelect.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none');
 
@@ -387,6 +388,7 @@ test.describe('preview — 弹窗文本窗口化', () => {
 
     // 编码选择器聚焦时应有可见焦点环（此前 outline-hidden 把全局焦点环压成 none）
     const encodingSelect = dialog.locator('select[title="切换文件编码"]');
+    await expect(encodingSelect).toHaveAccessibleName('文件编码');
     await encodingSelect.focus();
     expect(await encodingSelect.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none');
   });
