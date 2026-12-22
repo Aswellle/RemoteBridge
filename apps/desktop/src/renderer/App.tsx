@@ -548,6 +548,13 @@ export default function App() {
   const webVersion: string | undefined = onlineClients.find((c: any) => c.version)?.version;
   return (
     <div className="flex flex-col h-screen bg-background text-foreground">
+      {/* 键盘用户首选跳转链接：侧栏有 6 个导航按钮，跳过它直接到主内容 */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-accent-solid focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg"
+      >
+        跳到主要内容
+      </a>
       <div className="sr-only" aria-live="polite" aria-atomic="true" role="status">
         {connectionStatus === 'connected' && '已连接到 Relay 服务器'}
         {connectionStatus === 'connecting' && '正在连接'}
@@ -666,7 +673,7 @@ export default function App() {
 
       </aside>
 
-      <main className="flex-1 overflow-auto bg-surface-canvas">
+      <main id="main-content" tabIndex={-1} className="flex-1 overflow-auto bg-surface-canvas focus:outline-hidden">
         {/* === 连接状态页 === */}
         {activeTab === 'home' && (
           <HostStatusPage

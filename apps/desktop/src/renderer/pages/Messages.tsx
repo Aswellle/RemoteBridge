@@ -413,7 +413,7 @@ export default function MessagesPage({
           </div>
         )}
       </aside>
-      <main className="flex-1 flex flex-col">
+      <div className="flex-1 flex flex-col">
         {/* 聊天标题 */}
         <div className="px-6 py-3 flex items-center justify-between">
           <div>
@@ -513,7 +513,7 @@ export default function MessagesPage({
             </Button>
           </form>
         </div>
-      </main>
+      </div>
     </div>
   );
 }
