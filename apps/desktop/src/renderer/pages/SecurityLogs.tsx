@@ -1,8 +1,11 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Loader2, ClipboardList, AlertCircle, RefreshCw } from 'lucide-react';
 import { EVENT_TYPE_LABELS } from '@remotebridge/shared';
 import { PageHeader, Input, Button, Badge, EmptyState } from '../components/ui';
 import type { BadgeTone } from '../components/ui';
+
+/** 客户端 ID 输入防抖：停止输入 300ms 后才发起查询 */
+const FILTER_DEBOUNCE_MS = 300;
 
 // ===== 事件类型 → Badge tone（Spec §18: 统一 Badge，浅色 capsule）=====
 const EVENT_TYPE_TONES: Record<string, BadgeTone> = {
@@ -49,12 +52,34 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // 筛选条件
+  // 筛选条件：事件类型立即生效；客户端 ID 输入先防抖，再提交为 appliedClientId
   const [filterEventType, setFilterEventType] = useState('');
   const [filterClientId, setFilterClientId] = useState('');
+  const [appliedClientId, setAppliedClientId] = useState('');
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestIdRef = useRef(0);
+
+  // 卸载时清理未触发的防抖定时器
+  useEffect(() => () => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  const handleClientIdChange = useCallback((value: string) => {
+    setFilterClientId(value);
+    if (debounceTimerRef.current !== null) clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      const next = value.trim();
+      setAppliedClientId((prev) => (prev === next ? prev : next));
+    }, FILTER_DEBOUNCE_MS);
+  }, []);
 
   // 获取安全日志
   const fetchLogs = useCallback(async (currentPage: number) => {
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
 
@@ -65,8 +90,11 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
         page: currentPage,
         pageSize,
         eventType: filterEventType || undefined,
-        clientId: filterClientId || undefined,
+        clientId: appliedClientId || undefined,
       });
+
+      // 只采纳最后一次请求的响应，避免慢的旧查询覆盖新筛选结果
+      if (requestId !== requestIdRef.current) return;
 
       if (result.success && result.data) {
         // 主进程已解出分页负载；此处再兜一层 Array 判断：渲染层直接读 logs.length，
@@ -81,17 +109,34 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
         throw new Error(result.error || '查询失败');
       }
     } catch (err: any) {
+      if (requestId !== requestIdRef.current) return;
       setError(err?.message || String(err));
       console.error('获取安全日志失败:', err);
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) setLoading(false);
     }
-  }, [pageSize, filterEventType, filterClientId]);
+  }, [pageSize, filterEventType, appliedClientId]);
 
-  // 初始加载和筛选变化时重新获取
+  // 初始加载和筛选变化时回到第一页重新获取
   useEffect(() => {
-    fetchLogs(1);
+    setPage(1);
+    void fetchLogs(1);
   }, [fetchLogs]);
+
+  // 手动刷新/重试：立即应用当前输入框中的客户端 ID，再按筛选条件从第一页查询
+  const refreshWithCurrentFilters = useCallback(() => {
+    const nextClientId = filterClientId.trim();
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    if (nextClientId !== appliedClientId) {
+      // appliedClientId 变化会触发上方 effect 从第一页查询，避免重复请求
+      setAppliedClientId(nextClientId);
+      return;
+    }
+    void fetchLogs(1);
+  }, [filterClientId, appliedClientId, fetchLogs]);
 
   // 格式化时间戳
   const formatTimestamp = (timestamp: number): string => {
@@ -160,7 +205,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
             <Input
               id="security-logs-client-id"
               value={filterClientId}
-              onChange={(e) => setFilterClientId(e.target.value)}
+              onChange={(e) => handleClientIdChange(e.target.value)}
               placeholder="输入完整客户端 ID"
               aria-describedby="security-logs-client-id-hint"
               className="w-44"
@@ -175,7 +220,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
           <span className="whitespace-nowrap text-sm text-muted-foreground tabular-nums">
             共 {total} 条记录
           </span>
-          <Button variant="secondary" onClick={() => fetchLogs(1)}>
+          <Button variant="secondary" onClick={refreshWithCurrentFilters}>
             <RefreshCw className="size-3.5" />
             刷新
           </Button>
@@ -200,7 +245,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
                 配置中继
               </Button>
             )}
-            <Button variant="secondary" onClick={() => fetchLogs(1)}>
+            <Button variant="secondary" onClick={refreshWithCurrentFilters}>
               <RefreshCw className="size-3" />
               重试
             </Button>
