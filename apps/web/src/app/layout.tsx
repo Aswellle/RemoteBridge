@@ -44,7 +44,20 @@ export default function RootLayout({
       <body>
         {children}
         <PwaRegistration />
-        <Toaster richColors position="top-right" />
+        <Toaster
+          richColors
+          position="top-right"
+          toastOptions={{
+            classNames: {
+              // Sonner 的 richColors 浅色默认文字对比度不足（成功/信息/警告/错误均低于 4.5:1），
+              // 直接在 toast 上覆盖文字色变量，满足 WCAG AA
+              success: '[--success-text:hsl(140_100%_21%)]',
+              info: '[--info-text:hsl(210_92%_38%)]',
+              warning: '[--warning-text:hsl(31_92%_34%)]',
+              error: '[--error-text:hsl(360_100%_38%)]',
+            },
+          }}
+        />
       </body>
     </html>
   );
