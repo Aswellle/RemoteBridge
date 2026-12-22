@@ -32,7 +32,7 @@ function createUploadCancelMessage(uploadId: string, sessionId?: string): string
   });
 }
 
-export default function TransferCenter() {
+export default function TransferCenter({ onClose }: { onClose?: () => void }) {
   const activeDownloads = useAppStore((s) => s.activeDownloads);
   const messages = useAppStore((s) => s.messages);
   const clearCompletedDownloads = useAppStore((s) => s.clearCompletedDownloads);
@@ -98,16 +98,30 @@ export default function TransferCenter() {
             </span>
           )}
         </div>
-        {completedDownloads > 0 && (
-          <button
-            type="button"
-            onClick={clearCompletedDownloads}
-            className="flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-secondary rounded transition-colors"
-            title="仅清除状态为已完成的下载记录，不影响上传与失败/取消的任务"
-          >
-            <Trash2 className="w-3 h-3" />
-            清除已完成下载
-          </button>
+        {(completedDownloads > 0 || onClose) && (
+          <div className="flex items-center gap-1">
+            {completedDownloads > 0 && (
+              <button
+                type="button"
+                onClick={clearCompletedDownloads}
+                className="flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-secondary rounded transition-colors"
+                title="仅清除状态为已完成的下载记录，不影响上传与失败/取消的任务"
+              >
+                <Trash2 className="w-3 h-3" />
+                清除已完成下载
+              </button>
+            )}
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="关闭传输中心"
+                className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         )}
       </div>
 
