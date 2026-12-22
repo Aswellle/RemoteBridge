@@ -10,6 +10,17 @@ import { toast } from 'sonner';
 import { useAppStore, HostHistoryEntry } from '@/store/app-store';
 import { initTheme } from '@/lib/theme';
 
+const PIN_LENGTH = 8;
+
+/** 连接码规范化：只保留字母数字并转大写，截断到 8 位；显示分组仅用于排版 */
+function normalizePin(value: string): string {
+  return value.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, PIN_LENGTH);
+}
+
+function formatPin(value: string): string {
+  return value.length <= 4 ? value : `${value.slice(0, 4)}-${value.slice(4, PIN_LENGTH)}`;
+}
+
 
 export default function HomePage() {
   const router = useRouter();
@@ -17,6 +28,7 @@ export default function HomePage() {
     useShallow((s) => ({ connect: s.connect, connectionStatus: s.connectionStatus, sessionId: s.sessionId })),
   );
   const [pin, setPin] = useState('');
+  const [pinError, setPinError] = useState<string | null>(null);
   const [clientLabel, setClientLabel] = useState('我的设备');
   const [hostHistory, setHostHistory] = useState<HostHistoryEntry[]>([]);
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
@@ -60,7 +72,12 @@ export default function HomePage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pin.length !== 8) { toast.error('请输入 8 位连接码'); return; }
+    if (pin.length !== PIN_LENGTH) {
+      setPinError('请输入 8 位连接码');
+      pinInputRef.current?.focus();
+      return;
+    }
+    setPinError(null);
     try {
       if (typeof window !== 'undefined' && clientLabel.trim())
         localStorage.setItem('clientLabel', clientLabel.trim());
@@ -68,14 +85,9 @@ export default function HomePage() {
     } catch {}
   };
 
-  const formatPin = (value: string) => {
-    const clean = value.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-    return clean.length <= 4 ? clean : `${clean.slice(0, 4)}-${clean.slice(4, 8)}`;
-  };
-
   const handlePinChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.value.replace(/-/g, '').toUpperCase();
-    if (raw.length <= 8) setPin(raw);
+    setPin(normalizePin(e.target.value));
+    if (pinError) setPinError(null);
   };
 
   const selectedHost = hostHistory.find((entry) => entry.hostId === selectedHostId) ?? null;
@@ -283,15 +295,25 @@ export default function HomePage() {
                   id="pin-input"
                   ref={pinInputRef}
                   type="text"
+                  inputMode="text"
                   value={formatPin(pin)}
                   onChange={handlePinChange}
                   placeholder="XXXX-XXXX"
-                  className="w-full px-4 py-3 bg-secondary border border-border rounded-lg text-foreground text-center text-2xl font-mono tracking-widest focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
-                  maxLength={9}
+                  className={`w-full px-4 py-3 bg-secondary border rounded-lg text-foreground text-center text-2xl font-mono tracking-widest focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent ${
+                    pinError ? 'border-destructive' : 'border-border'
+                  }`}
                   autoComplete="off"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  aria-invalid={pinError ? true : undefined}
+                  aria-describedby={pinError ? 'pin-hint pin-error' : 'pin-hint'}
                   autoFocus
                 />
-                <p className="mt-1.5 text-xs text-muted-foreground">8 位字母+数字，在桌面应用中获取</p>
+                <p id="pin-hint" className="mt-1.5 text-xs text-muted-foreground">8 位字母+数字，在桌面应用中获取</p>
+                {pinError && (
+                  <p id="pin-error" role="alert" className="mt-1.5 text-xs text-destructive">{pinError}</p>
+                )}
               </div>
 
               {/* 设备标签 */}
@@ -310,7 +332,7 @@ export default function HomePage() {
               {/* 连接按钮 */}
               <button
                 type="submit"
-                disabled={connectionStatus === 'connecting' || pin.length !== 8}
+                disabled={connectionStatus === 'connecting' || pin.length !== PIN_LENGTH}
                 className="w-full py-3 bg-primary hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-[background-color,transform] active:scale-[0.96] flex items-center justify-center"
               >
                 {connectionStatus === 'connecting' ? (
