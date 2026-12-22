@@ -308,9 +308,64 @@ describe('MessagesPage', () => {
     await submitDraft(container);
 
     expect(sendMessage).toHaveBeenCalledWith('client-a', '主机发出的消息');
-    expect(container.querySelector('[role="log"]')?.textContent).toContain('主机发出的消息');
+    const logText = container.querySelector('[role="log"]')?.textContent ?? '';
+    expect(logText).toContain('主机发出的消息');
+    // Desktop 只有 IPC 成功/失败结果：只标「已提交」，不伪造已保存/已送达/已读
+    expect(logText).toContain('已提交');
+    expect(logText).toContain('已交给 Relay，尚未确认对端收到');
+    expect(logText).not.toContain('已保存');
+    expect(logText).not.toContain('已送达');
+    expect(logText).not.toContain('已读');
     expect(container.querySelector<HTMLInputElement>('form input')?.value).toBe('');
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('发送期间显示「发送中」，IPC 返回成功后才标记「已提交」', async () => {
+    let resolveSend!: (value: { success: boolean }) => void;
+    sendMessage.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSend = resolve;
+      }),
+    );
+    const container = await renderPage();
+    await setDraft(container, '等待发送的消息');
+    await submitDraft(container);
+
+    const submit = container.querySelector<HTMLButtonElement>('button[type="submit"]');
+    expect(submit?.textContent).toContain('发送中');
+    expect(submit?.disabled).toBe(true);
+    expect(container.querySelector<HTMLInputElement>('form input')?.value).toBe('等待发送的消息');
+    expect(container.querySelector('[role="log"]')?.textContent).not.toContain('已提交');
+
+    await act(async () => {
+      resolveSend({ success: true });
+    });
+    await settle();
+
+    const logText = container.querySelector('[role="log"]')?.textContent ?? '';
+    expect(logText).toContain('等待发送的消息');
+    expect(logText).toContain('已提交');
+    expect(submit?.textContent).toBe('发送');
+    expect(submit?.disabled).toBe(true);
+    expect(container.querySelector<HTMLInputElement>('form input')?.value).toBe('');
+  });
+
+  it('历史记录不显示投递状态', async () => {
+    mockHistory = [
+      historyRow({
+        id: 'sent-history',
+        direction: 'host_to_client',
+        content: '之前发送的历史消息',
+        sender_id: 'client-a',
+        created_at: 1700000001,
+      }),
+    ];
+    const container = await renderPage();
+    const logText = container.querySelector('[role="log"]')?.textContent ?? '';
+    expect(logText).toContain('之前发送的历史消息');
+    // 历史 API 不返回投递回执，不能给旧消息补状态
+    expect(logText).not.toContain('已提交');
+    expect(logText).not.toContain('已送达');
   });
 
   it('业务失败时保留草稿并显示错误，不插入本地消息', async () => {

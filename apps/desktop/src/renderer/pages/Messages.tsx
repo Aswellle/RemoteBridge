@@ -7,7 +7,12 @@ import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { StatusDot, Badge, Input, Button, EmptyState } from '../components/ui';
 import type { ElectronAPI } from '../../preload/index';
 import { MessageSquare, File, ArrowDown } from 'lucide-react';
-import { MESSAGE_TYPES, type MessageType } from '@remotebridge/shared';
+import {
+  MESSAGE_STATUS_HINTS,
+  MESSAGE_STATUS_LABELS,
+  MESSAGE_TYPES,
+  type MessageType,
+} from '@remotebridge/shared';
 
 /** 距底部多少像素以内仍视为「停在底部」，与 Web 端采用同一阈值 */
 const NEAR_BOTTOM_THRESHOLD = 100;
@@ -38,6 +43,11 @@ interface MessageRecord {
   readAt?: number;
   senderId?: string;
   senderLabel?: string;
+  /**
+   * 仅本次会话内刚发送成功的消息可确认「已提交」：`messages:send` 只返回
+   * 是否已交给 Relay，没有已保存/已送达/已读回执，历史记录也不带投递状态。
+   */
+  deliveryState?: 'submitted';
 }
 
 interface ClientInfo {
@@ -304,6 +314,7 @@ export default function MessagesPage({
           type: 'text',
           createdAt: Math.floor(Date.now() / 1000),
           senderId: selectedClient,
+          deliveryState: 'submitted',
         };
         setMessages((prev) => [...prev, newMsg]);
         setInputValue('');
@@ -311,11 +322,15 @@ export default function MessagesPage({
         pinnedToBottomRef.current = true;
         setPendingNewCount(0);
       } else {
-        setSendError(result?.error ? `发送失败：${result.error}` : '发送失败，请检查连接后重试');
+        setSendError(
+          result?.error
+            ? `${MESSAGE_STATUS_LABELS.failed}：${result.error}`
+            : `${MESSAGE_STATUS_LABELS.failed}，请检查连接后重试`,
+        );
       }
     } catch (err) {
       console.error('发送消息失败:', err);
-      setSendError('发送失败，请检查连接后重试');
+      setSendError(`${MESSAGE_STATUS_LABELS.failed}，请检查连接后重试`);
     } finally {
       setSending(false);
     }
@@ -494,7 +509,7 @@ export default function MessagesPage({
                   aria-hidden="true"
                 />
               ) : null}
-              {sending ? '发送中…' : '发送'}
+              {sending ? MESSAGE_STATUS_LABELS.sending : '发送'}
             </Button>
           </form>
         </div>
@@ -569,8 +584,16 @@ function MessageBubble({
           <p className="text-xs text-muted-foreground mb-1">{message.senderLabel}</p>
         )}
         <p className="text-sm">{message.content}</p>
-        <p className={`text-xs mt-1 ${isMe ? 'text-primary-foreground' : 'text-muted-foreground'}`}>
-          {formatTime(message.createdAt)}
+        <p className={`text-xs mt-1 flex items-center ${isMe ? 'text-primary-foreground' : 'text-muted-foreground'}`}>
+          <span>{formatTime(message.createdAt)}</span>
+          {isMe && message.deliveryState === 'submitted' && (
+            <>
+              <span className="ml-1.5 font-medium" title={MESSAGE_STATUS_HINTS.submitted}>
+                {MESSAGE_STATUS_LABELS.submitted}
+              </span>
+              <span className="sr-only">（{MESSAGE_STATUS_HINTS.submitted}）</span>
+            </>
+          )}
         </p>
       </div>
     </div>
