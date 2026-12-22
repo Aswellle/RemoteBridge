@@ -138,7 +138,7 @@ export default function HomePage() {
       <div className="hidden lg:flex w-72 xl:w-80 shrink-0 border-r border-border/50 bg-card/60 flex-col p-6">
         {/* 品牌标识 */}
         <div className="mb-8">
-          <h1 className="text-xl font-bold text-primary font-system">RemoteBridge</h1>
+          <p className="text-xl font-bold text-primary font-system">RemoteBridge</p>
           <p className="text-xs text-muted-foreground mt-1">远程文件桥接系统</p>
         </div>
 
@@ -277,7 +277,7 @@ export default function HomePage() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4 }}
           >
-            <h2 className="text-2xl font-bold text-foreground">连接到远程电脑</h2>
+            <h1 className="text-2xl font-bold text-foreground">连接到远程电脑</h1>
             <p className="text-sm text-muted-foreground mt-2">在桌面端 RemoteBridge 生成连接码后输入</p>
           </motion.div>
 

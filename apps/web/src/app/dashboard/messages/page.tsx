@@ -212,7 +212,7 @@ export default function MessagesPage() {
     >
       {/* 聊天标题 */}
       <div className="px-3 py-3 sm:px-6 sm:py-4 border-b border-border">
-        <h2 className="text-lg font-semibold">消息中心</h2>
+        <h1 className="text-lg font-semibold">消息中心</h1>
         <p className="text-sm text-muted-foreground">与远程主机实时通信</p>
       </div>
 

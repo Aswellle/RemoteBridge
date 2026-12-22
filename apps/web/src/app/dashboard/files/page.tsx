@@ -125,7 +125,7 @@ export default function FilesPage() {
       <div className="px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-24 lg:pb-8 flex flex-col lg:flex-row gap-4 lg:gap-6 lg:h-full">
         {/* 左侧: 文件浏览 */}
         <div className="flex-1 min-w-0" inert={transferOpen}>
-          <h2 className="text-xl sm:text-2xl font-semibold mb-4 sm:mb-6">文件浏览</h2>
+          <h1 className="text-xl sm:text-2xl font-semibold mb-4 sm:mb-6">文件浏览</h1>
 
           {/* 收藏与最近访问 */}
           <FileShortcuts hostId={hostId} currentPath={currentPath} onNavigate={handleDirClick} />
