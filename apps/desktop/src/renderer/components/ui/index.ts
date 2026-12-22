@@ -25,3 +25,7 @@ export { EmptyState } from './EmptyState';
 export type { EmptyStateProps } from './EmptyState';
 export { DataList, DataRow } from './DataList';
 export type { DataListProps, DataRowProps } from './DataList';
+export { Dialog, useDialogA11y, getDialogFocusableElements } from './Dialog';
+export type { DialogProps, DialogA11yOptions } from './Dialog';
+export { ConfirmDialog } from './ConfirmDialog';
+export type { ConfirmDialogProps } from './ConfirmDialog';
