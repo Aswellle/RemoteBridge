@@ -66,6 +66,20 @@ async function runAxe(page: Page, context: string) {
   expect(summary, `${context} 存在严重无障碍问题`).toEqual([]);
 }
 
+/** 每页只允许一个 H1（页面标题），且字号不小于同页任一 H2 */
+async function expectSingleH1(page: Page, title: string) {
+  const h1 = page.locator('h1');
+  await expect(h1).toHaveCount(1);
+  await expect(h1).toHaveText(title);
+  const sizes = await page.evaluate(() => {
+    const px = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
+    const heading = document.querySelector('h1');
+    const h2s = [...document.querySelectorAll('h2')];
+    return { h1: heading ? px(heading) : 0, maxH2: Math.max(0, ...h2s.map(px)) };
+  });
+  expect(sizes.h1, `H1(${sizes.h1}px) 小于标题层级更低的 H2(${sizes.maxH2}px)`).toBeGreaterThanOrEqual(sizes.maxH2);
+}
+
 /** 两套主题分别截图：浅色由 <html class="light"> 控制（见 globals.css） */
 const THEMES = [
   { name: 'dark', apply: null },
@@ -312,6 +326,7 @@ test.describe('accessibility smoke', () => {
       await page.waitForLoadState('networkidle');
       await runAxe(page, `连接页（${theme.name}）`);
     }
+    await expectSingleH1(page, '连接到远程电脑');
   });
 
   test('dashboard renders for an unauthenticated visitor without violations', async ({ page }) => {
@@ -331,6 +346,7 @@ test.describe('accessibility smoke', () => {
       await page.waitForLoadState('networkidle');
       await runAxe(page, `隐私页（${theme.name}）`);
     }
+    await expectSingleH1(page, '隐私与 P2P 说明');
   });
 
   test('keyboard-only navigation reaches the PIN input', async ({ page }) => {
@@ -416,6 +432,7 @@ test.describe('authenticated pages accessibility', () => {
       }),
     );
     await expect(page.getByText('notes.txt', { exact: true })).toBeVisible({ timeout: 10_000 });
+    await expectSingleH1(page, '文件浏览');
     await assertThemesClean(page, '文件列表');
 
     const stop = await answerPreviewRequests(ws, socket);
@@ -474,6 +491,7 @@ test.describe('authenticated pages accessibility', () => {
     ]);
     await openConnected(page, '/dashboard/messages');
     await expect(page.getByText('我发给主机的历史消息', { exact: true })).toBeVisible({ timeout: 10_000 });
+    await expectSingleH1(page, '消息中心');
     await assertThemesClean(page, '消息页');
   });
 
@@ -481,6 +499,7 @@ test.describe('authenticated pages accessibility', () => {
     await setupAuthenticated(page);
     await openConnected(page, '/dashboard/security');
     await expect(page.getByText('共 2 条记录')).toBeVisible({ timeout: 10_000 });
+    await expectSingleH1(page, '安全审计日志');
     await assertThemesClean(page, '安全日志页');
   });
 
@@ -504,12 +523,15 @@ test.describe('authenticated pages accessibility', () => {
     await setupAuthenticated(page);
     await openConnected(page, '/dashboard/settings');
     await expect(page.getByRole('heading', { name: '客户端信息' })).toBeVisible({ timeout: 10_000 });
+    await expectSingleH1(page, '设置');
     await assertThemesClean(page, '设置页');
 
     for (const theme of THEMES) {
       await setTheme(page, theme.apply);
       await page.getByRole('button', { name: '保存', exact: true }).click();
       await expect(page.getByText('设备标签已保存').last()).toBeVisible({ timeout: 5_000 });
+      // toast 入场有动画，等它结束再扫描，否则 axe 会采到半透明的中间色
+      await setTheme(page, theme.apply);
       await runAxe(page, `保存成功提示（${theme.name}）`);
     }
   });
