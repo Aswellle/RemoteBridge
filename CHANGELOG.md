@@ -159,6 +159,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   「N 条未读」说明。未读状态由 App 统一维护并下发给消息中心共用：自动进入或切换
   会话清除对应客户端未读，正在查看的会话收到消息不计未读，历史加载不增加未读；
   实时消息改为 App 单一订阅后转发给消息页，离开消息中心后徽标仍能更新。
+- **Desktop Toast 普通提示也使用 assertive alert**：所有通知项统一 `role="alert"`，
+  info / success / warning 也会打断读屏当前朗读。现在只有 error 使用 `role="alert"`
+  与 `aria-live="assertive"`，其余为 polite 的 `role="status"`；容器仅保留命名
+  region，不再叠加 live 区域避免重复播报。重复提示合并并重新计时，同屏最多 4 条
+  （超出丢弃最早一条），卸载时清理全部计时器，保留主动关闭与动作按钮。
 
 ### Changed
 
