@@ -172,7 +172,7 @@ function NavButton({
         <>
           <span
             aria-hidden="true"
-            className="ml-auto bg-destructive text-white text-xs font-bold rounded-full min-w-5 px-1 h-5 flex items-center justify-center"
+            className="ml-auto bg-destructive text-destructive-foreground text-xs font-bold rounded-full min-w-5 px-1 h-5 flex items-center justify-center"
           >
             {badge > 99 ? '99+' : badge}
           </span>
@@ -962,7 +962,7 @@ export default function App() {
                             onClick={handleCopyPin}
                             className={`inline-flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium transition-colors ${
                               copiedPin
-                                ? 'bg-success text-white'
+                                ? 'bg-success text-success-foreground'
                                 : 'bg-success/15 hover:bg-success/25 text-success border border-success/30'
                             }`}
                           >
