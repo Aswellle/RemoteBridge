@@ -246,7 +246,7 @@ test.describe('desktop renderer (mock electronAPI) accessibility', () => {
 
   test('首次启动引导：双主题 axe 与焦点圈闭', async ({ page }) => {
     test.slow();
-    await openDesktopRenderer(page, { firstLaunch: true });
+    await openDesktopRenderer(page, { firstLaunch: true, connected: false });
     const dialog = page.getByRole('dialog', { name: '欢迎使用 RemoteBridge' });
     await expect(dialog).toBeVisible();
     const goSettings = dialog.getByRole('button', { name: '去设置配置连接' });
@@ -260,6 +260,12 @@ test.describe('desktop renderer (mock electronAPI) accessibility', () => {
     await expect(goSettings).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
+  });
+
+  test('首次启动时已连接 Relay 不弹出引导', async ({ page }) => {
+    await openDesktopRenderer(page, { firstLaunch: true, connected: true });
+    await expect(page.getByRole('dialog', { name: '欢迎使用 RemoteBridge' })).toBeHidden();
+    await expect(page.getByRole('heading', { name: '连接状态', exact: true })).toBeVisible();
   });
 
   test('更新横幅：双主题 axe', async ({ page }) => {
