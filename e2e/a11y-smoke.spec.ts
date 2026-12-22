@@ -73,10 +73,20 @@ const THEMES = [
 ];
 
 async function setTheme(page: Page, theme: string | null) {
-  await page.evaluate((mode) => {
+  await page.evaluate(async (mode) => {
     const root = document.documentElement;
     if (mode === 'light') root.classList.add('light');
     else root.classList.remove('light');
+    // 等颜色过渡动画结束再扫描，否则 axe 会采样到浅/深主题之间的中间色
+    await Promise.all(
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+        .map((animation) => animation.finished.catch(() => undefined)),
+    );
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
   }, theme);
 }
 
