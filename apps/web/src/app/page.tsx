@@ -308,7 +308,6 @@ export default function HomePage() {
                   spellCheck={false}
                   aria-invalid={pinError ? true : undefined}
                   aria-describedby={pinError ? 'pin-hint pin-error' : 'pin-hint'}
-                  autoFocus
                 />
                 <p id="pin-hint" className="mt-1.5 text-xs text-muted-foreground">8 位字母+数字，在桌面应用中获取</p>
                 {pinError && (
