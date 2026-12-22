@@ -115,6 +115,10 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   既不清空输入框也不提示，用户无法判断消息是否发出。现在仅在发送成功后插入本地
   气泡并清空草稿；失败时保留草稿，在输入框上方显示失败原因与「重试」按钮，
   发送中禁用重复提交，切换会话时清除错误提示。
+- **Desktop 安全审计筛选控件缺少标签关联**：事件类型下拉框与客户端 ID 输入框的
+  `label` 未通过 `htmlFor`/`id` 绑定，读屏无法读出控件名称，点击标签也不会聚焦。
+  现在两个 `label` 分别关联对应控件，客户端 ID 输入框通过 `aria-describedby`
+  说明按完整 ID 精确筛选，占位符同步改为「输入完整客户端 ID」。
 
 ### Changed
 
