@@ -360,6 +360,12 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   的问题：Tailwind `dark:` 变体选择器改为以 `html` 为锚点，浅色主题不再误用暗色文字；
   桌面消息气泡内的「文件传输」与时间戳改用实色前景。CI 的 `test-e2e` 运行前构建
   desktop renderer，主题切换扫描等待颜色过渡结束后再执行以保证结果稳定。
+- **跨端消息状态词汇统一**：新增 `packages/shared/src/message-status-ui.ts` 集中定义
+  消息状态标签与说明，Web 消息投递状态（待发送/已保存/已送达/已读/发送失败）改用共享
+  词汇并保留原有 outbox 回执；Desktop `messages:send` 只返回提交成功/失败，没有送达
+  回执，因此仅显示最低公共状态「发送中 / 已提交 / 发送失败」，新发送气泡标注「已提交」
+  并说明尚未确认对端收到，历史消息不补状态，发送失败仍保留草稿并可重试，不伪造
+  已保存/已送达/已读。
 
 ## [3.0.0] - 2026-12-02
 
