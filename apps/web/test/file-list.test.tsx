@@ -75,7 +75,7 @@ describe('FileList', () => {
   }
 
   it('列表面板只把文件/目录条目放进列表语义容器', async () => {
-    // 超过单页 200 条以渲染分页控件
+    // 超过单页 100 条以渲染分页控件
     const many = Array.from({ length: 205 }, (_, i) =>
       makeEntry({ name: `file-${i}.txt`, path: `/file-${i}.txt`, type: 'file', extension: 'txt' }),
     );
@@ -87,9 +87,11 @@ describe('FileList', () => {
     expect(list.tagName).toBe('UL');
 
     const items = Array.from(list.children);
-    expect(items.length).toBe(200);
+    expect(items.length).toBe(100);
     expect(items.every((item) => item.tagName === 'LI')).toBe(true);
     expect(items[0].textContent).toContain('file-0.txt');
+    expect(items[99].textContent).toContain('file-99.txt');
+    expect(document.body.textContent).toContain('共 205 项 · 第 1/3 页');
 
     // 工具栏、列头与分页都不得位于列表容器内
     const search = document.querySelector('input[aria-label="搜索当前目录"]');
@@ -112,6 +114,48 @@ describe('FileList', () => {
     // 除列表项外不存在其他 listitem 角色
     const listItemsOutsideList = Array.from(document.querySelectorAll('[role="listitem"]'));
     expect(listItemsOutsideList.length).toBe(0);
+  });
+
+  it('翻页更新条目，首末页按钮禁用时焦点移到仍可用的按钮', async () => {
+    const many = Array.from({ length: 205 }, (_, i) =>
+      makeEntry({ name: `file-${String(i).padStart(3, '0')}.txt`, path: `/file-${i}.txt`, type: 'file', extension: 'txt' }),
+    );
+    await renderList({ entries: many });
+
+    const prev = () => document.querySelector('button[aria-label="上一页"]') as HTMLButtonElement;
+    const next = () => document.querySelector('button[aria-label="下一页"]') as HTMLButtonElement;
+    const firstRowName = () => document.querySelector('ul > li button')?.textContent;
+
+    expect(firstRowName()).toBe('file-000.txt');
+    expect(prev().disabled).toBe(true);
+
+    next().focus();
+    await act(async () => {
+      next().click();
+    });
+    expect(firstRowName()).toBe('file-100.txt');
+    // 还有第 3 页时下一页按钮保持可用且焦点不移走
+    expect(next().disabled).toBe(false);
+    expect(document.activeElement).toBe(next());
+
+    await act(async () => {
+      next().click();
+    });
+    expect(document.body.textContent).toContain('第 3/3 页');
+    // 到达末页后下一页按钮禁用，焦点移到仍可用的上一页按钮而不是掉回 body
+    expect(next().disabled).toBe(true);
+    expect(document.activeElement).toBe(prev());
+
+    await act(async () => {
+      prev().click();
+    });
+    expect(firstRowName()).toBe('file-100.txt');
+    await act(async () => {
+      prev().click();
+    });
+    expect(firstRowName()).toBe('file-000.txt');
+    expect(prev().disabled).toBe(true);
+    expect(document.activeElement).toBe(next());
   });
 
   it('目录打开、文件预览与勾选互不干扰', async () => {
