@@ -17,6 +17,7 @@ import {
   AlertCircle,
   Download,
   X,
+  ChevronDown,
 } from 'lucide-react';
 import { ElectronAPI, SettingsData, UpdateStatus } from '../preload/index';
 import { applyTheme } from './theme';
@@ -24,7 +25,15 @@ import SecurityLogs from './pages/SecurityLogs';
 import MessagesPage from './pages/Messages';
 import ClientsPage from './pages/Clients';
 import SettingsPage from './pages/Settings';
-import { showToast, ToastContainer, DataList, DataRow, StatusDot } from './components/ui';
+import {
+  Button,
+  DataList,
+  DataRow,
+  PageHeader,
+  StatusDot,
+  ToastContainer,
+  showToast,
+} from './components/ui';
 
 declare global {
   interface Window {
@@ -226,9 +235,13 @@ export default function App() {
   activeTabRef.current = activeTab;
   const [isLoading, setIsLoading] = useState(true);
   const [copiedPin, setCopiedPin] = useState(false);
+  const copiedPinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pinError, setPinError] = useState('');
+  const [pinCopyError, setPinCopyError] = useState('');
   const [pinExpiresAt, setPinExpiresAt] = useState<number | null>(null);
   const [pinTimeLeft, setPinTimeLeft] = useState<number | null>(null);
+  const [pinExpired, setPinExpired] = useState(false);
+  const [isGeneratingPin, setIsGeneratingPin] = useState(false);
   const pinDisplayRef = useRef<HTMLDivElement>(null);
   const [editingAlias, setEditingAlias] = useState<number | null>(null);
   const [aliasValue, setAliasValue] = useState('');
@@ -240,6 +253,8 @@ export default function App() {
   const [relayInfo, setRelayInfo] = useState<{ reachable: boolean; version?: string; instanceId?: string; error?: string }>(
     { reachable: true },
   );
+  // 最近一次中继检查完成的时刻，用于诊断区显示检查时间
+  const [relayCheckedAt, setRelayCheckedAt] = useState<number | null>(null);
   const [lrStatus, setLrStatus] = useState<'stopped' | 'starting' | 'running' | 'error'>('stopped');
   const [showFirstLaunchModal, setShowFirstLaunchModal] = useState(false);
 
@@ -350,11 +365,15 @@ export default function App() {
       if (next === 'connected') {
         // 连接（或重连）成功后立即刷新客户端列表，不等下一次 10s 轮询
         refreshClients();
+        setPinExpired(false);
       } else {
         // 断开或出错时清除旧 PIN，重连后不显示已过期的连接码
         setGeneratedPin('');
         setPinError('');
+        setPinCopyError('');
         setPinExpiresAt(null);
+        setPinExpired(false);
+        setCopiedPin(false);
       }
     });
 
@@ -385,11 +404,22 @@ export default function App() {
     };
   }, []);
 
-  // 中继服务端信息（版本）：连接状态变化时刷新，未连接时也拉一次以区分
+  // 中继服务端信息（版本/可达性）：连接状态变化时刷新，未连接时也拉一次以区分
   // "中继未启动"与"已启动但主机未连接"（/health 是公开端点）
+  const refreshRelayInfo = useCallback(async () => {
+    try {
+      const info = await window.electronAPI.getRelayServerInfo?.();
+      if (info) setRelayInfo(info);
+    } catch {
+      // 保留上次检查结果
+    } finally {
+      setRelayCheckedAt(Date.now());
+    }
+  }, []);
+
   useEffect(() => {
-    window.electronAPI.getRelayServerInfo?.().then(setRelayInfo).catch(() => {});
-  }, [connectionStatus]);
+    void refreshRelayInfo();
+  }, [connectionStatus, refreshRelayInfo]);
 
   // 轮询延迟
   useEffect(() => {
@@ -458,26 +488,41 @@ export default function App() {
     }
     setConnectionStatus('idle');
     setGeneratedPin('');
+    setPinError('');
+    setPinCopyError('');
     setPinExpiresAt(null);
+    setPinExpired(false);
+    setCopiedPin(false);
     setClients([]);
     setUnreadByClient({});
     setLatestIncoming(null);
   };
 
+  // 卸载时清理复制反馈计时器
+  useEffect(() => () => {
+    if (copiedPinTimerRef.current) clearTimeout(copiedPinTimerRef.current);
+  }, []);
+
   // PIN 生成后滚动到展示区域完全可见
   useEffect(() => {
     if (generatedPin && pinDisplayRef.current) {
-      pinDisplayRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      pinDisplayRef.current.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
     }
   }, [generatedPin]);
 
-  // PIN 倒计时：每秒更新剩余时间，到期后自动清除连接码
+  // PIN 倒计时：每秒更新剩余时间，到期后清除失效数字并标记为已过期
   useEffect(() => {
     if (!pinExpiresAt) { setPinTimeLeft(null); return; }
     const tick = () => {
       const left = Math.max(0, Math.round(pinExpiresAt - Date.now() / 1000));
       setPinTimeLeft(left);
-      if (left === 0) { setGeneratedPin(''); setPinExpiresAt(null); }
+      if (left === 0) {
+        setGeneratedPin('');
+        setPinExpiresAt(null);
+        setPinExpired(true);
+        setPinCopyError('');
+        setCopiedPin(false);
+      }
     };
     tick();
     const id = setInterval(tick, 1000);
@@ -486,12 +531,16 @@ export default function App() {
 
   // 生成 PIN
   const handleGeneratePin = async () => {
+    if (isGeneratingPin) return;
     setPinError('');
+    setPinCopyError('');
+    setIsGeneratingPin(true);
     try {
       const result = await window.electronAPI.generatePin(300); // 5 分钟
       if (result.success && result.data) {
         setGeneratedPin(result.data.pin);
         setPinExpiresAt(result.data.expiresAt ?? null);
+        setPinExpired(false);
         setCopiedPin(false);
       } else {
         setPinError(result.error || '生成连接码失败，请检查与 Relay 的连接');
@@ -499,18 +548,27 @@ export default function App() {
     } catch (err: any) {
       setPinError(err?.message || '生成连接码失败');
       console.error('生成 PIN 失败:', err);
+    } finally {
+      setIsGeneratingPin(false);
     }
   };
 
   // 复制 PIN
   const handleCopyPin = async () => {
     if (!generatedPin) return;
+    setPinCopyError('');
     try {
       await navigator.clipboard.writeText(generatedPin);
       setCopiedPin(true);
-      setTimeout(() => setCopiedPin(false), 2000);
+      if (copiedPinTimerRef.current) clearTimeout(copiedPinTimerRef.current);
+      copiedPinTimerRef.current = setTimeout(() => {
+        setCopiedPin(false);
+        copiedPinTimerRef.current = null;
+      }, 2000);
     } catch (err) {
       console.error('复制失败:', err);
+      setCopiedPin(false);
+      setPinCopyError('复制失败，请选中连接码后手动复制');
     }
   };
 
@@ -584,6 +642,45 @@ export default function App() {
     activeMessageClientRef.current = clientId;
   }, []);
   const webVersion: string | undefined = onlineClients.find((c: any) => c.version)?.version;
+  const formatCheckTime = (timestamp: number): string => {
+    const date = new Date(timestamp);
+    return [date.getHours(), date.getMinutes(), date.getSeconds()]
+      .map((part) => String(part).padStart(2, '0'))
+      .join(':');
+  };
+  const availability = (() => {
+    const relayUnreachable = relayInfo.reachable === false;
+    switch (connectionStatus) {
+      case 'connected':
+        return {
+          dot: 'bg-success',
+          title: '主机已就绪，可远程访问',
+          detail: '主机已注册到 Relay。生成一次性连接码后，远程设备即可通过浏览器访问此电脑。',
+        };
+      case 'connecting':
+        return {
+          dot: 'bg-warning animate-pulse',
+          title: '正在连接 Relay…',
+          detail: '正在向 Relay 注册主机，请稍候。',
+        };
+      case 'error':
+        return {
+          dot: 'bg-destructive',
+          title: '无法连接到 Relay',
+          detail: relayUnreachable
+            ? 'Relay 服务器不可达。请确认服务器已启动，或在设置中检查服务器地址后重试。'
+            : 'Relay 可达，但主机未完成注册。请重试连接，或在设置中检查连接配置。',
+        };
+      default:
+        return {
+          dot: 'bg-muted-foreground/40',
+          title: '尚未连接到 Relay',
+          detail: relayUnreachable
+            ? '当前无法访问 Relay 服务器。请先启动服务器，或在设置中检查服务器地址。'
+            : '点击「连接到 Relay 服务器」完成注册；连接成功后即可生成一次性连接码。',
+        };
+    }
+  })();
 
   return (
     <div className="flex flex-col h-screen bg-background text-foreground">
@@ -604,7 +701,7 @@ export default function App() {
       <aside className="w-64 bg-surface-subtle flex flex-col shrink-0">
         {/* Logo + 版本号 */}
         <div className="p-4 pb-3">
-          <h1 className="text-xl font-bold text-primary">RemoteBridge</h1>
+          <h1 className="text-xl font-bold text-accent-text">RemoteBridge</h1>
           <p className="text-xs text-muted-foreground mt-1">Host 模式{systemInfo?.appVersion ? ` · v${systemInfo.appVersion}` : ''}</p>
         </div>
 
@@ -709,224 +806,125 @@ export default function App() {
         {/* === 连接状态页 === */}
         {activeTab === 'home' && (
           <div className="p-8">
-            <h2 className="text-2xl font-semibold mb-6">连接状态</h2>
+            <PageHeader
+              title="连接状态"
+              subtitle="确认主机是否可以远程访问，并生成一次性连接码"
+            />
 
             {isLoading ? (
               // 连接状态骨架屏
               <div className="space-y-6">
-                <div className="bg-card rounded-xl p-6">
-                  <div className="grid grid-cols-2 gap-4">
-                    {[...Array(4)].map((_, i) => (
-                      <div key={i} className="space-y-2">
-                        <Skeleton className="h-3 w-16" />
-                        <Skeleton className="h-5 w-32" />
-                      </div>
-                    ))}
-                  </div>
-                  <Skeleton className="h-10 w-48 mt-6" />
+                <div className="bg-surface-raised rounded-xl p-6">
+                  <Skeleton className="h-3 w-20" />
+                  <Skeleton className="mt-3 h-7 w-56" />
+                  <Skeleton className="mt-3 h-4 w-full max-w-md" />
+                  <Skeleton className="mt-5 h-10 w-44" />
                 </div>
               </div>
             ) : (
               <>
-                {/* 状态总览：按重要度分组（连接 → 客户端 → 版本 → 本机）。
-                    分组之间用间距（mt-6）而非分割线承担层级，组内 8px，
-                    满足"组间距 ≥ 2× 组内间距"的阅读分组规则。 */}
-                <div className="bg-surface-raised rounded-xl p-6 mb-6 shadow-xs shadow-black/5">
-                  {/* 四组信息排成 2 列：单列占满宽度时标签与值相距逾 700px，
-                      视线往返成本高；窄窗口自动回落单列（断点由内容宽度决定） */}
-                  <div className="grid gap-x-10 gap-y-6 md:grid-cols-2">
-                  {/* ── 连接 ── */}
-                  <section>
-                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
-                      连接
-                    </h3>
-                    <DataList className="mt-3">
-                      <DataRow
-                        label="中继服务器"
-                        value={
-                          <StatusDot
-                            status={
-                              connectionStatus === 'connected'
-                                ? 'online'
-                                : connectionStatus === 'connecting'
-                                  ? 'connecting'
-                                  : connectionStatus === 'error'
-                                    ? 'error'
-                                    : 'offline'
-                            }
-                            label={
-                              connectionStatus === 'connected'
-                                ? '已连接'
-                                : connectionStatus === 'connecting'
-                                  ? '连接中'
-                                  : connectionStatus === 'error'
-                                    ? '连接失败'
-                                    : '未连接'
-                            }
-                          />
-                        }
-                        hint={
-                          connectionStatus === 'connected' ? (
-                            <span className="tabular-nums">
-                              延迟 {latency > 0 ? `${latency} ms` : '< 1 ms'}
-                            </span>
-                          ) : undefined
-                        }
-                      />
-                      {/* 本地 Relay 是可选高级功能：仅在用户显式启用/运行时显示其内部状态 */}
-                      {lrStatus !== 'stopped' && (
-                        <DataRow
-                          label="本地 Relay"
-                          value={
-                            <StatusDot
-                              status={
-                                lrStatus === 'running'
-                                  ? 'online'
-                                  : lrStatus === 'starting'
-                                    ? 'connecting'
-                                    : 'error'
-                              }
-                              label={
-                                lrStatus === 'running'
-                                  ? '运行中'
-                                  : lrStatus === 'starting'
-                                    ? '启动中'
-                                    : '异常'
-                              }
-                            />
-                          }
+                {/* 第一层：当前可用性 + 主操作入口 */}
+                <section
+                  aria-labelledby="host-availability-heading"
+                  className="bg-surface-raised rounded-xl p-6 mb-6 shadow-xs shadow-black/5 dark:shadow-none"
+                >
+                  <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold tracking-wider text-muted-foreground">
+                        当前可用性
+                      </p>
+                      <div className="mt-2 flex items-center gap-2.5">
+                        <span
+                          aria-hidden="true"
+                          className={`inline-block size-2.5 shrink-0 rounded-full ${availability.dot}`}
                         />
+                        <h3
+                          id="host-availability-heading"
+                          className="text-2xl font-semibold text-foreground"
+                        >
+                          {availability.title}
+                        </h3>
+                      </div>
+                      <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+                        {availability.detail}
+                      </p>
+                      <p className="mt-3 text-sm text-foreground">
+                        在线客户端{' '}
+                        <span className="font-semibold tabular-nums">{onlineClientCount}</span> 个
+                        <span className="text-muted-foreground">
+                          （共 {clients.length} 个会话）
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {connectionStatus === 'idle' && (
+                        <Button variant="primary" size="lg" onClick={handleRegister}>
+                          连接到 Relay 服务器
+                        </Button>
                       )}
-                    </DataList>
-                  </section>
-
-                  {/* ── 客户端 ── */}
-                  <section>
-                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
-                      客户端
-                    </h3>
-                    <DataList className="mt-3">
-                      <DataRow
-                        label="在线"
-                        value={
-                          <span className="tabular-nums">
-                            {onlineClientCount} 个
-                          </span>
-                        }
-                        hint={<span className="tabular-nums">共 {clients.length} 个会话</span>}
-                      />
-                    </DataList>
-                  </section>
-
-                  {/* ── 版本 ── */}
-                  <section>
-                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
-                      版本
-                    </h3>
-                    <DataList className="mt-3">
-                      {/* 桌面端版本恒可知；中继/Web 端在不可达或未连接时才给出降级文案 */}
-                      <DataRow
-                        label="桌面端"
-                        mono
-                        value={`v${systemInfo?.appVersion || '—'}`}
-                      />
-                      <DataRow
-                        label="服务器"
-                        mono
-                        value={relayInfo.version ? `v${relayInfo.version}` : '—'}
-                        hint={relayInfo.reachable === false ? '中继不可达' : undefined}
-                      />
-                      <DataRow
-                        label="Web 端"
-                        mono
-                        value={webVersion ? `v${webVersion}` : '—'}
-                        hint={webVersion ? undefined : '暂无 Web 端连接'}
-                      />
-                    </DataList>
-                  </section>
-
-                  {/* ── 本机 ── */}
-                  <section>
-                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground">
-                      本机
-                    </h3>
-                    <DataList className="mt-3">
-                      <DataRow
-                        label="主机名"
-                        mono
-                        value={systemInfo?.hostname || '—'}
-                        title={systemInfo?.hostname}
-                      />
-                      <DataRow
-                        label="系统"
-                        value={
-                          systemInfo
-                            ? `${getPlatformName(systemInfo.platform)} ${systemInfo.arch}`
-                            : '—'
-                        }
-                        hint={systemInfo?.osVersion || undefined}
-                      />
-                    </DataList>
-                  </section>
+                      {connectionStatus === 'connecting' && (
+                        <Button variant="primary" size="lg" disabled>
+                          连接中…
+                        </Button>
+                      )}
+                      {connectionStatus === 'error' && (
+                        <Button variant="primary" size="lg" onClick={handleRegister}>
+                          重试连接
+                        </Button>
+                      )}
+                      {(connectionStatus === 'idle' || connectionStatus === 'error') && (
+                        <Button variant="outline" size="lg" onClick={() => setActiveTab('settings')}>
+                          打开设置
+                        </Button>
+                      )}
+                      {connectionStatus === 'connected' && (
+                        <Button variant="danger" size="lg" onClick={handleDisconnect}>
+                          {Icons.disconnect}
+                          断开连接
+                        </Button>
+                      )}
+                    </div>
                   </div>
+                </section>
 
-                  {/* 连接/断开按钮 */}
-                  <div className="mt-6 flex gap-3">
-                    {connectionStatus === 'idle' && (
-                      <button
-                        onClick={handleRegister}
-                        className="h-10 px-5 bg-accent-solid hover:brightness-110 active:scale-[0.96] rounded-sm text-sm font-medium text-primary-foreground transition-[filter,transform]"
-                      >
-                        连接到 Relay 服务器
-                      </button>
-                    )}
-                    {connectionStatus === 'connecting' && (
-                      <button
-                        disabled
-                        className="h-10 px-5 border border-border/60 bg-surface-raised rounded-sm text-sm font-medium text-muted-foreground"
-                      >
-                        连接中…
-                      </button>
-                    )}
-                    {connectionStatus === 'error' && (
-                      <button
-                        onClick={handleRegister}
-                        className="h-10 px-5 border border-destructive/50 hover:border-destructive/70 hover:bg-surface-danger/15 text-danger-text rounded-sm transition-colors text-sm font-medium active:scale-[0.96]"
-                      >
-                        重试连接
-                      </button>
-                    )}
-                    {connectionStatus === 'connected' && (
-                      <button
-                        onClick={handleDisconnect}
-                        className="flex h-10 items-center gap-2 px-5 border border-destructive/50 hover:border-destructive/70 hover:bg-surface-danger/15 text-danger-text rounded-sm transition-colors text-sm font-medium active:scale-[0.96]"
-                      >
-                        {Icons.disconnect}
-                        断开连接
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* PIN 码生成 */}
+                {/* 第二层：生成连接码（仅已连接可用） */}
                 {connectionStatus === 'connected' && (
-                  <div className="bg-surface-raised rounded-xl p-6 shadow-xs shadow-black/5 dark:shadow-none">
-                    <h3 className="text-lg font-semibold mb-2">生成连接码</h3>
-                    <p className="text-muted-foreground text-sm mb-5">
-                      生成一次性 PIN 码，让远程设备通过浏览器连接到此电脑
+                  <section
+                    aria-labelledby="pin-section-heading"
+                    className="bg-surface-raised rounded-xl p-6 mb-6 shadow-xs shadow-black/5 dark:shadow-none"
+                  >
+                    <h3 id="pin-section-heading" className="text-lg font-semibold text-foreground">
+                      生成连接码
+                    </h3>
+                    <p className="mt-1 mb-5 text-sm text-muted-foreground">
+                      生成一次性 PIN 码（5 分钟内有效），让远程设备通过浏览器连接到此电脑。
                     </p>
 
-                    <button
+                    <Button
+                      variant="primary"
+                      size="lg"
                       onClick={handleGeneratePin}
-                      className="h-10 px-5 bg-accent-solid hover:brightness-110 active:scale-[0.96] rounded-sm text-sm font-medium text-primary-foreground transition-[filter,transform]"
+                      disabled={isGeneratingPin}
                     >
-                      生成连接码
-                    </button>
+                      {isGeneratingPin
+                        ? '生成中…'
+                        : generatedPin || pinExpired
+                          ? '重新生成连接码'
+                          : '生成连接码'}
+                    </Button>
 
                     {pinError && (
-                      <div className="mt-3 flex items-center gap-2 text-sm text-danger-text">
-                        <AlertCircle className="w-4 h-4 shrink-0" />
+                      <div role="alert" className="mt-3 flex items-center gap-2 text-sm text-danger-text">
+                        <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
                         <span>{pinError}</span>
+                      </div>
+                    )}
+
+                    {pinExpired && !generatedPin && (
+                      <div role="status" className="mt-3 flex items-center gap-2 text-sm text-warning">
+                        <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>连接码已过期，已清除失效数字，请重新生成。</span>
                       </div>
                     )}
 
@@ -935,8 +933,8 @@ export default function App() {
                         {/* 状态栏 */}
                         <div className="flex items-center justify-between px-4 py-2.5 bg-success/10 border-b border-success/20">
                           <div className="flex items-center gap-1.5 text-success text-xs font-semibold tracking-wide">
-                            <span className="w-1.5 h-1.5 rounded-full bg-success inline-block animate-pulse" />
-                            连接码已就绪
+                            <span className="w-1.5 h-1.5 rounded-full bg-success inline-block animate-pulse" aria-hidden="true" />
+                            一次性连接码已就绪
                           </div>
                           {pinTimeLeft !== null && (
                             <span className={`text-xs font-mono tabular-nums ${pinTimeLeft <= 60 ? 'text-danger-text font-semibold' : 'text-muted-foreground'}`}>
@@ -948,32 +946,180 @@ export default function App() {
                         </div>
                         {/* PIN 码主体 */}
                         <div className="px-6 py-5 text-center">
-                          <p className="text-xs text-muted-foreground uppercase tracking-widest mb-4">在浏览器中输入以下连接码</p>
+                          <p className="text-xs text-muted-foreground uppercase tracking-widest mb-4">
+                            在浏览器中输入以下连接码
+                          </p>
                           <div className="flex items-center justify-center gap-3 mb-5">
                             <span className="text-3xl font-mono font-bold tracking-[0.15em] text-success bg-success/10 border border-success/30 rounded-lg px-4 py-2 select-all">
                               {generatedPin.slice(0, 4)}
                             </span>
-                            <span className="text-2xl text-muted-foreground/60 font-light select-none">—</span>
+                            <span className="text-2xl text-muted-foreground/60 font-light select-none" aria-hidden="true">
+                              —
+                            </span>
                             <span className="text-3xl font-mono font-bold tracking-[0.15em] text-success bg-success/10 border border-success/30 rounded-lg px-4 py-2 select-all">
                               {generatedPin.slice(4)}
                             </span>
                           </div>
                           <button
+                            type="button"
                             onClick={handleCopyPin}
                             className={`inline-flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium transition-colors ${
                               copiedPin
                                 ? 'bg-success text-success-foreground'
-                                : 'bg-success/15 hover:bg-success/25 text-success border border-success/30'
+                                : 'border border-success/40 bg-surface-raised text-success hover:border-success/60 hover:bg-surface-hover'
                             }`}
                           >
                             {copiedPin ? Icons.check : Icons.copy}
                             {copiedPin ? '已复制！' : '复制连接码'}
                           </button>
+                          {pinCopyError && (
+                            <p role="alert" className="mt-2 text-xs text-danger-text">
+                              {pinCopyError}
+                            </p>
+                          )}
+                          <span role="status" aria-live="polite" className="sr-only">
+                            {copiedPin ? '连接码已复制到剪贴板' : ''}
+                          </span>
+                          <p className="mt-2 text-xs text-muted-foreground">
+                            此连接码仅可使用一次，过期后请重新生成。
+                          </p>
                         </div>
                       </div>
                     )}
-                  </div>
+                  </section>
                 )}
+
+                {/* 第三层：辅助诊断信息，默认折叠，不占据首屏 */}
+                <details className="group bg-surface-raised rounded-xl shadow-xs shadow-black/5 dark:shadow-none">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-4 rounded-xl px-6 py-4 hover:bg-surface-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas [&::-webkit-details-marker]:hidden">
+                    <div>
+                      <h3 className="text-base font-semibold text-foreground">主机信息与诊断</h3>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        版本、本机信息、延迟与中继检查结果
+                      </p>
+                    </div>
+                    <ChevronDown
+                      className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+                      aria-hidden="true"
+                    />
+                  </summary>
+                  <div className="border-t border-border/60 px-6 pb-6 pt-5">
+                    <div className="grid gap-x-10 gap-y-6 md:grid-cols-2">
+                      <section>
+                        <h4 className="text-xs font-semibold tracking-wider text-muted-foreground">
+                          连接诊断
+                        </h4>
+                        <DataList className="mt-3">
+                          <DataRow
+                            label="中继可达性"
+                            value={
+                              <StatusDot
+                                status={relayInfo.reachable ? 'online' : 'error'}
+                                label={relayInfo.reachable ? '可达' : '不可达'}
+                              />
+                            }
+                            hint={relayInfo.error}
+                          />
+                          <DataRow
+                            label="最近检查"
+                            numeric
+                            value={relayCheckedAt ? formatCheckTime(relayCheckedAt) : '—'}
+                          />
+                          <DataRow
+                            label="延迟"
+                            numeric
+                            value={
+                              connectionStatus === 'connected'
+                                ? latency > 0
+                                  ? `${latency} ms`
+                                  : '< 1 ms'
+                                : '—'
+                            }
+                          />
+                          {lrStatus !== 'stopped' && (
+                            <DataRow
+                              label="本地 Relay"
+                              value={
+                                <StatusDot
+                                  status={
+                                    lrStatus === 'running'
+                                      ? 'online'
+                                      : lrStatus === 'starting'
+                                        ? 'connecting'
+                                        : 'error'
+                                  }
+                                  label={
+                                    lrStatus === 'running'
+                                      ? '运行中'
+                                      : lrStatus === 'starting'
+                                        ? '启动中'
+                                        : '异常'
+                                  }
+                                />
+                              }
+                            />
+                          )}
+                        </DataList>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="mt-3 px-0"
+                          onClick={() => void refreshRelayInfo()}
+                        >
+                          重新检查
+                        </Button>
+                      </section>
+
+                      <section>
+                        <h4 className="text-xs font-semibold tracking-wider text-muted-foreground">
+                          版本
+                        </h4>
+                        <DataList className="mt-3">
+                          <DataRow
+                            label="桌面端"
+                            mono
+                            value={`v${systemInfo?.appVersion || '—'}`}
+                          />
+                          <DataRow
+                            label="服务器"
+                            mono
+                            value={relayInfo.version ? `v${relayInfo.version}` : '—'}
+                            hint={relayInfo.reachable === false ? '中继不可达' : undefined}
+                          />
+                          <DataRow
+                            label="Web 端"
+                            mono
+                            value={webVersion ? `v${webVersion}` : '—'}
+                            hint={webVersion ? undefined : '暂无 Web 端连接'}
+                          />
+                        </DataList>
+                      </section>
+
+                      <section>
+                        <h4 className="text-xs font-semibold tracking-wider text-muted-foreground">
+                          本机
+                        </h4>
+                        <DataList className="mt-3">
+                          <DataRow
+                            label="主机名"
+                            mono
+                            value={systemInfo?.hostname || '—'}
+                            title={systemInfo?.hostname}
+                          />
+                          <DataRow
+                            label="系统"
+                            value={
+                              systemInfo
+                                ? `${getPlatformName(systemInfo.platform)} ${systemInfo.arch}`
+                                : '—'
+                            }
+                            hint={systemInfo?.osVersion || undefined}
+                          />
+                        </DataList>
+                      </section>
+                    </div>
+                  </div>
+                </details>
               </>
             )}
           </div>
