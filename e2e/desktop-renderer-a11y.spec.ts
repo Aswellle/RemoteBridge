@@ -61,6 +61,30 @@ async function assertThemesClean(page: Page, context: string) {
   }
 }
 
+/** 校验唯一 H1、标题层级不跳级，且 H1 字号不小于同页最大的 H2 */
+async function expectHeadingOutline(page: Page, title: string) {
+  const headings = await page.evaluate(() =>
+    [...document.querySelectorAll('h1, h2, h3, h4, h5, h6')].map((el) => ({
+      level: Number(el.tagName[1]),
+      text: (el.textContent ?? '').trim(),
+      size: parseFloat(getComputedStyle(el).fontSize),
+    })),
+  );
+  const h1s = headings.filter((h) => h.level === 1);
+  expect(h1s.map((h) => h.text), '页面应只有一个 H1 且为页面标题').toHaveLength(1);
+  expect(h1s[0].text).toContain(title);
+  for (let i = 1; i < headings.length; i += 1) {
+    const prev = headings[i - 1];
+    const cur = headings[i];
+    expect(
+      cur.level - prev.level,
+      `标题层级跳级: ${prev.text}(h${prev.level}) → ${cur.text}(h${cur.level})`,
+    ).toBeLessThanOrEqual(1);
+  }
+  const maxH2 = Math.max(0, ...headings.filter((h) => h.level === 2).map((h) => h.size));
+  expect(h1s[0].size, `H1(${h1s[0].size}px) 小于 H2(${maxH2}px)`).toBeGreaterThanOrEqual(maxH2);
+}
+
 async function clickNav(page: Page, label: string) {
   await page
     .getByRole('navigation', { name: '主导航' })
@@ -74,6 +98,7 @@ test.describe('desktop renderer (mock electronAPI) accessibility', () => {
     await openDesktopRenderer(page);
     await expect(page.getByText('主机已就绪，可远程访问')).toBeVisible();
     await expect(page.getByRole('button', { name: '生成连接码' })).toBeVisible();
+    await expectHeadingOutline(page, '连接状态');
     await assertThemesClean(page, '连接状态页');
 
     await page.evaluate(() => {
@@ -110,6 +135,7 @@ test.describe('desktop renderer (mock electronAPI) accessibility', () => {
     await clickNav(page, '共享目录');
     await expect(page.getByText('团队文档', { exact: true })).toBeVisible();
     await expect(page.getByText('D:\\Shared\\Media', { exact: true })).toBeVisible();
+    await expectHeadingOutline(page, '共享目录');
     await assertThemesClean(page, '共享目录页');
   });
 
@@ -119,6 +145,7 @@ test.describe('desktop renderer (mock electronAPI) accessibility', () => {
     await clickNav(page, '已连接客户端');
     await expect(page.getByText('办公室电脑', { exact: true })).toBeVisible();
     await expect(page.getByText('离线设备', { exact: true })).toBeVisible();
+    await expectHeadingOutline(page, '已连接客户端');
     await assertThemesClean(page, '已连接客户端页');
 
     const clientsTab = page.getByRole('tab', { name: /客户端列表/ });
@@ -155,6 +182,7 @@ test.describe('desktop renderer (mock electronAPI) accessibility', () => {
     await clickNav(page, '消息中心');
     await expect(page.getByText('你好，请帮我确认文件。', { exact: true })).toBeVisible();
     await expect(page.getByText('季度报告.pdf', { exact: true })).toBeVisible();
+    await expectHeadingOutline(page, '办公室电脑');
     await assertThemesClean(page, '消息中心页');
 
     const input = page.getByPlaceholder('输入消息…');
@@ -173,6 +201,7 @@ test.describe('desktop renderer (mock electronAPI) accessibility', () => {
     await expect(page.getByText('共 3 条记录', { exact: true })).toBeVisible();
     // 过滤下拉里也有同名 option（不可见），只断言表格中的可见徽标
     await expect(page.locator('table').getByText('路径访问被阻止').first()).toBeVisible();
+    await expectHeadingOutline(page, '安全审计日志');
     await assertThemesClean(page, '安全审计页');
   });
 
@@ -186,6 +215,7 @@ test.describe('desktop renderer (mock electronAPI) accessibility', () => {
     for (const section of ['通用', '外观', '连接', '文件处理', '关于', '本地 Relay']) {
       await nav.getByRole('button', { name: section, exact: true }).click();
       await expect(page.getByRole('heading', { name: section, exact: true })).toBeVisible();
+      await expectHeadingOutline(page, section);
       await assertThemesClean(page, `设置-${section}`);
     }
 
