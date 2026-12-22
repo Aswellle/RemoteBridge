@@ -139,6 +139,194 @@ test.describe('messages — outbox 投递状态', () => {
   });
 });
 
+test.describe('messages — 移动端输入区', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test.beforeEach(async ({ page }) => {
+    // Next.js 开发态浮标停在左下角，小视口下会盖住底部左侧的附件按钮
+    await page.addInitScript(() => {
+      const style = document.createElement('style');
+      style.textContent = 'nextjs-portal { display: none !important; }';
+      document.addEventListener('DOMContentLoaded', () => document.head.appendChild(style));
+    });
+  });
+
+  test('输入区贴合安全区，软键盘弹出时消息页收缩到键盘上方', async ({ page }) => {
+    await page.addInitScript(() => {
+      // 模拟 iOS Safari 软键盘：只缩小 visualViewport，布局视口保持不变
+      const listeners = new Map<string, Set<() => void>>();
+      const state = { height: window.innerHeight, offsetTop: 0 };
+      const fake = {
+        get height() {
+          return state.height;
+        },
+        get width() {
+          return window.innerWidth;
+        },
+        get offsetTop() {
+          return state.offsetTop;
+        },
+        get offsetLeft() {
+          return 0;
+        },
+        get scale() {
+          return 1;
+        },
+        addEventListener(type: string, listener: () => void) {
+          const set = listeners.get(type) ?? new Set<() => void>();
+          set.add(listener);
+          listeners.set(type, set);
+        },
+        removeEventListener(type: string, listener: () => void) {
+          listeners.get(type)?.delete(listener);
+        },
+      };
+      Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => fake });
+      (window as unknown as { __setKeyboardInset: (inset: number) => void }).__setKeyboardInset = (inset) => {
+        state.height = window.innerHeight - inset;
+        for (const listener of listeners.get('resize') ?? []) listener();
+      };
+    });
+
+    await seedSession(page);
+    await mockRest(page);
+    await mockWs(page);
+    await openMobileConnected(page, '/dashboard/messages');
+
+    const input = page.getByLabel('消息输入');
+    const attach = page.getByRole('button', { name: '发送文件', exact: true });
+    const send = page.getByRole('button', { name: '发送', exact: true });
+    await expect(input).toBeVisible();
+    await expect(attach).toBeVisible();
+    await expect(send).toBeVisible();
+
+    // 输入区三个控件完整落在 390px 视口内，页面不产生横向滚动
+    for (const box of [await attach.boundingBox(), await input.boundingBox(), await send.boundingBox()]) {
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(844);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    // 底部输入栏预留 iOS home indicator 安全区（桌面模拟下 env() 为 0，仍保留 12px 基础留白）
+    const composerPaddingBottom = await page.evaluate(() => {
+      const form = document.querySelector('main form');
+      return form?.parentElement ? getComputedStyle(form.parentElement).paddingBottom : '';
+    });
+    expect(parseFloat(composerPaddingBottom)).toBeGreaterThanOrEqual(12);
+
+    const rootHeight = () =>
+      page.evaluate(() => {
+        const root = Array.from(document.querySelectorAll('main > div')).find((el) =>
+          el.textContent?.includes('消息中心'),
+        ) as HTMLElement | undefined;
+        return root ? root.style.height : null;
+      });
+
+    // 键盘弹出（可视高度减少 300px）：消息页收缩，输入栏上移后仍完整可见
+    await page.evaluate(() => {
+      (window as unknown as { __setKeyboardInset: (inset: number) => void }).__setKeyboardInset(300);
+    });
+    await expect.poll(rootHeight).toBe('calc(100% - 300px)');
+    await expect
+      .poll(async () => {
+        const box = await input.boundingBox();
+        return box ? Math.round(box.y + box.height) : Infinity;
+      })
+      .toBeLessThanOrEqual(844 - 300);
+
+    // 键盘收起后恢复原高度
+    await page.evaluate(() => {
+      (window as unknown as { __setKeyboardInset: (inset: number) => void }).__setKeyboardInset(0);
+    });
+    await expect.poll(rootHeight).toBe('');
+  });
+
+  test('移动端可通过附件入口选择文件并打开适配视口的发送确认框', async ({ page }) => {
+    await page.addInitScript(() => {
+      // 强制走隐藏 input 路径：File System Access 选择器无法由 Playwright 驱动
+      Object.defineProperty(window, 'showOpenFilePicker', { configurable: true, value: undefined });
+    });
+
+    await seedSession(page);
+    await mockRest(page);
+    const ws = await mockWs(page);
+    await openMobileConnected(page, '/dashboard/messages');
+    const socket = await ws.route;
+
+    const attach = page.getByRole('button', { name: '发送文件', exact: true });
+    await expect(attach).toBeVisible();
+    const chooserPromise = page.waitForEvent('filechooser');
+    await attach.click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles({ name: 'report.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+
+    const dialog = page.getByRole('dialog', { name: '发送文件' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText('report.txt', { exact: true })).toBeVisible();
+
+    // 开发态 StrictMode 会双调用 effect，同一协商请求可能发出两次带不同 requestId 的帧，
+    // 逐个按 requestId 回应，生产构建下的单次请求同样适用
+    const answered = new Set<string>();
+    const answerPending = async () => {
+      for (const frame of ws.sent) {
+        const requestId = frame.payload?.requestId;
+        if (typeof requestId !== 'string' || answered.has(`${frame.type}:${requestId}`)) continue;
+        answered.add(`${frame.type}:${requestId}`);
+        if (frame.type === 'CMD_LIST_UPLOAD_TARGETS') {
+          await socket.send(
+            JSON.stringify({
+              id: `upload-targets-${answered.size}`,
+              type: 'RESP_UPLOAD_TARGETS',
+              payload: {
+                requestId,
+                targets: [{ category: 'documents', path: 'D:\\Uploads\\documents' }],
+              },
+              timestamp: Date.now(),
+            }),
+          );
+        } else if (frame.type === 'CMD_UPLOAD_PRECHECK') {
+          await socket.send(
+            JSON.stringify({
+              id: `upload-precheck-${answered.size}`,
+              type: 'RESP_UPLOAD_PRECHECK',
+              payload: { requestId, fileName: 'report.txt', exists: false },
+              timestamp: Date.now(),
+            }),
+          );
+        }
+      }
+    };
+    await expect
+      .poll(
+        async () => {
+          await answerPending();
+          return dialog.getByText('无冲突', { exact: true }).isVisible();
+        },
+        { timeout: 10_000 },
+      )
+      .toBe(true);
+
+    const startButton = dialog.getByRole('button', { name: '发送 1 个', exact: true });
+    await expect(startButton).toBeEnabled();
+
+    // 确认框在移动端视口内完整可见，不超出上下左右边界
+    const box = await dialog.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.y).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(844);
+
+    // Escape 关闭确认框，不产生上传请求帧
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(page.getByLabel('消息输入')).toBeVisible();
+    expect(ws.sent.some((f) => f.type === 'UPLOAD_START')).toBe(false);
+  });
+});
+
 test.describe('settings — 下载暂存面板', () => {
   test('shows the staging section with a disabled clear button when nothing is staged', async ({ page }) => {
     await seedSession(page);
