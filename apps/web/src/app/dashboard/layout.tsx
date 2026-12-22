@@ -10,6 +10,7 @@ import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { initTheme } from '@/lib/theme';
 import { ResumeUploadsPrompt } from '@/components/ResumeUploadsPrompt';
+import { useDialogA11y } from '@/components/ui/Dialog';
 
 const NAV_ITEMS = [
   { href: '/dashboard', label: '概览', icon: LayoutDashboard, exact: true },
@@ -202,62 +203,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const drawerRef = useRef<HTMLElement | null>(null);
 
   // 移动端抽屉的键盘可达性：打开时移焦进抽屉、Tab/Shift+Tab 在抽屉内循环、
-  // Escape 关闭、关闭后把焦点返还给汉堡按钮。焦点元素每次按键时重新查询，
-  // 以覆盖动态出现/消失或禁用的控件。
-  useEffect(() => {
-    if (!sidebarOpen) return;
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    drawerRef.current?.focus();
-
-    const getFocusableElements = () =>
-      Array.from(
-        drawerRef.current?.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-        ) ?? [],
-      ).filter((el) => !el.hasAttribute('disabled') && el.offsetParent !== null);
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        setSidebarOpen(false);
-        return;
-      }
-      if (event.key !== 'Tab') return;
-
-      const items = getFocusableElements();
-      if (items.length === 0) {
-        event.preventDefault();
-        return;
-      }
-      const first = items[0];
-      const last = items[items.length - 1];
-      const active = document.activeElement as HTMLElement | null;
-      const activeIsItem =
-        active !== null &&
-        active !== drawerRef.current &&
-        !!drawerRef.current?.contains(active);
-
-      if (!activeIsItem) {
-        // 焦点还在抽屉容器上或意外落到背景：Tab 进首项，Shift+Tab 进末项
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
-        return;
-      }
-      if (event.shiftKey && active === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && active === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      (previouslyFocused ?? hamburgerRef.current)?.focus?.();
-    };
-  }, [sidebarOpen]);
+  // Escape 关闭、关闭后把焦点返还给汉堡按钮。
+  useDialogA11y({
+    open: sidebarOpen,
+    containerRef: drawerRef,
+    onClose: () => setSidebarOpen(false),
+    returnFocusRef: hamburgerRef,
+    focusContainer: true,
+  });
 
   // 抽屉打开时窗口放大到桌面断点：抽屉被 CSS 隐藏但状态仍在，
   // 必须关闭它，否则主内容区会因为 inert 持续不可交互

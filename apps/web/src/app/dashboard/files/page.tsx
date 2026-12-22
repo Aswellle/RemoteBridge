@@ -10,6 +10,7 @@ import FileList from '@/components/FileList';
 import FileShortcuts from '@/components/FileShortcuts';
 import Breadcrumb from '@/components/Breadcrumb';
 import NotConnected from '@/components/ui/NotConnected';
+import { useDialogA11y } from '@/components/ui/Dialog';
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { buildTransferRows, isActiveTransfer } from '@/lib/transfer-view';
@@ -43,58 +44,13 @@ export default function FilesPage() {
   const closeTransferSheet = useCallback(() => setTransferOpen(false), []);
 
   // 面板打开时焦点移入面板、Tab/Shift+Tab 在面板内循环、Escape 关闭并归还焦点
-  useEffect(() => {
-    if (!transferOpen) return;
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    const triggerButton = transferTriggerRef.current;
-    transferSheetRef.current?.focus();
-
-    const getFocusableElements = () =>
-      Array.from(
-        transferSheetRef.current?.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-        ) ?? [],
-      ).filter((el) => !el.hasAttribute('disabled') && el.offsetParent !== null);
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        setTransferOpen(false);
-        return;
-      }
-      if (event.key !== 'Tab') return;
-      const items = getFocusableElements();
-      if (items.length === 0) {
-        event.preventDefault();
-        return;
-      }
-      const first = items[0];
-      const last = items[items.length - 1];
-      const active = document.activeElement as HTMLElement | null;
-      const activeIsItem =
-        active !== null &&
-        active !== transferSheetRef.current &&
-        !!transferSheetRef.current?.contains(active);
-      if (!activeIsItem) {
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
-        return;
-      }
-      if (event.shiftKey && active === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && active === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      (previouslyFocused ?? triggerButton)?.focus?.();
-    };
-  }, [transferOpen]);
+  useDialogA11y({
+    open: transferOpen,
+    containerRef: transferSheetRef,
+    onClose: closeTransferSheet,
+    returnFocusRef: transferTriggerRef,
+    focusContainer: true,
+  });
 
   // 面板打开时窗口放大到桌面断点：桌面已有固定传输侧栏，关闭面板并解除主内容 inert
   useEffect(() => {
