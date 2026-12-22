@@ -349,6 +349,54 @@ test.describe('accessibility smoke', () => {
     }
     expect(reached, 'Tab 键无法到达任何输入框').toBe(true);
   });
+
+  test('prefers-reduced-motion 下不播放位移/缩放动画', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => {
+      const samples: Array<{ transform: string }> = [];
+      (window as unknown as { __motionSamples: typeof samples }).__motionSamples = samples;
+      const t0 = performance.now();
+      const timer = setInterval(() => {
+        const card = document.querySelector('.bg-card.rounded-2xl');
+        if (card) samples.push({ transform: getComputedStyle(card).transform });
+        if (performance.now() - t0 > 1500) clearInterval(timer);
+      }, 25);
+    });
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+
+    // 连接页右侧卡片原本从 scale(0.97) / translateY(24px) 入场；
+    // 减少动效时应直接落到终态（透明淡入可以保留）
+    const samples = await page.evaluate(
+      () => (window as unknown as { __motionSamples: Array<{ transform: string }> }).__motionSamples,
+    );
+    expect(samples.length).toBeGreaterThan(0);
+    // 水合前的服务端样式与动画首帧可能仍是初始矩阵（scale 0.97 / y 24），
+    // 但减少动效时不允许出现任何补间中间帧：非终态矩阵至多一种
+    const staticTransforms = ['none', 'matrix(1, 0, 0, 1, 0, 0)'];
+    const nonStatic = [...new Set(samples.map((s) => s.transform).filter((t) => !staticTransforms.includes(t)))];
+    expect(nonStatic.length, `减少动效时卡片出现缩放/位移动画中间帧: ${nonStatic.join(' | ')}`).toBeLessThanOrEqual(1);
+
+    // CSS 动画与过渡同样被压到即时完成
+    const durations = await page.evaluate(() => {
+      const spinner = document.createElement('div');
+      spinner.className = 'animate-spin';
+      const fade = document.createElement('div');
+      fade.className = 'transition-colors duration-300';
+      document.body.append(spinner, fade);
+      const result = {
+        animation: getComputedStyle(spinner).animationDuration,
+        transition: getComputedStyle(fade).transitionDuration,
+      };
+      spinner.remove();
+      fade.remove();
+      return result;
+    });
+    // 计算值可能序列化为 "1e-05s" 或 "0.01ms"，按秒数比较
+    const seconds = (v: string) => (v.endsWith('ms') ? parseFloat(v) / 1000 : parseFloat(v));
+    expect(seconds(durations.animation)).toBeLessThanOrEqual(0.001);
+    expect(seconds(durations.transition)).toBeLessThanOrEqual(0.001);
+  });
 });
 
 test.describe('authenticated pages accessibility', () => {
