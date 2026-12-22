@@ -190,7 +190,7 @@
     --destructive: 0 70% 45%;
     --destructive-foreground: 0 0% 100%;
     /* 破坏性文字色：10% 红底上 5.54:1，纯白底 6.52:1 */
-    --danger-text: 0 70% 42%;
+    --danger-text: 0 70% 39%;
     --success: 142 62% 28%;
     --success-foreground: 0 0% 100%;
     --warning: 32 90% 30%;

@@ -156,7 +156,7 @@
     /* 语义色与 Desktop 对齐；浅底上 success/warning 加深到在 surface-subtle 也达 AA */
     --destructive: 0 70% 45%;
     --destructive-foreground: 0 0% 100%;
-    --danger-text: 0 70% 42%;
+    --danger-text: 0 70% 39%;
     --success: 142 62% 28%;
     --success-foreground: 0 0% 100%;
     --warning: 32 90% 30%;
