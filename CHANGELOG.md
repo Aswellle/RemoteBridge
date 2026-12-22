@@ -351,6 +351,15 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   预览「新标签页打开」按钮的 `aria-label` 与可见文字对齐；浅色 `--danger-text`
   调整为 39% 以覆盖淡红表面，Sonner `richColors` 浅色四类提示覆盖文字色变量以满足
   WCAG AA。
+- **桌面端 Renderer 无障碍与键盘覆盖**：新增 `e2e/desktop-renderer-a11y.spec.ts`，在
+  真实 Chromium 中加载构建后的 desktop renderer 并注入 mock `electronAPI`（验证的是
+  renderer DOM/CSS/键盘行为，不替代真实主进程 IPC 联调），对连接状态、共享目录、
+  已连接客户端与活动日志、吊销确认框、消息中心、安全审计、设置各分组、首次启动引导
+  和更新横幅做深/浅双主题 axe 扫描，并覆盖主导航 Tab 顺序、视图标签方向键切换、
+  确认框初始焦点与 Escape 归还焦点、消息 Enter 发送及开关键盘操作。同步修复扫描发现
+  的问题：Tailwind `dark:` 变体选择器改为以 `html` 为锚点，浅色主题不再误用暗色文字；
+  桌面消息气泡内的「文件传输」与时间戳改用实色前景。CI 的 `test-e2e` 运行前构建
+  desktop renderer，主题切换扫描等待颜色过渡结束后再执行以保证结果稳定。
 
 ## [3.0.0] - 2026-12-02
 
