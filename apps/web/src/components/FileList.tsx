@@ -143,7 +143,8 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
   }
 
   return (
-    <div className="[&>*+*]:border-t [&>*+*]:border-border" role="list">
+    <div className="[&>*+*]:border-t [&>*+*]:border-border">
+
       {/* 搜索 / 类型筛选 / 排序 */}
       <div className="flex flex-col sm:flex-row gap-3 px-4 md:px-6 py-3 bg-card/60">
         <div className="relative flex-1 min-w-0">
@@ -228,8 +229,11 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
         </div>
       ) : (
         <>
-          {/* Desktop header: hidden on mobile */}
-          <div className="hidden md:grid grid-cols-12 gap-4 px-6 py-3 text-sm font-medium text-muted-foreground bg-card/80">
+          {/* Desktop header: hidden on mobile（纯视觉列头，列表项自身带有完整文本） */}
+          <div
+            aria-hidden="true"
+            className="hidden md:grid grid-cols-12 gap-4 px-6 py-3 text-sm font-medium text-muted-foreground bg-card/80"
+          >
             <div className={isRootView ? 'col-span-5' : 'col-span-6'}>名称</div>
             {isRootView && <div className="col-span-2">权限</div>}
             <div className="col-span-2 text-right">大小</div>
@@ -237,19 +241,22 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
             <div className="col-span-2 text-right">修改时间</div>
           </div>
 
-          {/* 文件列表（当前页） */}
-          {paged.items.map((entry) => (
-            <FileRow
-              key={entry.path}
-              entry={entry}
-              onDirClick={onDirClick}
-              onFileClick={onFileClick}
-              isRootView={isRootView}
-              selected={selectedPaths.has(entry.path)}
-              selectionDisabled={!selectedPaths.has(entry.path) && selectedPaths.size >= MAX_BULK_DOWNLOAD}
-              onToggleSelected={toggleOne}
-            />
-          ))}
+          {/* 文件列表（当前页）：列表语义只包含文件/目录条目 */}
+          <ul className="m-0 list-none p-0 [&>li+li]:border-t [&>li+li]:border-border">
+            {paged.items.map((entry) => (
+              <li key={entry.path}>
+                <FileRow
+                  entry={entry}
+                  onDirClick={onDirClick}
+                  onFileClick={onFileClick}
+                  isRootView={isRootView}
+                  selected={selectedPaths.has(entry.path)}
+                  selectionDisabled={!selectedPaths.has(entry.path) && selectedPaths.size >= MAX_BULK_DOWNLOAD}
+                  onToggleSelected={toggleOne}
+                />
+              </li>
+            ))}
+          </ul>
 
           {paged.totalPages > 1 && (
             <div className="flex items-center justify-between px-4 md:px-6 py-3 text-sm text-muted-foreground">
