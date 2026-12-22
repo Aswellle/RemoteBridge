@@ -93,6 +93,20 @@ async function clickNav(page: Page, label: string) {
 }
 
 test.describe('desktop renderer (mock electronAPI) accessibility', () => {
+  test('主内容区唯一且跳到主要内容链接可用', async ({ page }) => {
+    await openDesktopRenderer(page);
+    await expect(page.locator('main')).toHaveCount(1);
+    await page.evaluate(() => {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    });
+    await page.keyboard.press('Tab');
+    const skip = page.getByRole('link', { name: '跳到主要内容' });
+    await expect(skip).toBeFocused();
+    await expect(skip).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('main#main-content')).toBeFocused();
+  });
+
   test('连接状态页：双主题 axe 与键盘主导航', async ({ page }) => {
     test.slow();
     await openDesktopRenderer(page);
@@ -182,6 +196,7 @@ test.describe('desktop renderer (mock electronAPI) accessibility', () => {
     await clickNav(page, '消息中心');
     await expect(page.getByText('你好，请帮我确认文件。', { exact: true })).toBeVisible();
     await expect(page.getByText('季度报告.pdf', { exact: true })).toBeVisible();
+    await expect(page.locator('main')).toHaveCount(1);
     await expectHeadingOutline(page, '办公室电脑');
     await assertThemesClean(page, '消息中心页');
 
@@ -215,6 +230,7 @@ test.describe('desktop renderer (mock electronAPI) accessibility', () => {
     for (const section of ['通用', '外观', '连接', '文件处理', '关于', '本地 Relay']) {
       await nav.getByRole('button', { name: section, exact: true }).click();
       await expect(page.getByRole('heading', { name: section, exact: true })).toBeVisible();
+      await expect(page.locator('main')).toHaveCount(1);
       await expectHeadingOutline(page, section);
       await assertThemesClean(page, `设置-${section}`);
     }
