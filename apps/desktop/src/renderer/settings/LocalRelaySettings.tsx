@@ -124,7 +124,8 @@ export function LocalRelaySettings({
           <SettingRow
             title="随应用启动"
             description="打开应用时自动启动本地 Relay"
-            control={<Switch checked={autoStart} onChange={onAutoStart} disabled={!available} />}
+            disabled={!available}
+            control={<Switch checked={autoStart} onChange={onAutoStart} />}
           />
         </div>
       </Section>
