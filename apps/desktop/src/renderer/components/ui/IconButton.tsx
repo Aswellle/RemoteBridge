@@ -28,7 +28,7 @@ const tones: Record<IconButtonTone, string> = {
     'hover:bg-surface-hover hover:text-foreground',
   danger:
     'bg-surface-subtle text-secondary-foreground ' +
-    'hover:bg-surface-danger/15 hover:text-destructive',
+    'hover:bg-surface-danger/15 hover:text-danger-text',
 };
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
