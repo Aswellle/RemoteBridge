@@ -273,6 +273,19 @@ describe('HomePage 最近使用的主机', () => {
     });
   }
 
+  it('初始加载不自动聚焦连接码输入框，避免移动端主动弹出软键盘', async () => {
+    const container = await renderPage();
+    const input = container.querySelector<HTMLInputElement>('#pin-input')!;
+    expect(input.hasAttribute('autofocus')).toBe(false);
+    expect(document.activeElement).not.toBe(input);
+
+    // 用户主动点击输入框仍可聚焦
+    await act(async () => {
+      input.focus();
+    });
+    expect(document.activeElement).toBe(input);
+  });
+
   it('连接码在输入时即规范化：过滤空格、连字符、非 ASCII 字符，转大写并截断到 8 位', async () => {
     const container = await renderPage();
     const input = container.querySelector<HTMLInputElement>('#pin-input')!;
