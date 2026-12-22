@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mockRest, mockWs, openConnected, openMobileConnected, seedSession, waitForFrame } from './support';
 
 /**
@@ -283,5 +283,180 @@ test.describe('navigation — 移动端抽屉', () => {
     await expect
       .poll(() => page.evaluate(() => document.querySelector('main')?.hasAttribute('inert') ?? false))
       .toBe(false);
+  });
+});
+
+test.describe('files — 移动端传输面板', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  const FILE_ENTRIES = [
+    {
+      name: 'docs',
+      path: '/docs',
+      type: 'dir',
+      size: 0,
+      modifiedAt: 1_700_000_000,
+      extension: '',
+      isPreviewable: false,
+      permission: 'readonly',
+    },
+    ...Array.from({ length: 12 }, (_, i) => ({
+      name: `report-${String(i + 1).padStart(2, '0')}.pdf`,
+      path: `/report-${String(i + 1).padStart(2, '0')}.pdf`,
+      type: 'file',
+      size: 1024 * (i + 1),
+      modifiedAt: 1_700_000_000 + i,
+      extension: 'pdf',
+      isPreviewable: true,
+      permission: 'download',
+    })),
+  ];
+
+  /** 打开文件页并返回白名单根目录列表，等待文件行渲染 */
+  async function openFilesPage(page: Page, mobile: boolean) {
+    await seedSession(page);
+    await mockRest(page);
+    const ws = await mockWs(page);
+    if (mobile) {
+      await openMobileConnected(page, '/dashboard/files');
+    } else {
+      await openConnected(page, '/dashboard/files');
+    }
+    const frame = await waitForFrame(ws.sent, 'CMD_LIST_ALLOWED');
+    const socket = await ws.route;
+    await socket.send(
+      JSON.stringify({
+        id: 'dir-list-1',
+        type: 'RESP_DIR_LIST',
+        payload: {
+          requestId: frame.payload?.requestId,
+          path: null,
+          entries: FILE_ENTRIES,
+          parentPath: null,
+        },
+        timestamp: Date.now(),
+      }),
+    );
+    await expect(page.getByText('report-01.pdf', { exact: true })).toBeVisible({ timeout: 10_000 });
+  }
+
+  function transferTrigger(page: Page) {
+    return page.locator('button[aria-controls="mobile-transfer-sheet"]');
+  }
+
+  test('390px 宽度下文件列表占据首屏且传输面板默认收起', async ({ page }) => {
+    await openFilesPage(page, true);
+
+    const trigger = transferTrigger(page);
+    await expect(trigger).toBeVisible();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger).toContainText('传输中心');
+
+    const dialog = page.getByRole('dialog', { name: '传输中心' });
+    await expect(dialog).toBeHidden();
+
+    // 首屏直接显示文件列表与首批文件行，而不是被固定 420px 的传输面板挤到下方
+    const list = page.locator('ul').first();
+    await expect(list).toBeVisible();
+    const listBox = await list.boundingBox();
+    const firstRowBox = await page.getByText('report-01.pdf', { exact: true }).boundingBox();
+    const barBox = await trigger.boundingBox();
+    expect(listBox).not.toBeNull();
+    expect(firstRowBox).not.toBeNull();
+    expect(barBox).not.toBeNull();
+    expect(listBox!.y).toBeLessThan(844 * 0.6);
+    // 第一条文件行完整位于底部摘要条上方
+    expect(firstRowBox!.y + firstRowBox!.height).toBeLessThanOrEqual(barBox!.y + 1);
+  });
+
+  test('360px 短屏下首屏仍保留文件浏览空间', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await openFilesPage(page, true);
+
+    const trigger = transferTrigger(page);
+    await expect(trigger).toBeVisible();
+    await expect(page.getByText('report-01.pdf', { exact: true })).toBeVisible();
+    await expect(page.getByText('report-02.pdf', { exact: true })).toBeVisible();
+
+    const firstRowBox = await page.getByText('report-01.pdf', { exact: true }).boundingBox();
+    const secondRowBox = await page.getByText('report-02.pdf', { exact: true }).boundingBox();
+    const barBox = await trigger.boundingBox();
+    expect(firstRowBox).not.toBeNull();
+    expect(secondRowBox).not.toBeNull();
+    expect(barBox).not.toBeNull();
+    expect(secondRowBox!.y + secondRowBox!.height).toBeLessThanOrEqual(barBox!.y + 1);
+  });
+
+  test('传输面板打开后焦点圈闭、可关闭并保留面板状态', async ({ page }) => {
+    await openFilesPage(page, true);
+
+    const trigger = transferTrigger(page);
+    await trigger.click();
+
+    const dialog = page.getByRole('dialog', { name: '传输中心' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toBeFocused();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+    // 背景文件区域 inert，强制聚焦背景会被拦截
+    await expect
+      .poll(() =>
+        page.evaluate(() => !!document.querySelector('input[aria-label="搜索当前目录"]')?.closest('[inert]')),
+      )
+      .toBe(true);
+    const backgroundFocusBlocked = await page.evaluate(() => {
+      const background = document.querySelector('input[aria-label="搜索当前目录"]') as HTMLElement | null;
+      if (!background) return true;
+      background.focus();
+      const dialogEl = document.getElementById('mobile-transfer-sheet');
+      return !!dialogEl && !!document.activeElement && dialogEl.contains(document.activeElement);
+    });
+    expect(backgroundFocusBlocked).toBe(true);
+
+    const closeButton = dialog.getByRole('button', { name: '关闭传输中心' });
+    await expect(closeButton).toBeVisible();
+
+    // 焦点在面板容器按 Shift+Tab 进入末项，末项 Tab 回到首项（关闭按钮）
+    await page.keyboard.press('Shift+Tab');
+    const focusInsideDialog = await page.evaluate(() => {
+      const dialogEl = document.getElementById('mobile-transfer-sheet');
+      return !!dialogEl && !!document.activeElement && dialogEl.contains(document.activeElement);
+    });
+    expect(focusInsideDialog).toBe(true);
+    await page.keyboard.press('Tab');
+    await expect(closeButton).toBeFocused();
+
+    // 切换面板内标签后关闭再打开，状态仍然保留（面板常驻挂载）
+    const historyTab = dialog.getByRole('button', { name: /^历史/ });
+    await historyTab.click();
+    await expect(historyTab).toHaveAttribute('aria-pressed', 'true');
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect
+      .poll(() =>
+        page.evaluate(() => !!document.querySelector('input[aria-label="搜索当前目录"]')?.closest('[inert]')),
+      )
+      .toBe(false);
+
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /^历史/ })).toHaveAttribute('aria-pressed', 'true');
+
+    // 关闭按钮同样关闭并把焦点归还摘要条
+    await dialog.getByRole('button', { name: '关闭传输中心' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+  });
+
+  test('桌面断点保留右侧传输中心并隐藏移动摘要条', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openFilesPage(page, false);
+
+    await expect(transferTrigger(page)).toBeHidden();
+    await expect(page.getByRole('heading', { name: '传输中心' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: '传输中心' })).toBeHidden();
   });
 });
