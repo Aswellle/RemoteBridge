@@ -285,14 +285,24 @@ Recent fixes covered by tests: PIN atomic consumption (`pin-race.test.ts`), CORS
 
 ### Browser tests (Playwright + axe-core)
 
-`pnpm test:e2e` runs three specs in real Chromium against a `next dev` started by
-Playwright's `webServer` (no backend needed):
+`pnpm test:e2e` runs five specs in real Chromium against a `next dev` started by
+Playwright's `webServer` (no backend needed; the desktop renderer spec serves its
+built assets from a virtual origin instead):
 
 - `e2e/a11y-smoke.spec.ts` — axe-core `wcag2a`/`wcag2aa` violations at
   critical/serious impact on the connect, dashboard and privacy pages, Tab-only
   reachability of the connect page, and dark/light screenshot baselines
-  (`e2e/a11y-smoke.spec.ts-snapshots/`, platform-suffixed). This is the only place
-  colour contrast is verified — happy-dom cannot compute rendered pixels.
+  (`e2e/a11y-smoke.spec.ts-snapshots/`, platform-suffixed). Along with
+  `desktop-renderer-a11y.spec.ts` these are the only places colour contrast is
+  verified — happy-dom cannot compute rendered pixels.
+- `e2e/desktop-renderer-a11y.spec.ts` — loads the built
+  `apps/desktop/dist/renderer` (run `pnpm --filter @remotebridge/desktop build`
+  first) in real Chromium with a mocked `window.electronAPI` (fixture in
+  `e2e/desktop-renderer-fixture.ts`). Covers both themes' axe scans and keyboard
+  flows for host status, shared directories, clients/activity logs, the revoke
+  confirm dialog, messages, security logs, settings sections, first-launch guide
+  and update banner. IPC is mocked, so this does not replace real main-process
+  integration checks.
 - `e2e/dashboard-flows.spec.ts` — message outbox delivery states
   (待发送→已保存→已送达), inbound `MSG_DELIVERED` acknowledgement, scroll
   stickiness when the user scrolled up, the download-staging settings panel, and
@@ -306,6 +316,8 @@ Playwright's `webServer` (no backend needed):
   height — the modal is only `max-h`-constrained, so a percentage-height
   (`h-full`) descendant resolves to the content height and windowing silently
   renders the whole file.
+- `e2e/file-list-perf.spec.ts` — large-directory rendering/paging timing guard
+  (50/200/1000/5000 entries) and pagination keyboard focus retention.
 
 The flow specs stub the relay entirely with `page.route` + `page.routeWebSocket`
 (shared helpers in `e2e/support.ts`), so they drive state transitions
@@ -316,10 +328,11 @@ browser still fails them. Real relay+host chains are covered by `scripts/`.
 Chromium cannot be downloaded, set `E2E_CHANNEL=chrome` to run on system Chrome
 (baselines still assume the bundled build).
 
-CI runs these specs in the `test-e2e` job with `--grep-invert @visual-baseline`:
-the screenshot baselines are platform-suffixed and only the win32 set is
-committed, so Linux has nothing to compare against and that one case is excluded
-by tag. Everything else (interaction flows, axe) runs on every push.
+CI runs these specs in the `test-e2e` job after building shared and desktop
+renderer with `--grep-invert @visual-baseline`: the screenshot baselines are
+platform-suffixed and only the win32 set is committed, so Linux has nothing to
+compare against and that one case is excluded by tag. Everything else
+(interaction flows, axe) runs on every push.
 
 ### Backpressure soak (opt-in)
 
