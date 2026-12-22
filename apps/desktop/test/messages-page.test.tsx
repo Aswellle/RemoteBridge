@@ -54,7 +54,7 @@ interface ScrollState {
   top: number;
 }
 
-describe('MessagesPage 滚动跟随', () => {
+describe('MessagesPage', () => {
   let handlers: NewMessageHandler[] = [];
   let mockClients: MockClient[] = [];
   let mockHistory: Array<Record<string, unknown>> = [];
@@ -158,6 +158,33 @@ describe('MessagesPage 滚动跟随', () => {
 
   function findJumpButton(container: HTMLElement): HTMLButtonElement | null {
     return container.querySelector<HTMLButtonElement>('button[type="button"]');
+  }
+
+  async function setDraft(container: HTMLElement, text: string): Promise<void> {
+    const input = container.querySelector<HTMLInputElement>('form input');
+    if (!input) throw new Error('未找到消息输入框');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
+  async function submitDraft(container: HTMLElement): Promise<void> {
+    const form = container.querySelector('form');
+    if (!form) throw new Error('未找到消息表单');
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await settle();
+  }
+
+  function findRetryButton(container: HTMLElement): HTMLButtonElement | null {
+    return (
+      Array.from(container.querySelectorAll('button')).find(
+        (button) => button.textContent?.trim() === '重试',
+      ) as HTMLButtonElement | undefined ?? null
+    );
   }
 
   it('用户停在底部时，新消息自动跟随到底部', async () => {
@@ -271,5 +298,72 @@ describe('MessagesPage 滚动跟随', () => {
     mockClients = [{ ...CLIENTS[0], online: false }];
     const container = await renderPage();
     expect(container.textContent).toContain('暂无已连接客户端');
+  });
+
+  // ===== 发送状态 =====
+
+  it('发送成功后插入消息并清空草稿', async () => {
+    const container = await renderPage();
+    await setDraft(container, '主机发出的消息');
+    await submitDraft(container);
+
+    expect(sendMessage).toHaveBeenCalledWith('client-a', '主机发出的消息');
+    expect(container.querySelector('[role="log"]')?.textContent).toContain('主机发出的消息');
+    expect(container.querySelector<HTMLInputElement>('form input')?.value).toBe('');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('业务失败时保留草稿并显示错误，不插入本地消息', async () => {
+    sendMessage.mockResolvedValueOnce({ success: false, error: '未连接到 Relay 服务器' });
+    const container = await renderPage();
+    await setDraft(container, '发送失败的消息草稿');
+    await submitDraft(container);
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('未连接到 Relay 服务器');
+    expect(container.querySelector<HTMLInputElement>('form input')?.value).toBe('发送失败的消息草稿');
+    expect(container.querySelector('[role="log"]')?.textContent).not.toContain('发送失败的消息草稿');
+    expect(findRetryButton(container)).not.toBeNull();
+  });
+
+  it('Promise reject 时保留草稿并显示错误', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      sendMessage.mockRejectedValueOnce(new Error('ipc failed'));
+      const container = await renderPage();
+      await setDraft(container, '被拒绝的消息');
+      await submitDraft(container);
+
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('发送失败，请检查连接后重试');
+      expect(container.querySelector<HTMLInputElement>('form input')?.value).toBe('被拒绝的消息');
+      expect(container.querySelector('[role="log"]')?.textContent).not.toContain('被拒绝的消息');
+      expect(findRetryButton(container)).not.toBeNull();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('重试成功后只插入一条消息并清空错误与草稿', async () => {
+    sendMessage
+      .mockResolvedValueOnce({ success: false, error: '未连接到 Relay 服务器' })
+      .mockResolvedValueOnce({ success: true });
+    const container = await renderPage();
+    await setDraft(container, '重试发出的消息');
+    await submitDraft(container);
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+
+    const retry = findRetryButton(container);
+    expect(retry).not.toBeNull();
+    await act(async () => {
+      retry!.click();
+    });
+    await settle();
+
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(sendMessage).toHaveBeenNthCalledWith(1, 'client-a', '重试发出的消息');
+    expect(sendMessage).toHaveBeenNthCalledWith(2, 'client-a', '重试发出的消息');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector<HTMLInputElement>('form input')?.value).toBe('');
+    const logText = container.querySelector('[role="log"]')?.textContent ?? '';
+    expect(logText.split('重试发出的消息').length - 1).toBe(1);
   });
 });
