@@ -1,0 +1,275 @@
+// @vitest-environment happy-dom
+/**
+ * 消息中心页面（Desktop renderer）滚动跟随行为测试。
+ *
+ * 覆盖 RB-UX-001 验收判据：
+ * - 用户停在底部时，新消息自动跟随；
+ * - 用户上滚翻阅历史时，新消息不改变滚动位置，并累计「有新消息」提示；
+ * - 点击「跳到最新」回到底部、清空提示并恢复跟随；
+ * - 手动滚回底部同样清空提示；
+ * - 切换会话时回到跟随状态并清空提示。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import MessagesPage from '../src/renderer/pages/Messages';
+
+type NewMessageHandler = (data: Record<string, unknown>) => void;
+
+interface MockClient {
+  clientId: string;
+  sessionId: string | null;
+  label: string | null;
+  lastSeenAt: number;
+  online: boolean;
+  isTrusted: boolean;
+}
+
+const CLIENTS: MockClient[] = [
+  { clientId: 'client-a', sessionId: 'client-a', label: '设备 A', lastSeenAt: 1, online: true, isTrusted: true },
+  { clientId: 'client-b', sessionId: 'client-b', label: '设备 B', lastSeenAt: 1, online: true, isTrusted: true },
+];
+
+/** 构造一行与 messages:get-history 返回结构一致的记录 */
+function historyRow(overrides: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: 'row',
+    session_id: 'client-a',
+    direction: 'client_to_host',
+    content: '历史消息',
+    type: 'text',
+    created_at: 1700000000,
+    sender_id: 'client-a',
+    sender_label: '设备 A',
+    ...overrides,
+  };
+}
+
+/** 模拟可滚动容器：scrollHeight 1000、clientHeight 400，底部 scrollTop 为 600 */
+const SCROLL_HEIGHT = 1000;
+const CLIENT_HEIGHT = 400;
+const BOTTOM_TOP = SCROLL_HEIGHT - CLIENT_HEIGHT;
+
+interface ScrollState {
+  top: number;
+}
+
+describe('MessagesPage 滚动跟随', () => {
+  let handlers: NewMessageHandler[] = [];
+  let mockClients: MockClient[] = [];
+  let mockHistory: Array<Record<string, unknown>> = [];
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+  let sendMessage: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    handlers = [];
+    mockClients = CLIENTS.map((c) => ({ ...c }));
+    mockHistory = [
+      historyRow({ id: 'h2', content: '第二条', created_at: 1700000002 }),
+      historyRow({ id: 'h1', content: '第一条', created_at: 1700000001 }),
+    ];
+    sendMessage = vi.fn().mockResolvedValue({ success: true });
+
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      listClients: vi.fn().mockImplementation(async () => mockClients),
+      getMessageHistory: vi.fn().mockImplementation(async () => mockHistory),
+      sendMessage,
+      onNewMessage: (callback: NewMessageHandler) => {
+        handlers.push(callback);
+        return () => {
+          handlers = handlers.filter((h) => h !== callback);
+        };
+      },
+      removeAllListeners: (channel: string) => {
+        if (channel === 'event:new-message') handlers = [];
+      },
+    };
+  });
+
+  afterEach(async () => {
+    if (root) {
+      await act(async () => {
+        root!.unmount();
+      });
+      root = null;
+    }
+    host?.remove();
+    host = null;
+    document.body.innerHTML = '';
+  });
+
+  async function settle(): Promise<void> {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  async function renderPage(): Promise<HTMLDivElement> {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<MessagesPage />);
+    });
+    await settle();
+    return host;
+  }
+
+  function makeScrollable(container: HTMLElement): { log: HTMLElement; state: ScrollState } {
+    const log = container.querySelector<HTMLElement>('[role="log"]');
+    if (!log) throw new Error('未找到消息列表容器');
+    const state: ScrollState = { top: 0 };
+    Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => SCROLL_HEIGHT });
+    Object.defineProperty(log, 'clientHeight', { configurable: true, get: () => CLIENT_HEIGHT });
+    Object.defineProperty(log, 'scrollTop', {
+      configurable: true,
+      get: () => state.top,
+      set: (value: number) => {
+        state.top = value;
+      },
+    });
+    return { log, state };
+  }
+
+  /** 模拟用户滚动到指定位置并触发 scroll 事件 */
+  async function userScroll(log: HTMLElement, state: ScrollState, top: number): Promise<void> {
+    state.top = top;
+    await act(async () => {
+      log.dispatchEvent(new Event('scroll'));
+    });
+  }
+
+  async function emitNewMessage(overrides: Record<string, unknown> = {}): Promise<void> {
+    const data = {
+      id: 'incoming-1',
+      content: '新到达的消息',
+      sessionId: 'client-a',
+      senderId: 'client-a',
+      senderLabel: '设备 A',
+      type: 'text',
+      timestamp: Date.now(),
+      ...overrides,
+    };
+    await act(async () => {
+      for (const handler of [...handlers]) handler(data);
+    });
+  }
+
+  function findJumpButton(container: HTMLElement): HTMLButtonElement | null {
+    return container.querySelector<HTMLButtonElement>('button[type="button"]');
+  }
+
+  it('用户停在底部时，新消息自动跟随到底部', async () => {
+    const container = await renderPage();
+    expect(container.textContent).toContain('第一条');
+    expect(container.textContent).toContain('第二条');
+
+    const { log, state } = makeScrollable(container);
+    await userScroll(log, state, BOTTOM_TOP);
+
+    await emitNewMessage({ id: 'incoming-1', content: '新到达的消息' });
+
+    expect(container.textContent).toContain('新到达的消息');
+    // scrollToBottom 直接写入 scrollTop = scrollHeight
+    expect(state.top).toBe(SCROLL_HEIGHT);
+    expect(findJumpButton(container)).toBeNull();
+  });
+
+  it('用户上滚翻阅历史时，新消息不改变滚动位置并累计提示', async () => {
+    const container = await renderPage();
+    const { log, state } = makeScrollable(container);
+    await userScroll(log, state, BOTTOM_TOP);
+    await userScroll(log, state, 0);
+
+    await emitNewMessage({ id: 'incoming-1', content: '翻历史时的新消息 1' });
+
+    expect(state.top).toBe(0);
+    expect(container.textContent).toContain('翻历史时的新消息 1');
+    expect(findJumpButton(container)?.textContent).toContain('有新消息（1 条），跳到最新');
+
+    await emitNewMessage({ id: 'incoming-2', content: '翻历史时的新消息 2' });
+
+    expect(state.top).toBe(0);
+    expect(findJumpButton(container)?.textContent).toContain('有新消息（2 条），跳到最新');
+  });
+
+  it('点击「跳到最新」回到底部、清空提示并恢复跟随', async () => {
+    const container = await renderPage();
+    const { log, state } = makeScrollable(container);
+    await userScroll(log, state, BOTTOM_TOP);
+    await userScroll(log, state, 0);
+    await emitNewMessage({ id: 'incoming-1', content: '翻历史时的新消息' });
+
+    const jump = findJumpButton(container);
+    expect(jump).not.toBeNull();
+    await act(async () => {
+      jump!.click();
+    });
+
+    expect(state.top).toBe(SCROLL_HEIGHT);
+    expect(findJumpButton(container)).toBeNull();
+
+    // 之后的新消息继续自动跟随（模拟浏览器把 scrollTop 钳制回底部位置）
+    state.top = BOTTOM_TOP;
+    await emitNewMessage({ id: 'incoming-2', content: '回到底部后的新消息' });
+    expect(state.top).toBe(SCROLL_HEIGHT);
+    expect(findJumpButton(container)).toBeNull();
+  });
+
+  it('手动滚回底部会清空提示并恢复跟随', async () => {
+    const container = await renderPage();
+    const { log, state } = makeScrollable(container);
+    await userScroll(log, state, BOTTOM_TOP);
+    await userScroll(log, state, 0);
+    await emitNewMessage({ id: 'incoming-1', content: '翻历史时的新消息' });
+    expect(findJumpButton(container)?.textContent).toContain('有新消息（1 条）');
+
+    await userScroll(log, state, BOTTOM_TOP);
+    expect(findJumpButton(container)).toBeNull();
+
+    await emitNewMessage({ id: 'incoming-2', content: '回到底部后的新消息' });
+    expect(state.top).toBe(SCROLL_HEIGHT);
+  });
+
+  it('切换会话时回到跟随状态并清空提示', async () => {
+    mockHistory = [
+      historyRow({ id: 'h-a', content: '给设备 A 的消息', sender_id: 'client-a', created_at: 1700000001 }),
+      historyRow({ id: 'h-b', content: '给设备 B 的消息', sender_id: 'client-b', created_at: 1700000002 }),
+    ];
+    const container = await renderPage();
+    expect(container.textContent).toContain('给设备 A 的消息');
+    expect(container.textContent).not.toContain('给设备 B 的消息');
+
+    const { log, state } = makeScrollable(container);
+    await userScroll(log, state, BOTTOM_TOP);
+    await userScroll(log, state, 0);
+    await emitNewMessage({ id: 'incoming-1', content: '翻历史时的新消息', senderId: 'client-a' });
+    expect(findJumpButton(container)?.textContent).toContain('有新消息（1 条）');
+
+    const target = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('设备 B'),
+    );
+    expect(target).toBeDefined();
+    await act(async () => {
+      target!.click();
+    });
+    await settle();
+
+    expect(container.textContent).toContain('给设备 B 的消息');
+    expect(findJumpButton(container)).toBeNull();
+    expect(state.top).toBe(SCROLL_HEIGHT);
+
+    // 切换后的新消息继续自动跟随
+    state.top = BOTTOM_TOP;
+    await emitNewMessage({ id: 'incoming-2', content: '给设备 B 的新消息', senderId: 'client-b' });
+    expect(state.top).toBe(SCROLL_HEIGHT);
+    expect(findJumpButton(container)).toBeNull();
+  });
+
+  it('没有在线客户端时显示空状态', async () => {
+    mockClients = [{ ...CLIENTS[0], online: false }];
+    const container = await renderPage();
+    expect(container.textContent).toContain('暂无已连接客户端');
+  });
+});
