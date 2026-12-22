@@ -131,8 +131,14 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
       <div className="mb-4 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
-            <label className="whitespace-nowrap text-sm text-muted-foreground">事件类型:</label>
+            <label
+              htmlFor="security-logs-event-type"
+              className="whitespace-nowrap text-sm text-muted-foreground"
+            >
+              事件类型<span aria-hidden="true">:</span>
+            </label>
             <select
+              id="security-logs-event-type"
               value={filterEventType}
               onChange={(e) => setFilterEventType(e.target.value)}
               className="h-9 rounded-sm border border-transparent bg-surface-subtle px-3 text-sm focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
@@ -145,13 +151,23 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
           </div>
 
           <div className="flex items-center gap-2">
-            <label className="whitespace-nowrap text-sm text-muted-foreground">客户端 ID:</label>
+            <label
+              htmlFor="security-logs-client-id"
+              className="whitespace-nowrap text-sm text-muted-foreground"
+            >
+              客户端 ID<span aria-hidden="true">:</span>
+            </label>
             <Input
+              id="security-logs-client-id"
               value={filterClientId}
               onChange={(e) => setFilterClientId(e.target.value)}
-              placeholder="筛选客户端"
+              placeholder="输入完整客户端 ID"
+              aria-describedby="security-logs-client-id-hint"
               className="w-44"
             />
+            <span id="security-logs-client-id-hint" className="sr-only">
+              按完整客户端 ID 精确筛选
+            </span>
           </div>
         </div>
 
