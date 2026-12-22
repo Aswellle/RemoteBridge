@@ -1,9 +1,10 @@
 @import 'tailwindcss';
 
 /* dark: 变体跟随应用主题而非 OS 媒体查询：主题由 <html> 的 .light 类切换
-   （dark 为 :root 默认），不绑定时 dark: 只在系统深色时生效，与用户在
-   应用内选择的主题脱节（应用浅色 + 系统深色 → 深色样式落在浅底上） */
-@custom-variant dark (&:where(:not(.light) *));
+   （dark 为 :root 默认）。选择器必须以 html 为锚点：`:not(.light) *` 会匹配
+   任何祖先不是 .light 的元素（浅色主题下 html.light 的 body 也满足），
+   导致暗色文字落在浅色背景上 */
+@custom-variant dark (&:where(html:not(.light) *));
 
 /* shared 包中的 EVENT_TYPE_COLORS 等类名不在 renderer 源码目录内，v4 的自动
    source detection 不保证扫描工作区外目录，这里显式声明（路径相对本文件）。 */
