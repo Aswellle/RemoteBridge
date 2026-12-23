@@ -19,7 +19,7 @@ export default function PrivacyPage() {
         <ul className="list-disc space-y-1 pl-5">
           <li>Host / Client 注册信息、会话元数据（hostId、clientId、会话过期时间）。</li>
           <li>PIN 只以加盐哈希与 HMAC 索引保存，不保存明文；连接失败会写入安全审计日志。</li>
-          <li>控制面消息、目录授权、下载令牌与访问日志；文件内容只在 Host 与 Client 之间传输。</li>
+          <li>控制面消息、目录授权、下载令牌与访问日志；Relay 只转发文件内容，不落盘保存（P2P 直连时文件不经过 Relay）。</li>
           <li>运营指标只聚合路径、字节数、RTT、失败率与回退原因，不记录文件名、路径、IP、SDP 或 candidate 文本。</li>
         </ul>
       </section>

@@ -24,11 +24,8 @@ type ConnectionStatus = ReturnType<typeof useAppStore.getState>['connectionStatu
 
 // ===== 侧边栏内容 =====
 // 必须是模块级组件：若定义在 DashboardLayout 函数体内，每次渲染都会产生新的
-// 组件类型，React 会整棵卸载重建侧边栏 —— framer-motion 的 layoutId 指示条
-// 因此丢失上一位置，切换标签时动画总是从顶部飘下来。
-// indicatorId 区分桌面/移动两个实例，避免 layoutId 冲突。
+// 组件类型，React 会整棵卸载重建侧边栏，导航项会闪烁并丢失焦点状态。
 function SidebarContent({
-  indicatorId,
   pathname,
   connectionStatus,
   unreadCount,
@@ -37,7 +34,6 @@ function SidebarContent({
   onReturnToConnect,
   onClose,
 }: {
-  indicatorId: string;
   pathname: string;
   connectionStatus: ConnectionStatus;
   unreadCount: number;
@@ -75,45 +71,41 @@ function SidebarContent({
         </button>
       </div>
 
-      {/* 导航（始终可见 —— 不依赖连接状态，重连期间也能正常切换页面） */}
-      <nav className="flex-1 mt-2" role="navigation">
+      {/* 导航（始终可见 —— 不依赖连接状态，重连期间也能正常切换页面）。
+          悬停/选中只用颜色与背景的平稳过渡，不做位移和滑动动画 */}
+      <nav className="flex-1 mt-2">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
+          const active = isActive(item);
           return (
-            <motion.div
+            <Link
               key={item.href}
-              whileHover={{ x: 4 }}
-              transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+              href={item.href}
+              onClick={onNavClick}
+              aria-current={active ? 'page' : undefined}
+              className={`relative flex items-center px-4 py-3 transition-colors duration-150 ${
+                active
+                  ? 'bg-secondary text-foreground'
+                  : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'
+              }`}
             >
-              <Link
-                href={item.href}
-                onClick={onNavClick}
-                aria-current={isActive(item) ? 'page' : undefined}
-                className={`relative flex items-center px-4 py-3 transition-colors ${
-                  isActive(item)
-                    ? 'bg-secondary text-foreground'
-                    : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'
-                }`}
-              >
-                {/* 活跃指示条 */}
-                {isActive(item) && (
-                  <motion.div
-                    className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-primary rounded-r"
-                    layoutId={indicatorId}
-                    transition={{ type: 'spring', stiffness: 350, damping: 30 }}
-                  />
-                )}
-                <Icon className="w-5 h-5 mr-3 shrink-0" />
-                <span className="text-sm font-medium">{item.label}</span>
+              {/* 活跃指示条（静态标记，切换页面时不播放滑动动画） */}
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r bg-primary"
+                />
+              )}
+              <Icon className="w-5 h-5 mr-3 shrink-0" aria-hidden="true" />
+              <span className="text-sm font-medium">{item.label}</span>
 
-                {/* 消息未读数 */}
-                {item.href === '/dashboard/messages' && unreadCount > 0 && (
-                  <span className="ml-auto bg-red-500 text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
-                    {unreadCount > 99 ? '99+' : unreadCount}
-                  </span>
-                )}
-              </Link>
-            </motion.div>
+              {/* 消息未读数 */}
+              {item.href === '/dashboard/messages' && unreadCount > 0 && (
+                <span className="ml-auto bg-destructive text-destructive-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
+            </Link>
           );
         })}
       </nav>
@@ -122,13 +114,14 @@ function SidebarContent({
       <div className="p-4 border-t border-border">
         <div className="flex items-center mb-3" aria-live="polite">
           <div
+            aria-hidden="true"
             className={`w-2 h-2 rounded-full mr-2 ${
               connectionStatus === 'connected'
-                ? 'bg-green-500 animate-pulse'
+                ? 'bg-success animate-pulse'
                 : connectionStatus === 'connecting'
-                ? 'bg-yellow-500 animate-pulse'
+                ? 'bg-warning animate-pulse'
                 : connectionStatus === 'error'
-                ? 'bg-red-500'
+                ? 'bg-destructive'
                 : 'bg-muted-foreground'
             }`}
           />
@@ -136,7 +129,7 @@ function SidebarContent({
             {connectionStatus === 'connected'
               ? '已连接'
               : connectionStatus === 'connecting'
-              ? '连接中...'
+              ? '连接中…'
               : connectionStatus === 'error'
               ? '连接错误'
               : '未连接'}
@@ -146,9 +139,9 @@ function SidebarContent({
         {connectionStatus === 'connected' && !confirmingReturn && (
           <button
             onClick={onDisconnect}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm rounded-lg transition-colors"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Unlink className="w-4 h-4" />
+            <Unlink className="w-4 h-4" aria-hidden="true" />
             断开连接
           </button>
         )}
@@ -159,13 +152,13 @@ function SidebarContent({
             <div className="flex gap-2">
               <button
                 onClick={() => setConfirmingReturn(false)}
-                className="flex-1 px-2 py-1.5 text-xs rounded-lg bg-secondary hover:bg-secondary/80 text-foreground transition-colors"
+                className="flex-1 px-2 py-1.5 text-xs rounded-lg bg-secondary hover:bg-secondary/80 text-foreground transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
               >
                 取消
               </button>
               <button
                 onClick={onReturnToConnect}
-                className="flex-1 px-2 py-1.5 text-xs rounded-lg bg-primary hover:bg-primary/90 text-white transition-colors"
+                className="flex-1 px-2 py-1.5 text-xs rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
               >
                 断开并返回连接页
               </button>
@@ -174,7 +167,7 @@ function SidebarContent({
         ) : (
           <button
             onClick={() => connectionStatus === 'connected' ? setConfirmingReturn(true) : onReturnToConnect()}
-            className={`mt-2 w-full px-3 py-2 text-foreground text-sm rounded-lg border border-primary/30 transition-colors ${
+            className={`mt-2 w-full px-3 py-2 text-foreground text-sm rounded-lg border border-primary/30 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
               connectionStatus === 'connected' ? 'bg-primary/10 hover:bg-primary/20' : 'bg-primary/20 hover:bg-primary/30'
             }`}
           >
@@ -258,14 +251,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       {/* 键盘用户首选跳转链接：侧栏有 5+ 个可聚焦项，跳过它直接到主内容 */}
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-white focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg"
       >
         跳到主要内容
       </a>
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex w-64 bg-card border-r border-border flex-col shrink-0">
         <SidebarContent
-          indicatorId="sidebar-indicator-desktop"
           pathname={pathname}
           connectionStatus={connectionStatus}
           unreadCount={unreadCount}
@@ -317,7 +309,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               transition={{ type: 'spring', stiffness: 350, damping: 35 }}
             >
               <SidebarContent
-                indicatorId="sidebar-indicator-mobile"
                 pathname={pathname}
                 connectionStatus={connectionStatus}
                 unreadCount={unreadCount}

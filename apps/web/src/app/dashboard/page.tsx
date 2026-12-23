@@ -4,11 +4,10 @@ import Link from 'next/link';
 import { useShallow } from 'zustand/react/shallow';
 import { useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Wifi, Monitor, MessageSquare, Download, FolderOpen, ShieldCheck, ArrowUp, ArrowDown, Info } from 'lucide-react';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Wifi, WifiOff, Loader2, Monitor, MessageSquare, Download, FolderOpen, ShieldCheck, ArrowUp, ArrowDown, Info } from 'lucide-react';
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
-import { formatRelativeTime } from '@remotebridge/shared';
+import { formatRelativeTime, MESSAGE_STATUS_HINTS, MESSAGE_STATUS_LABELS } from '@remotebridge/shared';
 
 const statCardVariants = {
   hidden: { opacity: 0, y: 20, scale: 0.95 },
@@ -63,32 +62,71 @@ export default function DashboardPage() {
   // 最近 5 条消息
   const recentMessages = messages.slice(-5);
 
-  // 未连接时显示提示
+  const handleRetry = () => {
+    // 立即发起重连并把状态切到连接中，避免点击后界面停在「已断开」没有任何反馈；
+    // useWebSocket 的 connect() 对进行中的连接是幂等的，重复点击不会建多条连接。
+    useAppStore.getState().setConnectionStatus('connecting');
+    connect();
+  };
+
+  // 未连接时展示明确的状态与恢复入口（此前无论连接中、断线还是出错都渲染无限骨架屏，
+  // 用户只能盯着加载占位，既不知道发生了什么也没有可操作的出口）
   if (connectionStatus !== 'connected') {
+    const hasSession = Boolean(sessionId);
+    const reconnecting = connectionStatus === 'connecting' || connectionStatus === 'disconnected';
+    const isError = connectionStatus === 'error';
+    const title = !hasSession
+      ? '未连接到远程主机'
+      : isError
+        ? '连接出错'
+        : reconnecting
+          ? connectionStatus === 'disconnected' ? '连接已断开，正在重连…' : '正在连接远程主机…'
+          : '未连接到远程主机';
+    const description = !hasSession
+      ? '请先在连接页输入桌面端生成的 8 位连接码，连接成功后可在这里查看概览。'
+      : isError
+        ? '暂时无法连接到中继服务器。请检查网络连接，或确认中继服务地址后重试。'
+        : '正在建立与控制端的连接，恢复后本页会自动更新。';
+    const tone = isError
+      ? 'bg-destructive/10 text-danger-text'
+      : reconnecting
+        ? 'bg-warning/10 text-warning'
+        : 'bg-secondary text-muted-foreground';
+
     return (
       <div className="px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-        <Skeleton className="h-8 w-40 mb-6" />
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 mb-8">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="bg-card rounded-xl p-5 border border-border/50">
-              <div className="flex items-center justify-between mb-3">
-                <Skeleton className="h-4 w-16" />
-                <Skeleton className="h-8 w-8 rounded-lg" />
+        <h1 className="text-2xl font-semibold mb-6">连接概览</h1>
+        <div className="bg-card rounded-xl border border-border/50 p-6 sm:p-8 max-w-xl">
+          <div className="flex items-start gap-4">
+            <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${tone}`}>
+              {reconnecting && hasSession ? (
+                <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+              ) : (
+                <WifiOff className="w-5 h-5" aria-hidden="true" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-lg font-semibold text-foreground">{title}</h2>
+              <p className="text-sm text-muted-foreground mt-1.5">{description}</p>
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                {hasSession && (isError || connectionStatus === 'disconnected') && (
+                  <button
+                    type="button"
+                    onClick={handleRetry}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    重试连接
+                  </button>
+                )}
+                <Link
+                  href="/"
+                  className="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg border border-border text-foreground hover:bg-secondary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {hasSession ? '返回连接页' : '前往连接页'}
+                </Link>
               </div>
-              <Skeleton className="h-6 w-24 mb-2" />
-              <Skeleton className="h-3 w-20" />
             </div>
-          ))}
-        </div>
-        <Skeleton className="h-6 w-24 mb-4" />
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="bg-card rounded-xl p-5 border border-border/50">
-              <Skeleton className="h-10 w-10 rounded-lg mb-3" />
-              <Skeleton className="h-5 w-20 mb-2" />
-              <Skeleton className="h-3 w-32" />
-            </div>
-          ))}
+          </div>
         </div>
       </div>
     );
@@ -111,8 +149,8 @@ export default function DashboardPage() {
         >
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm text-muted-foreground">连接状态</span>
-            <div className="w-8 h-8 rounded-lg bg-green-500/10 flex items-center justify-center">
-              <Wifi className="w-4 h-4 text-success" />
+            <div className="w-8 h-8 rounded-lg bg-success/10 flex items-center justify-center">
+              <Wifi className="w-4 h-4 text-success" aria-hidden="true" />
             </div>
           </div>
           <p className="text-lg font-semibold text-success">已连接</p>
@@ -130,8 +168,8 @@ export default function DashboardPage() {
         >
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm text-muted-foreground">远程主机</span>
-            <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
-              <Monitor className="w-4 h-4 text-primary" />
+            <div className="w-8 h-8 rounded-lg bg-accent-surface/10 flex items-center justify-center">
+              <Monitor className="w-4 h-4 text-accent-text" aria-hidden="true" />
             </div>
           </div>
           <p className="text-lg font-semibold text-foreground truncate">
@@ -153,8 +191,8 @@ export default function DashboardPage() {
         >
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm text-muted-foreground">消息数</span>
-            <div className="w-8 h-8 rounded-lg bg-purple-500/10 flex items-center justify-center">
-              <MessageSquare className="w-4 h-4 text-purple-400" />
+            <div className="w-8 h-8 rounded-lg bg-secondary flex items-center justify-center">
+              <MessageSquare className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
             </div>
           </div>
           <p className="text-lg font-semibold text-foreground">{messages.length}</p>
@@ -174,8 +212,8 @@ export default function DashboardPage() {
         >
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm text-muted-foreground">活跃下载</span>
-            <div className="w-8 h-8 rounded-lg bg-orange-500/10 flex items-center justify-center">
-              <Download className="w-4 h-4 text-orange-400" />
+            <div className="w-8 h-8 rounded-lg bg-secondary flex items-center justify-center">
+              <Download className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
             </div>
           </div>
           <p className="text-lg font-semibold text-foreground">{activeDownloads.length}</p>
@@ -195,8 +233,8 @@ export default function DashboardPage() {
               aria-label="浏览文件"
               className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-primary/50 transition-colors"
             >
-              <div className="w-10 h-10 rounded-lg bg-primary/20 flex items-center justify-center mb-3 group-hover:bg-primary/30 transition-colors">
-                <FolderOpen className="w-5 h-5 text-primary" />
+              <div className="w-10 h-10 rounded-lg bg-accent-surface/10 flex items-center justify-center mb-3 group-hover:bg-accent-surface/20 transition-colors">
+                <FolderOpen className="w-5 h-5 text-accent-text" aria-hidden="true" />
               </div>
               <p className="font-medium text-foreground">浏览文件</p>
               <p className="text-sm text-muted-foreground mt-1">查看和下载远程文件</p>
@@ -207,10 +245,10 @@ export default function DashboardPage() {
             <Link
               href="/dashboard/messages"
               aria-label="发送消息"
-              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-purple-500/50 transition-colors"
+              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-primary/50 transition-colors"
             >
-              <div className="w-10 h-10 rounded-lg bg-purple-600/20 flex items-center justify-center mb-3 group-hover:bg-purple-600/30 transition-colors">
-                <MessageSquare className="w-5 h-5 text-purple-400" />
+              <div className="w-10 h-10 rounded-lg bg-accent-surface/10 flex items-center justify-center mb-3 group-hover:bg-accent-surface/20 transition-colors">
+                <MessageSquare className="w-5 h-5 text-accent-text" aria-hidden="true" />
               </div>
               <p className="font-medium text-foreground">发送消息</p>
               <p className="text-sm text-muted-foreground mt-1">与远程主机实时通信</p>
@@ -221,10 +259,10 @@ export default function DashboardPage() {
             <Link
               href="/dashboard/security"
               aria-label="安全审计"
-              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-indigo-500/50 transition-colors"
+              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-primary/50 transition-colors"
             >
-              <div className="w-10 h-10 rounded-lg bg-indigo-600/20 flex items-center justify-center mb-3 group-hover:bg-indigo-600/30 transition-colors">
-                <ShieldCheck className="w-5 h-5 text-indigo-400" />
+              <div className="w-10 h-10 rounded-lg bg-accent-surface/10 flex items-center justify-center mb-3 group-hover:bg-accent-surface/20 transition-colors">
+                <ShieldCheck className="w-5 h-5 text-accent-text" aria-hidden="true" />
               </div>
               <p className="font-medium text-foreground">安全审计</p>
               <p className="text-sm text-muted-foreground mt-1">查看安全事件日志</p>
@@ -239,51 +277,59 @@ export default function DashboardPage() {
         <div className="bg-card rounded-xl border border-border/50 overflow-hidden">
           {recentMessages.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground">
-              <motion.div
-                animate={{ y: [0, -6, 0] }}
-                transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-                className="inline-block"
-              >
-                <MessageSquare className="w-10 h-10 mx-auto mb-3 text-muted-foreground" />
-              </motion.div>
+              <MessageSquare className="w-10 h-10 mx-auto mb-3 text-muted-foreground" aria-hidden="true" />
               <p>暂无消息记录</p>
               <p className="text-sm mt-1">消息交互将在这里显示</p>
             </div>
           ) : (
             <ul className="[&>*+*]:border-t [&>*+*]:border-border/50" role="list">
-              {recentMessages.map((msg) => (
-                <li key={msg.id} className="px-5 py-3.5 flex items-center gap-4 hover:bg-secondary/30 transition-colors">
-                  {/* 方向指示 */}
-                  <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-                    msg.direction === 'client_to_host'
-                      ? 'bg-primary/20 text-primary'
-                      : msg.type === 'system'
-                      ? 'bg-yellow-600/20 text-yellow-400'
-                      : 'bg-success/20 text-success'
-                  }`}>
-                    {msg.direction === 'client_to_host' ? (
-                      <ArrowUp className="w-4 h-4" />
-                    ) : msg.type === 'system' ? (
-                      <Info className="w-4 h-4" />
-                    ) : (
-                      <ArrowDown className="w-4 h-4" />
-                    )}
-                  </div>
+              {recentMessages.map((msg) => {
+                const isOutgoing = msg.direction === 'client_to_host';
+                const deliveryState = msg.deliveryState;
+                const statusLabel = isOutgoing
+                  ? (deliveryState ? MESSAGE_STATUS_LABELS[deliveryState] : '已发送')
+                  : msg.type === 'system'
+                    ? '系统'
+                    : '收到';
+                const statusHint = isOutgoing && deliveryState ? MESSAGE_STATUS_HINTS[deliveryState] : undefined;
+                const isFailed = isOutgoing && deliveryState === 'failed';
+                return (
+                  <li key={msg.id} className="px-5 py-3.5 flex items-center gap-4 hover:bg-secondary/30 transition-colors">
+                    {/* 方向指示 */}
+                    <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                      isOutgoing
+                        ? 'bg-accent-surface/10 text-accent-text'
+                        : msg.type === 'system'
+                          ? 'bg-warning/10 text-warning'
+                          : 'bg-success/10 text-success'
+                    }`}>
+                      {isOutgoing ? (
+                        <ArrowUp className="w-4 h-4" aria-hidden="true" />
+                      ) : msg.type === 'system' ? (
+                        <Info className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <ArrowDown className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </div>
 
-                  {/* 消息内容 */}
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm text-foreground truncate">{msg.content}</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      {msg.direction === 'client_to_host' ? '已发送' : msg.type === 'system' ? '系统' : '收到'}
-                    </p>
-                  </div>
+                    {/* 消息内容 */}
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm text-foreground truncate" title={msg.content}>{msg.content}</p>
+                      <p
+                        className={`text-xs mt-0.5 ${isFailed ? 'text-danger-text font-medium' : 'text-muted-foreground'}`}
+                        title={statusHint}
+                      >
+                        {statusLabel}
+                      </p>
+                    </div>
 
-                  {/* 时间 */}
-                  <span className="text-xs text-muted-foreground shrink-0">
-                    {formatRelativeTime(msg.timestamp)}
-                  </span>
-                </li>
-              ))}
+                    {/* 时间 */}
+                    <span className="text-xs text-muted-foreground shrink-0 tabular-nums">
+                      {formatRelativeTime(msg.timestamp)}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

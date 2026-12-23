@@ -261,9 +261,9 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
     return (
       <div className="flex items-center justify-center h-dvh bg-background">
         <div className="text-center text-muted-foreground max-w-md">
-          <AlertTriangle className="w-12 h-12 mx-auto mb-3 text-destructive" />
+          <AlertTriangle className="w-12 h-12 mx-auto mb-3 text-destructive" aria-hidden="true" />
           <p className="text-foreground font-medium mb-1">无法预览文件</p>
-          <p className="text-sm">{error}</p>
+          <p role="alert" className="text-sm">{error}</p>
         </div>
       </div>
     );
@@ -288,7 +288,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
 
         {/* search */}
         <div className="relative">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" aria-hidden="true" />
           <input
             type="text"
             value={query}
@@ -303,6 +303,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
         <select
           value={pageSize}
           onChange={(e) => setPageSize(Number(e.target.value))}
+          aria-label="每页行数"
           className="text-sm px-2 py-1.5 rounded-md border border-border bg-background text-foreground focus:outline-hidden focus:ring-2 focus:ring-primary"
         >
           {PAGE_SIZE_OPTIONS.map((size) => (
@@ -315,9 +316,9 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
         {/* export */}
         <button
           onClick={handleExport}
-          className="inline-flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md bg-primary text-white hover:bg-primary/90 transition-colors"
+          className="inline-flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
         >
-          <Download className="w-4 h-4" />
+          <Download className="w-4 h-4" aria-hidden="true" />
           导出 CSV
         </button>
       </div>
@@ -325,7 +326,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
       {/* ============ Capped Warning ============ */}
       {isCapped && (
         <div className="px-4 py-2 text-xs text-warning bg-warning/10 border-b border-warning/20 shrink-0">
-          <AlertTriangle className="w-3.5 h-3.5 inline mr-1 -mt-0.5" />
+          <AlertTriangle className="w-3.5 h-3.5 inline mr-1 -mt-0.5" aria-hidden="true" />
           文件较大，仅加载前 {RENDER_ROW_LIMIT.toLocaleString()} 行数据（共 {totalParsed.toLocaleString()} 行）。搜索和排序仅作用于已加载的数据。
         </div>
       )}
@@ -352,12 +353,12 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
                       <span className="truncate">{hdr}</span>
                       {isActive ? (
                         sortDir === 'asc' ? (
-                          <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                          <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         ) : (
-                          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                          <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         )
                       ) : (
-                        <ChevronUp className="w-3.5 h-3.5 shrink-0 opacity-30" />
+                        <ChevronUp className="w-3.5 h-3.5 shrink-0 opacity-30" aria-hidden="true" />
                       )}
                     </button>
                   </th>
@@ -418,28 +419,28 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
               disabled={page === 1}
               className="p-1 rounded hover:bg-muted disabled:opacity-30 disabled:pointer-events-none"
             >
-              <ChevronsLeft className="w-4 h-4" />
+              <ChevronsLeft className="w-4 h-4" aria-hidden="true" />
             </button>
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={page === 1}
               className="p-1 rounded hover:bg-muted disabled:opacity-30 disabled:pointer-events-none"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
             </button>
             <button
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               disabled={page === totalPages}
               className="p-1 rounded hover:bg-muted disabled:opacity-30 disabled:pointer-events-none"
             >
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
             </button>
             <button
               onClick={() => setPage(totalPages)}
               disabled={page === totalPages}
               className="p-1 rounded hover:bg-muted disabled:opacity-30 disabled:pointer-events-none"
             >
-              <ChevronsRight className="w-4 h-4" />
+              <ChevronsRight className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>

@@ -140,7 +140,7 @@ test.describe('desktop renderer (mock electronAPI) accessibility', () => {
     // 焦点停在「设置」上，Enter 激活并切换到设置页
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', { name: '通用', exact: true })).toBeVisible();
-    await expect(page.getByRole('complementary', { name: '设置导航' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: '设置导航' })).toBeVisible();
   });
 
   test('共享目录页：双主题 axe', async ({ page }) => {
@@ -224,7 +224,7 @@ test.describe('desktop renderer (mock electronAPI) accessibility', () => {
     test.slow();
     await openDesktopRenderer(page);
     await clickNav(page, '设置');
-    const nav = page.getByRole('complementary', { name: '设置导航' });
+    const nav = page.getByRole('navigation', { name: '设置导航' });
     await expect(nav).toBeVisible();
 
     for (const section of ['通用', '外观', '连接', '文件处理', '关于', '本地 Relay']) {

@@ -78,7 +78,7 @@ function TblBtn({
       title={title}
       onClick={onClick}
       className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md transition-colors ${
-        active ? 'bg-primary text-white shadow-sm' : 'text-foreground/80 hover:bg-secondary'
+        active ? 'bg-primary text-primary-foreground shadow-sm' : 'text-foreground/80 hover:bg-secondary'
       }`}
     >
       {children}
@@ -438,16 +438,23 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
       {/* —— 顶部工具栏 —— */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 bg-card border-b border-border flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={() => setShowToc((v) => !v)}
-            title={showToc ? '隐藏目录' : '显示目录'}
-            className={`p-1.5 rounded-md transition-colors ${
-              showToc ? 'bg-primary text-white' : 'hover:bg-secondary text-foreground/80'
-            }`}
-          >
-            <List className="w-4 h-4" />
-          </button>
+          {/* 目录仅 Markdown 且存在标题时出现；纯文本、无标题文件与窄屏下不渲染，
+              避免出现点了没有任何变化的无效开关 */}
+          {mode === 'markdown' && headings.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowToc((v) => !v)}
+              title={showToc ? '隐藏目录' : '显示目录'}
+              aria-label={showToc ? '隐藏目录' : '显示目录'}
+              aria-expanded={showToc}
+              aria-controls="doc-viewer-toc"
+              className={`hidden md:inline-flex p-1.5 rounded-md transition-colors ${
+                showToc ? 'bg-primary text-primary-foreground' : 'hover:bg-secondary text-foreground/80'
+              }`}
+            >
+              <List className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
           <span className="text-sm font-medium truncate max-w-[40vw]" title={fileName}>
             {fileName}
           </span>
@@ -461,11 +468,11 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
 
         <div className="flex items-center gap-1 flex-wrap">
           <TblBtn active={lineNumbers} title="行号" onClick={() => setLineNumbers((v) => !v)}>
-            <Hash className="w-3.5 h-3.5" />
+            <Hash className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">行号</span>
           </TblBtn>
           <TblBtn active={wordWrap} title="自动换行" onClick={() => setWordWrap((v) => !v)}>
-            <WrapText className="w-3.5 h-3.5" />
+            <WrapText className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">换行</span>
           </TblBtn>
           <button
@@ -473,10 +480,10 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
             title="搜索"
             onClick={() => setSearchOpen((v) => !v)}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md transition-colors ${
-              searchOpen ? 'bg-primary text-white shadow-sm' : 'text-foreground/80 hover:bg-secondary'
+              searchOpen ? 'bg-primary text-primary-foreground shadow-sm' : 'text-foreground/80 hover:bg-secondary'
             }`}
           >
-            <Search className="w-3.5 h-3.5" />
+            <Search className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">搜索</span>
           </button>
           {mode === 'text' && (
@@ -495,21 +502,21 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
             </select>
           )}
           <TblBtn title="复制全文" onClick={handleCopy}>
-            {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
             <span className="hidden sm:inline">{copied ? '已复制' : '复制'}</span>
           </TblBtn>
           <TblBtn title="打印" onClick={handlePrint}>
-            <Printer className="w-3.5 h-3.5" />
+            <Printer className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">打印</span>
           </TblBtn>
 
           <div className="w-px h-5 bg-border mx-1" />
           <button type="button" title="缩小字体" aria-label="缩小字体" onClick={zoomOut} className="p-1.5 rounded-md text-foreground/80 hover:bg-secondary">
-            <ZoomOut className="w-4 h-4" />
+            <ZoomOut className="w-4 h-4" aria-hidden="true" />
           </button>
           <span className="text-xs text-muted-foreground w-8 text-center">{fontSize}px</span>
           <button type="button" title="放大字体" aria-label="放大字体" onClick={zoomIn} className="p-1.5 rounded-md text-foreground/80 hover:bg-secondary">
-            <ZoomIn className="w-4 h-4" />
+            <ZoomIn className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -518,7 +525,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
       {searchOpen && (
         <div className="flex items-center gap-2 px-3 py-2 bg-card border-b border-border">
           <div className="flex items-center flex-1 max-w-md bg-secondary/60 rounded-md px-2">
-            <Search className="w-4 h-4 text-muted-foreground" />
+            <Search className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
             <input
               ref={searchInputRef}
               value={query}
@@ -528,6 +535,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
                 if (e.key === 'Escape') closeSearch();
               }}
               placeholder="搜索…（回车下一个，Shift+回车上一个）"
+              aria-label="搜索文档内容"
               className="flex-1 bg-transparent text-sm px-2 py-1.5 focus:outline-hidden focus:ring-2 focus:ring-ring rounded-md placeholder:text-muted-foreground"
             />
             {query && (
@@ -536,14 +544,14 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
               </span>
             )}
           </div>
-          <button type="button" title="上一个" onClick={() => goSearch(-1)} className="p-1.5 rounded-md hover:bg-secondary text-foreground/80">
-            <ChevronUp className="w-4 h-4" />
+          <button type="button" title="上一个" aria-label="上一个匹配" onClick={() => goSearch(-1)} className="p-1.5 rounded-md hover:bg-secondary text-foreground/80">
+            <ChevronUp className="w-4 h-4" aria-hidden="true" />
           </button>
-          <button type="button" title="下一个" onClick={() => goSearch(1)} className="p-1.5 rounded-md hover:bg-secondary text-foreground/80">
-            <ChevronDown className="w-4 h-4" />
+          <button type="button" title="下一个" aria-label="下一个匹配" onClick={() => goSearch(1)} className="p-1.5 rounded-md hover:bg-secondary text-foreground/80">
+            <ChevronDown className="w-4 h-4" aria-hidden="true" />
           </button>
           <button type="button" title="关闭" aria-label="关闭搜索" onClick={closeSearch} className="p-1.5 rounded-md hover:bg-secondary text-foreground/80">
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       )}
@@ -551,7 +559,10 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
       {/* —— 主体：TOC + 内容 —— */}
       <div className="flex flex-1 overflow-hidden">
         {mode === 'markdown' && showToc && headings.length > 0 && (
-          <aside className="w-56 shrink-0 border-r border-border bg-card/40 overflow-y-auto py-3 hidden md:block">
+          <aside
+            id="doc-viewer-toc"
+            className="w-56 shrink-0 border-r border-border bg-card/40 overflow-y-auto py-3 hidden md:block"
+          >
             <div className="px-3 pb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               目录
             </div>
@@ -581,13 +592,13 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
 
           {loading ? (
             <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
-              <Loader2 className="w-8 h-8 animate-spin text-primary" />
+              <Loader2 className="w-8 h-8 animate-spin text-primary" aria-hidden="true" />
               <span className="text-sm">正在加载文件…</span>
             </div>
           ) : error ? (
             <div className="flex flex-col items-center justify-center h-full gap-3 p-6 text-center">
-              <X className="w-10 h-10 text-destructive" />
-              <p className="text-sm text-destructive">{error}</p>
+              <X className="w-10 h-10 text-destructive" aria-hidden="true" />
+              <p role="alert" className="text-sm text-destructive">{error}</p>
               <p className="text-xs text-muted-foreground">{fileName}</p>
             </div>
           ) : mode === 'markdown' ? (

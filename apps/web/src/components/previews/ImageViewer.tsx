@@ -264,32 +264,32 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
       <div className="flex items-center justify-between px-4 py-2 bg-card border-b border-border shrink-0">
         <div className="flex items-center gap-2">
           <button onClick={handleZoomOut} className="p-1.5 hover:bg-secondary rounded" title="缩小 (-)">
-            <ZoomOut className="w-4 h-4" />
+            <ZoomOut className="w-4 h-4" aria-hidden="true" />
           </button>
           <span className="text-sm text-foreground font-mono min-w-[60px] text-center">
             {Math.round(scale * 100)}%
           </span>
           <button onClick={handleZoomIn} className="p-1.5 hover:bg-secondary rounded" title="放大 (+)">
-            <ZoomIn className="w-4 h-4" />
+            <ZoomIn className="w-4 h-4" aria-hidden="true" />
           </button>
           <div className="w-px h-5 bg-secondary mx-1"></div>
           <button onClick={handleZoomFit} className="p-1.5 hover:bg-secondary rounded" title="适应窗口 (F)">
-            <Maximize className="w-4 h-4" />
+            <Maximize className="w-4 h-4" aria-hidden="true" />
           </button>
           <button onClick={handleZoomOriginal} className="p-1.5 hover:bg-secondary rounded text-xs font-mono" title="原始大小 (0)">
             1:1
           </button>
           <div className="w-px h-5 bg-secondary mx-1"></div>
           <button onClick={handleRotateLeft} className="p-1.5 hover:bg-secondary rounded" title="逆时针旋转">
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
           </button>
           <button onClick={handleRotateRight} className="p-1.5 hover:bg-secondary rounded" title="顺时针旋转 (R)">
-            <RotateCw className="w-4 h-4" />
+            <RotateCw className="w-4 h-4" aria-hidden="true" />
           </button>
           <div className="w-px h-5 bg-secondary mx-1"></div>
           {/* 幻灯片控制：单图时禁用 */}
           <button onClick={() => {}} disabled className="p-1.5 rounded opacity-40 cursor-not-allowed" title="上一张（仅多图）">
-            <SkipBack className="w-4 h-4" />
+            <SkipBack className="w-4 h-4" aria-hidden="true" />
           </button>
           <button
             onClick={() => setIsPlaying(p => !p)}
@@ -297,10 +297,10 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
             className="p-1.5 rounded opacity-40 cursor-not-allowed"
             title="播放幻灯片（仅多图）"
           >
-            {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+            {isPlaying ? <Pause className="w-4 h-4" aria-hidden="true" /> : <Play className="w-4 h-4" aria-hidden="true" />}
           </button>
           <button onClick={() => {}} disabled className="p-1.5 rounded opacity-40 cursor-not-allowed" title="下一张（仅多图）">
-            <SkipForward className="w-4 h-4" />
+            <SkipForward className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
         <div className="flex items-center gap-2">
@@ -309,7 +309,7 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
             className={`p-1.5 rounded ${showInfo ? 'bg-primary text-primary-foreground' : 'hover:bg-secondary'}`}
             title="图像信息 (I)"
           >
-            <Info className="w-4 h-4" />
+            <Info className="w-4 h-4" aria-hidden="true" />
           </button>
           <span className="text-xs text-muted-foreground">
             {displayedWidth} × {displayedHeight}px
@@ -329,8 +329,8 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
         {imgLoading && (
           <div className="absolute inset-0 flex items-center justify-center bg-background z-10">
             <div className="text-center">
-              <Loader2 className="animate-spin h-8 w-8 text-primary mx-auto mb-2" />
-              <p className="text-sm text-muted-foreground">加载图片中...</p>
+              <Loader2 className="animate-spin h-8 w-8 text-primary mx-auto mb-2" aria-hidden="true" />
+              <p role="status" className="text-sm text-muted-foreground">加载图片中…</p>
             </div>
           </div>
         )}
@@ -338,8 +338,8 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
         {imgError && (
           <div className="absolute inset-0 flex items-center justify-center bg-background z-10">
             <div className="text-center text-destructive">
-              <AlertTriangle className="w-8 h-8 mx-auto mb-2" />
-              <p className="text-sm">图片加载失败</p>
+              <AlertTriangle className="w-8 h-8 mx-auto mb-2" aria-hidden="true" />
+              <p role="alert" className="text-sm">图片加载失败</p>
             </div>
           </div>
         )}
@@ -366,7 +366,7 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
         {showInfo && naturalSize.width > 0 && (
           <div className="absolute top-4 right-4 z-20 bg-card/95 backdrop-blur border border-border rounded-lg p-4 min-w-[220px] shadow-lg">
             <h3 className="text-sm font-semibold text-foreground mb-3 flex items-center">
-              <Info className="w-4 h-4 mr-1.5" /> 图像信息
+              <Info className="w-4 h-4 mr-1.5" aria-hidden="true" /> 图像信息
             </h3>
             <dl className="space-y-1.5 text-xs">
               <div className="flex justify-between">

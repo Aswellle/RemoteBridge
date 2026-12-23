@@ -142,17 +142,19 @@ function ToastItem({ toast, onClose }: { toast: ToastMessage; onClose: () => voi
         )}
         {toast.action && (
           <button
+            type="button"
             onClick={() => { toast.action!.onClick(); onClose(); }}
-            className="mt-2 text-xs font-medium text-accent-text underline-offset-2 hover:underline"
+            className="mt-2 rounded-xs text-xs font-medium text-accent-text underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
           >
             {toast.action.label}
           </button>
         )}
       </div>
       <button
+        type="button"
         onClick={onClose}
         aria-label="关闭通知"
-        className="shrink-0 p-1 -m-1 rounded text-muted-foreground hover:text-foreground"
+        className="inline-flex size-7 shrink-0 -m-1 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
       >
         <X className="size-4" aria-hidden="true" />
       </button>

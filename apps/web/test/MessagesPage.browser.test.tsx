@@ -15,6 +15,12 @@ const { mockState } = vi.hoisted(() => {
       type: string;
       timestamp: number;
       deliveryState?: 'queued' | 'accepted' | 'delivered' | 'read' | 'failed';
+      fileName?: string;
+      fileSize?: number;
+      uploadStatus?: 'uploading' | 'completed' | 'error' | 'skipped' | 'paused';
+      uploadProgress?: number;
+      uploadError?: string;
+      savedPath?: string;
     }>,
     sendMessage: vi.fn(),
     sendFile: vi.fn(),
@@ -345,5 +351,130 @@ describe('MessagesPage (component)', () => {
     ];
     expect(() => rerender(root, <MessagesPage />)).not.toThrow();
     expect(container.textContent).toContain('new');
+  });
+
+  it('shows a jump-to-latest button for messages arriving while scrolled up, and clears it on click', () => {
+    mockState.messages = [
+      { id: 'm1', content: 'older', direction: 'host_to_client', type: 'text', timestamp: 1000 },
+    ];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = mount(container, <MessagesPage />);
+    const log = container.querySelector<HTMLElement>('[role="log"]')!;
+
+    // 模拟用户向上翻历史：距离底部超过阈值
+    Object.defineProperty(log, 'scrollHeight', { value: 1000, configurable: true });
+    Object.defineProperty(log, 'clientHeight', { value: 400, configurable: true });
+    log.scrollTop = 0;
+    flushSync(() => {
+      log.dispatchEvent(new Event('scroll'));
+    });
+    expect(container.textContent).not.toContain('跳到最新');
+
+    // 翻历史期间收到两条新消息：不自动跟随，改为显示计数按钮
+    mockState.messages = [
+      ...mockState.messages,
+      { id: 'm2', content: 'new one', direction: 'host_to_client', type: 'text', timestamp: 2000 },
+      { id: 'm3', content: 'new two', direction: 'host_to_client', type: 'text', timestamp: 3000 },
+    ];
+    rerender(root, <MessagesPage />);
+    // effect 内的 setState 在下一次渲染中落地，再渲染一次拿到最新 DOM
+    rerender(root, <MessagesPage />);
+
+    const jump = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('跳到最新'),
+    ) as HTMLButtonElement | undefined;
+    expect(jump).toBeTruthy();
+    expect(jump?.textContent).toContain('有新消息（2 条）');
+
+    flushSync(() => {
+      jump!.click();
+    });
+    expect(container.textContent).not.toContain('跳到最新');
+    expect(log.scrollTop).toBe(1000);
+  });
+
+  it('clears the pending new-message indicator when the user scrolls back to the bottom', () => {
+    mockState.messages = [
+      { id: 'm1', content: 'older', direction: 'host_to_client', type: 'text', timestamp: 1000 },
+    ];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = mount(container, <MessagesPage />);
+    const log = container.querySelector<HTMLElement>('[role="log"]')!;
+
+    Object.defineProperty(log, 'scrollHeight', { value: 1000, configurable: true });
+    Object.defineProperty(log, 'clientHeight', { value: 400, configurable: true });
+    log.scrollTop = 0;
+    flushSync(() => {
+      log.dispatchEvent(new Event('scroll'));
+    });
+
+    mockState.messages = [
+      ...mockState.messages,
+      { id: 'm2', content: 'new one', direction: 'host_to_client', type: 'text', timestamp: 2000 },
+    ];
+    rerender(root, <MessagesPage />);
+    rerender(root, <MessagesPage />);
+    expect(container.textContent).toContain('跳到最新');
+
+    log.scrollTop = 600;
+    flushSync(() => {
+      log.dispatchEvent(new Event('scroll'));
+    });
+    rerender(root, <MessagesPage />);
+    expect(container.textContent).not.toContain('跳到最新');
+  });
+
+  it('uses semantic colors for file upload states and exposes the full filename via title', () => {
+    const longName = '季度报告-最终版本-含附录与全部财务报表汇总-2026.pdf';
+    mockState.messages = [
+      {
+        id: 'f1',
+        content: '',
+        direction: 'client_to_host',
+        type: 'file',
+        timestamp: 1000,
+        fileName: longName,
+        fileSize: 1024,
+        uploadStatus: 'paused',
+        uploadProgress: 40,
+      },
+      {
+        id: 'f2',
+        content: '',
+        direction: 'client_to_host',
+        type: 'file',
+        timestamp: 2000,
+        fileName: 'done.txt',
+        fileSize: 10,
+        uploadStatus: 'completed',
+      },
+      {
+        id: 'f3',
+        content: '',
+        direction: 'client_to_host',
+        type: 'file',
+        timestamp: 3000,
+        fileName: 'failed.txt',
+        fileSize: 10,
+        uploadStatus: 'error',
+        uploadError: 'HASH_MISMATCH',
+      },
+    ];
+    const container = render(<MessagesPage />);
+
+    const nameEl = Array.from(container.querySelectorAll('p')).find((p) => p.textContent === longName);
+    expect(nameEl?.getAttribute('title')).toBe(longName);
+    expect(container.querySelector('.text-warning')).not.toBeNull();
+    expect(container.querySelector('.bg-warning')).not.toBeNull();
+    expect(container.querySelector('.text-success')).not.toBeNull();
+    const errorLine = Array.from(container.querySelectorAll('.text-danger-text')).find((el) =>
+      el.textContent?.includes('发送失败'),
+    );
+    expect(errorLine).toBeTruthy();
+    expect(container.innerHTML).not.toContain('text-amber-600');
+    expect(container.innerHTML).not.toContain('bg-amber-500');
+    expect(container.innerHTML).not.toContain('text-green-500');
   });
 });

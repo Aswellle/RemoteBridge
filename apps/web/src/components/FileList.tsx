@@ -160,7 +160,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
   if (entries.length === 0) {
     return (
       <div className="text-center py-12 text-muted-foreground">
-        <FolderOpen className="w-10 h-10 mx-auto mb-2 text-muted-foreground" />
+        <FolderOpen className="w-10 h-10 mx-auto mb-2 text-muted-foreground" aria-hidden="true" />
         <p>此目录为空</p>
         <p className="text-sm mt-1 text-muted-foreground">在主机端向共享目录添加文件后刷新此处</p>
       </div>
@@ -173,7 +173,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
       {/* 搜索 / 类型筛选 / 排序 */}
       <div className="flex flex-col sm:flex-row gap-3 px-4 md:px-6 py-3 bg-card/60">
         <div className="relative flex-1 min-w-0">
-          <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
           <input
             type="search"
             value={query}
@@ -232,9 +232,9 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
               type="button"
               onClick={downloadSelected}
               disabled={selectedEntries.length === 0}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-white text-xs font-medium rounded-lg transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-primary-foreground text-xs font-medium rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
               下载选中 ({selectedEntries.length})
             </button>
           </div>
@@ -243,9 +243,10 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
 
       {visibleEntries.length === 0 ? (
         <div className="text-center py-12 text-muted-foreground">
-          <Search className="w-10 h-10 mx-auto mb-2 text-muted-foreground" />
+          <Search className="w-10 h-10 mx-auto mb-2 text-muted-foreground" aria-hidden="true" />
           <p>没有匹配的文件</p>
           <button
+            type="button"
             onClick={() => { changeQuery(''); changeTypeFilter('all'); }}
             className="mt-2 text-sm text-accent-text hover:underline"
           >
@@ -257,12 +258,12 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
           {/* Desktop header: hidden on mobile（纯视觉列头，列表项自身带有完整文本） */}
           <div
             aria-hidden="true"
-            className="hidden md:grid grid-cols-12 gap-4 px-6 py-3 text-sm font-medium text-muted-foreground bg-card/80"
+            className="hidden md:grid grid-cols-12 gap-4 px-6 py-3 text-sm font-medium text-muted-foreground bg-card/80 whitespace-nowrap"
           >
-            <div className={isRootView ? 'col-span-5' : 'col-span-6'}>名称</div>
+            <div className={isRootView ? 'col-span-4' : 'col-span-6'}>名称</div>
             {isRootView && <div className="col-span-2">权限</div>}
             <div className="col-span-2 text-right">大小</div>
-            <div className="col-span-1">类型</div>
+            <div className="col-span-2">类型</div>
             <div className="col-span-2 text-right">修改时间</div>
           </div>
 
@@ -294,7 +295,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
                   className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] rounded border border-border hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed"
                   aria-label="上一页"
                 >
-                  <ChevronLeft className="w-4 h-4" />
+                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
                 </button>
                 <button
                   ref={nextPageRef}
@@ -303,7 +304,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
                   className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] rounded border border-border hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed"
                   aria-label="下一页"
                 >
-                  <ChevronRight className="w-4 h-4" />
+                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -345,13 +346,13 @@ const FileRow = memo(function FileRow({
   const category = isDir ? null : getFileCategory(entry.extension);
 
   const iconColor = isDir
-    ? 'text-primary'
+    ? 'text-accent-text'
     : category === 'image'
-    ? 'text-pink-400'
+    ? 'text-accent-text'
     : category === 'text'
     ? 'text-success'
     : category === 'pdf'
-    ? 'text-destructive'
+    ? 'text-danger-text'
     : 'text-muted-foreground';
 
   const handleClick = () => {
@@ -369,7 +370,7 @@ const FileRow = memo(function FileRow({
       onClick={handleClick}
     >
       {/* 名称 */}
-      <div className={`${isRootView ? 'md:col-span-5' : 'md:col-span-6'} flex items-center min-w-0`}>
+      <div className={`${isRootView ? 'md:col-span-4' : 'md:col-span-6'} flex items-center min-w-0`}>
         {!isDir && onToggleSelected ? (
           <input
             type="checkbox"
@@ -405,12 +406,12 @@ const FileRow = memo(function FileRow({
         <div className="hidden md:block col-span-2">
           {entry.permission === 'download' ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-success/15 text-success">
-              <Download className="w-3 h-3" />
+              <Download className="w-3 h-3" aria-hidden="true" />
               可下载
             </span>
           ) : entry.permission === 'readonly' ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-secondary text-muted-foreground">
-              <Eye className="w-3 h-3" />
+              <Eye className="w-3 h-3" aria-hidden="true" />
               只读
             </span>
           ) : null}
@@ -423,12 +424,12 @@ const FileRow = memo(function FileRow({
       </div>
 
       {/* 类型 - 仅桌面端 */}
-      <div className="hidden md:block col-span-1 text-muted-foreground text-sm">
+      <div className="hidden md:block col-span-2 text-muted-foreground text-sm whitespace-nowrap">
         {isDir ? '文件夹' : (entry.extension ? `.${entry.extension}` : '文件')}
       </div>
 
       {/* 修改时间 - 仅桌面端 */}
-      <div className="hidden md:block col-span-2 text-right text-muted-foreground text-sm">
+      <div className="hidden md:block col-span-2 text-right text-muted-foreground text-sm whitespace-nowrap">
         {formatRelativeTime(entry.modifiedAt)}
       </div>
     </div>

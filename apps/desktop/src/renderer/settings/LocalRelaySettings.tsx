@@ -64,7 +64,7 @@ export function LocalRelaySettings({
 
       {!available && (
         <div className="mb-4 flex items-start gap-2 rounded-sm bg-surface-warning/10 px-3 py-2 text-xs text-warning">
-          <AlertCircle className="mt-0.5 size-4 shrink-0" />
+          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <span>
             当前构建未内置本地 Relay 运行时（默认安装包不包含）。请使用自托管 Relay 地址；如需本地 Relay，请使用包含本地 Relay 的构建（package:*:local-relay），开发模式下需先构建 apps/server。
           </span>
@@ -83,20 +83,31 @@ export function LocalRelaySettings({
           </div>
           {(status === 'stopped' || status === 'error') ? (
             <Button variant="primary" onClick={onStart} disabled={loading || !available}>
-              {loading ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
+              {loading ? (
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Play className="size-3.5" aria-hidden="true" />
+              )}
               启动
             </Button>
           ) : (
             <Button variant="secondary" onClick={onStop} disabled={loading || status === 'starting'}>
-              {loading ? <Loader2 className="size-3.5 animate-spin" /> : <Square className="size-3.5" />}
+              {loading ? (
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Square className="size-3.5" aria-hidden="true" />
+              )}
               停止
             </Button>
           )}
         </div>
 
         {status === 'error' && error && (
-          <div className="mt-3 flex items-start gap-2 rounded-sm bg-surface-danger/10 px-3 py-2 text-sm text-danger-text">
-            <AlertCircle className="mt-0.5 size-4 shrink-0" />
+          <div
+            role="alert"
+            className="mt-3 flex items-start gap-2 rounded-sm bg-surface-danger/10 px-3 py-2 text-sm text-danger-text"
+          >
+            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <span>{error}</span>
           </div>
         )}
@@ -135,8 +146,10 @@ export function LocalRelaySettings({
         <div className="flex items-center justify-between gap-2 pb-2">
           <span className="text-xs text-muted-foreground">复制不含密钥/路径的脱敏诊断摘要，便于反馈问题</span>
           <Button
+            type="button"
             variant="secondary"
             size="sm"
+            aria-live="polite"
             onClick={() => {
               void window.electronAPI.copyDiagnostics?.()
                 .then((res) => setDiagCopied(res?.success ? 'ok' : 'fail'))
@@ -147,20 +160,27 @@ export function LocalRelaySettings({
           </Button>
         </div>
         <button
+          type="button"
           onClick={() => setLogsExpanded((v) => !v)}
-          className="flex w-full items-center justify-between rounded-sm px-1 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+          className="flex w-full items-center justify-between rounded-sm px-1 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
           aria-expanded={logsExpanded}
+          aria-controls={logsExpanded ? 'local-relay-logs' : undefined}
         >
           <span>运行日志（最近 {logs.length} 行）</span>
-          {logsExpanded ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+          {logsExpanded ? (
+            <ChevronUp className="size-4" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="size-4" aria-hidden="true" />
+          )}
         </button>
         {logsExpanded && (
           <div
+            id="local-relay-logs"
             ref={logRef}
             className="mt-2 h-44 overflow-y-auto rounded-sm bg-surface-subtle p-2 font-mono text-xs text-muted-foreground"
           >
             {logs.length === 0 ? (
-              <span className="text-muted-foreground/50">暂无日志</span>
+              <span className="text-muted-foreground">暂无日志</span>
             ) : (
               logs.map((line, i) => <div key={i}>{line}</div>)
             )}

@@ -47,6 +47,12 @@ const VIEW_TABS = [
   { id: 'logs', label: '活动日志', icon: <ClipboardList className="size-3.5" aria-hidden="true" /> },
 ] as const;
 
+// 访问日志状态枚举转中文，与安全日志页的展示词汇保持一致
+const ACCESS_STATUS_LABELS: Record<string, string> = {
+  OK: '成功',
+  BLOCKED: '已阻止',
+};
+
 export default function ClientsPage() {
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [accessLogs, setAccessLogs] = useState<AccessLogRecord[]>([]);
@@ -236,7 +242,7 @@ export default function ClientsPage() {
               loadClients();
               loadAccessLogs();
             }}>
-              <RefreshCw className="size-3.5" />
+              <RefreshCw className="size-3.5" aria-hidden="true" />
               刷新
             </Button>
           </div>
@@ -244,10 +250,18 @@ export default function ClientsPage() {
       />
       {/* 操作错误提示 */}
       {actionError && (
-        <div className="mb-4 flex items-center justify-between rounded-sm bg-surface-danger/10 px-4 py-2.5 text-sm text-danger-text">
-          <span>{actionError}</span>
-          <button onClick={() => setActionError('')} className="ml-3 shrink-0 hover:opacity-70">
-            <X className="size-4" />
+        <div
+          role="alert"
+          className="mb-4 flex items-center justify-between rounded-sm bg-surface-danger/10 px-4 py-2.5 text-sm text-danger-text"
+        >
+          <span className="min-w-0 flex-1">{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError('')}
+            aria-label="关闭错误提示"
+            className="ml-3 inline-flex size-6 shrink-0 items-center justify-center rounded-sm transition-colors hover:bg-surface-danger/15 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
+          >
+            <X className="size-4" aria-hidden="true" />
           </button>
         </div>
       )}
@@ -257,12 +271,12 @@ export default function ClientsPage() {
         <div>
           {isLoading ? (
             <div className="flex items-center justify-center py-16">
-              <Loader2 className="animate-spin mr-3 size-7 text-accent-solid" />
+              <Loader2 className="animate-spin mr-3 size-7 text-accent-solid" aria-hidden="true" />
               <span className="text-muted-foreground">加载中…</span>
             </div>
           ) : clients.length === 0 ? (
             <EmptyState
-              icon={<Users className="size-6" />}
+              icon={<Users className="size-6" aria-hidden="true" />}
               title="暂无已注册客户端"
               description="客户端通过 PIN 码连接后会出现在此列表"
             />
@@ -280,12 +294,15 @@ export default function ClientsPage() {
                       className="mr-3"
                     />
                     <div className="min-w-0">
-                      <p className="truncate font-medium">
+                      <p
+                        className="truncate font-medium"
+                        title={client.label || `设备 ${client.clientId.slice(0, 8)}`}
+                      >
                         {client.label || `设备 ${client.clientId.slice(0, 8)}`}
                       </p>
                       <div className="mt-0.5 flex items-center gap-3 text-xs text-muted-foreground">
-                        <span>ID: {client.clientId.slice(0, 12)}…</span>
-                        <span>最后活跃: {formatTime(client.lastSeenAt)}</span>
+                        <span title={client.clientId}>ID: {client.clientId.slice(0, 12)}…</span>
+                        <span className="tabular-nums">最后活跃: {formatTime(client.lastSeenAt)}</span>
                         {client.isTrusted && <Badge tone="success">已信任</Badge>}
                       </div>
                     </div>
@@ -335,13 +352,13 @@ export default function ClientsPage() {
         <div>
           {accessLogs.length === 0 ? (
             <EmptyState
-              icon={<ClipboardList className="size-6" />}
+              icon={<ClipboardList className="size-6" aria-hidden="true" />}
               title="暂无活动日志"
               description="文件访问操作会自动记录到此处"
             />
           ) : (
             <div className="overflow-x-auto rounded-lg">
-              <table className="w-full text-sm">
+              <table className="w-full text-sm" aria-label="活动日志">
                 <thead>
                   <tr className="border-b border-[color-mix(in_srgb,currentColor_8%,transparent)] text-left text-muted-foreground">
                     <th className="px-4 py-3 font-medium">时间</th>
@@ -379,16 +396,19 @@ export default function ClientsPage() {
                         key={log.id}
                         className="border-b border-[color-mix(in_srgb,currentColor_8%,transparent)]"
                       >
-                        <td className="px-4 py-2.5 text-muted-foreground">
+                        <td className="px-4 py-2.5 tabular-nums text-muted-foreground">
                           {formatTime(log.created_at)}
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-xs">
+                        <td className="px-4 py-2.5 font-mono text-xs" title={log.client_id}>
                           {log.client_id.slice(0, 12)}
                         </td>
                         <td className="px-4 py-2.5">
                           <Badge tone={actionTone}>{actionLabel}</Badge>
                         </td>
-                        <td className="max-w-xs truncate px-4 py-2.5 font-mono text-xs">
+                        <td
+                          className="max-w-xs truncate px-4 py-2.5 font-mono text-xs"
+                          title={log.path || '-'}
+                        >
                           {log.path || '-'}
                         </td>
                         <td className="px-4 py-2.5">
@@ -401,7 +421,7 @@ export default function ClientsPage() {
                                   : 'warning'
                             }
                           >
-                            {log.status}
+                            {ACCESS_STATUS_LABELS[log.status] ?? log.status}
                           </Badge>
                         </td>
                       </tr>

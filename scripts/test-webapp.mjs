@@ -74,7 +74,7 @@ async function main() {
     await btn.waitFor({ state: 'visible', timeout: 5000 });
     await pinInput.fill('');
     await page.waitForTimeout(200);
-    ok('connect button disabled while PIN empty', (await btn.isDisabled()) ? 'disabled' : 'expected disabled');
+    ok('connect button enabled while PIN empty (validated on submit)', (await btn.isDisabled()) ? 'unexpected disabled' : 'enabled');
   } catch (e) { bad('connect button disabled', e.message); }
   try {
     await pinInput.fill('TEST9999');
@@ -89,7 +89,7 @@ async function main() {
   catch { bad('history panel heading'); }
   try { await page.waitForSelector('text=暂无连接记录', { timeout: 5000 }); ok('empty-state message renders'); }
   catch { bad('empty-state message'); }
-  try { await page.waitForSelector('text=安全连接 · 端到端加密 · 无需开放端口', { timeout: 5000 }); ok('security footer renders'); }
+  try { await page.waitForSelector('text=加密传输 · 无需开放端口', { timeout: 5000 }); ok('security footer renders'); }
   catch { bad('security footer'); }
 
   // ── 6. Route guard: dashboard when not connected ─────────────

@@ -455,7 +455,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
       {isLoading && !error && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/40 z-30 pointer-events-none">
           <div className="text-center">
-            <Loader2 className="animate-spin h-10 w-10 text-primary mx-auto mb-3" />
+            <Loader2 className="animate-spin h-10 w-10 text-primary mx-auto mb-3" aria-hidden="true" />
             <p className="text-sm text-foreground/80">正在加载视频…</p>
           </div>
         </div>
@@ -464,8 +464,8 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
       {/* Error state */}
       {error && (
         <div className="absolute inset-0 flex items-center justify-center bg-background z-30">
-          <div className="text-center max-w-sm px-4">
-            <AlertTriangle className="h-12 w-12 text-destructive mx-auto mb-3" />
+          <div role="alert" className="text-center max-w-sm px-4">
+            <AlertTriangle className="h-12 w-12 text-destructive mx-auto mb-3" aria-hidden="true" />
             <p className="text-base font-medium text-foreground mb-1">
               {metadataError ? '视频超出预览上限' : '视频加载失败'}
             </p>
@@ -480,7 +480,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
       {!isPlaying && !isLoading && !error && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
           <div className="rounded-full bg-black/50 p-5 backdrop-blur-xs">
-            <Play className="h-12 w-12 text-white" fill="white" />
+            <Play className="h-12 w-12 text-white" fill="white" aria-hidden="true" />
           </div>
         </div>
       )}
@@ -543,7 +543,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
               aria-label={isPlaying ? '暂停' : '播放'}
               title={isPlaying ? '暂停 (Space)' : '播放 (Space)'}
             >
-              {isPlaying ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5" />}
+              {isPlaying ? <Pause className="h-5 w-5" aria-hidden="true" /> : <Play className="h-5 w-5" aria-hidden="true" />}
             </button>
 
             {/* Volume */}
@@ -555,9 +555,9 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
                 title={isMuted ? '取消静音 (M)' : '静音 (M)'}
               >
                 {effectiveVolume === 0 ? (
-                  <VolumeX className="h-5 w-5" />
+                  <VolumeX className="h-5 w-5" aria-hidden="true" />
                 ) : (
-                  <Volume2 className="h-5 w-5" />
+                  <Volume2 className="h-5 w-5" aria-hidden="true" />
                 )}
               </button>
               <div
@@ -631,7 +631,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
               aria-label="画中画"
               title="画中画"
             >
-              <PictureInPicture2 className="h-5 w-5" />
+              <PictureInPicture2 className="h-5 w-5" aria-hidden="true" />
             </button>
 
             {/* Fullscreen */}
@@ -642,9 +642,9 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
               title={document.fullscreenElement ? '退出全屏 (F)' : '全屏 (F)'}
             >
               {document.fullscreenElement ? (
-                <Minimize className="h-5 w-5" />
+                <Minimize className="h-5 w-5" aria-hidden="true" />
               ) : (
-                <Maximize className="h-5 w-5" />
+                <Maximize className="h-5 w-5" aria-hidden="true" />
               )}
             </button>
           </div>

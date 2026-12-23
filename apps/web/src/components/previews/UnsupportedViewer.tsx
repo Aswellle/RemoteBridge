@@ -56,7 +56,7 @@ export default function UnsupportedViewer({ fileName, onDownload }: UnsupportedV
   return (
     <div className="flex items-center justify-center h-96">
       <div className="text-center max-w-md">
-        <IconComponent className="w-16 h-16 mx-auto mb-6 text-muted-foreground" />
+        <IconComponent className="w-16 h-16 mx-auto mb-6 text-muted-foreground" aria-hidden="true" />
         <h3 className="text-xl font-semibold text-foreground mb-2">{fileName}</h3>
         <p className="text-muted-foreground mb-2">{description}</p>
         <p className="text-muted-foreground text-sm mb-8">
@@ -64,9 +64,9 @@ export default function UnsupportedViewer({ fileName, onDownload }: UnsupportedV
         </p>
         <button
           onClick={onDownload}
-          className="flex items-center gap-2 mx-auto px-8 py-3 bg-primary hover:bg-primary/90 text-white font-medium rounded-lg transition-colors"
+          className="flex items-center gap-2 mx-auto px-8 py-3 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg transition-colors"
         >
-          <Download className="w-5 h-5" />
+          <Download className="w-5 h-5" aria-hidden="true" />
           下载文件
         </button>
       </div>

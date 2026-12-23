@@ -336,7 +336,7 @@ describe('HomePage 最近使用的主机', () => {
     expect(document.activeElement).toBe(input);
     expect(mocks.connect).not.toHaveBeenCalled();
     expect(mocks.toastError).not.toHaveBeenCalled();
-    expect(container.querySelector<HTMLButtonElement>('form button[type="submit"]')!.disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('form button[type="submit"]')!.disabled).toBe(false);
 
     await setInputValue(input, 'ab');
     expect(input.value).toBe('AB');
@@ -358,5 +358,20 @@ describe('HomePage 最近使用的主机', () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(mocks.connect).toHaveBeenCalledWith('ABCD1234', '我的设备');
+  });
+
+  it('提交按钮在连接码不足时保持可用（提交后才校验），连接中禁用并标记 aria-busy', async () => {
+    const container = await renderPage();
+    const submit = container.querySelector<HTMLButtonElement>('form button[type="submit"]')!;
+    expect(submit.disabled).toBe(false);
+    expect(submit.hasAttribute('aria-busy')).toBe(false);
+
+    mocks.state.connectionStatus = 'connecting';
+    const connectingContainer = await renderPage();
+    const connectingSubmit = connectingContainer.querySelector<HTMLButtonElement>('form button[type="submit"]')!;
+    expect(connectingSubmit.disabled).toBe(true);
+    expect(connectingSubmit.getAttribute('aria-busy')).toBe('true');
+    expect(connectingSubmit.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(connectingSubmit.textContent).toContain('连接中');
   });
 });

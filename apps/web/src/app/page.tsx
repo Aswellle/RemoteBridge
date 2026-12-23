@@ -72,6 +72,7 @@ export default function HomePage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (connectionStatus === 'connecting') return;
     if (pin.length !== PIN_LENGTH) {
       setPinError('请输入 8 位连接码');
       pinInputRef.current?.focus();
@@ -135,7 +136,7 @@ export default function HomePage() {
     <div className="min-h-screen flex bg-linear-to-br/srgb from-background to-[hsl(var(--secondary)/0.4)]">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-white focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg"
       >
         跳到主要内容
       </a>
@@ -153,17 +154,17 @@ export default function HomePage() {
 
         {/* 主机列表标题 */}
         <div className="flex items-center gap-2 mb-1">
-          <History className="w-4 h-4 text-muted-foreground" />
+          <History className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
           <h2 id="recent-hosts-heading" className="text-sm font-medium text-muted-foreground">最近使用的主机</h2>
         </div>
-        <p className="text-xs text-muted-foreground/70 mb-3">连接码一次性使用，点击主机查看重新连接步骤</p>
+        <p className="text-xs text-muted-foreground mb-3">连接码一次性使用，点击主机查看重新连接步骤</p>
 
         {/* 最近使用的主机卡片 */}
         {hostHistory.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center py-8">
-            <Monitor className="w-10 h-10 text-muted-foreground/30 mb-3" />
+            <Monitor className="w-10 h-10 text-muted-foreground/30 mb-3" aria-hidden="true" />
             <p className="text-sm text-muted-foreground">暂无主机记录</p>
-            <p className="text-xs text-muted-foreground/70 mt-1">首次连接后主机将显示在此处</p>
+            <p className="text-xs text-muted-foreground mt-1">首次连接后主机将显示在此处</p>
           </div>
         ) : (
           <div className="flex-1 overflow-y-auto space-y-2">
@@ -187,19 +188,19 @@ export default function HomePage() {
                     }`}
                   >
                     <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
-                      <Monitor className="w-4 h-4 text-primary" />
+                      <Monitor className="w-4 h-4 text-primary" aria-hidden="true" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-foreground truncate">{entry.name}</p>
                       <p className="text-xs text-muted-foreground truncate">{entry.os || '未知系统'}</p>
-                      <p className="text-xs text-muted-foreground/60 mt-0.5 flex items-center gap-1">
-                        <Clock className="w-2.5 h-2.5" />
+                      <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1">
+                        <Clock className="w-2.5 h-2.5" aria-hidden="true" />
                         {formatDate(entry.lastConnected)}
                       </p>
                     </div>
                     <span className="sr-only">，查看重新连接步骤</span>
                     <ChevronRight
-                      className={`w-4 h-4 text-muted-foreground/60 group-hover:text-primary shrink-0 transition-transform ${isSelected ? 'rotate-90 text-primary' : ''}`}
+                      className={`w-4 h-4 text-muted-foreground group-hover:text-primary shrink-0 transition-transform ${isSelected ? 'rotate-90 text-primary' : ''}`}
                       aria-hidden="true"
                     />
                   </button>
@@ -220,7 +221,7 @@ export default function HomePage() {
                     type="button"
                     onClick={() => handleCloseHostHelp(selectedHost.hostId)}
                     aria-label="收起重新连接步骤"
-                    className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                    className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -249,7 +250,7 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={handleFocusPinInput}
-                    className="w-full px-3 py-2 rounded-lg bg-primary text-white font-medium hover:bg-primary/90 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                    className="w-full px-3 py-2 rounded-lg bg-primary text-primary-foreground font-medium hover:bg-primary/90 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     去输入连接码
                   </button>
@@ -265,8 +266,8 @@ export default function HomePage() {
         {/* 底部安全说明 */}
         <div className="mt-6 pt-4 border-t border-border/40">
           <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-            <Shield className="w-3.5 h-3.5 shrink-0" />
-            安全连接 · 端到端加密 · 无需开放端口
+            <Shield className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            加密传输 · 无需开放端口
           </p>
         </div>
       </aside>
@@ -275,7 +276,7 @@ export default function HomePage() {
       <main
         id="main-content"
         tabIndex={-1}
-        className="flex-1 min-w-0 flex items-center justify-center px-12 py-8 focus:outline-hidden"
+        className="flex-1 min-w-0 flex items-center justify-center px-4 py-6 sm:px-8 sm:py-8 lg:px-12 focus:outline-hidden"
       >
         <div className="w-full max-w-2xl">
           {/* 移动端品牌标识 — 侧边栏隐藏时显示 */}
@@ -295,7 +296,7 @@ export default function HomePage() {
           </motion.div>
 
           <motion.div
-            className="bg-card rounded-2xl shadow-xl p-10"
+            className="bg-card rounded-2xl shadow-xl p-6 sm:p-10"
             initial={{ opacity: 0, y: 24, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.4, delay: 0.1 }}
@@ -344,11 +345,12 @@ export default function HomePage() {
               {/* 连接按钮 */}
               <button
                 type="submit"
-                disabled={connectionStatus === 'connecting' || pin.length !== PIN_LENGTH}
-                className="w-full py-3 bg-primary hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-[background-color,transform] active:scale-[0.96] flex items-center justify-center"
+                disabled={connectionStatus === 'connecting'}
+                aria-busy={connectionStatus === 'connecting' || undefined}
+                className="w-full py-3 bg-primary hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed text-primary-foreground font-semibold rounded-lg transition-[background-color,transform] active:scale-[0.96] flex items-center justify-center focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {connectionStatus === 'connecting' ? (
-                  <><Loader2 className="animate-spin -ml-1 mr-2 h-5 w-5" />连接中…</>
+                  <><Loader2 className="animate-spin -ml-1 mr-2 h-5 w-5" aria-hidden="true" />连接中…</>
                 ) : '连接'}
               </button>
             </form>

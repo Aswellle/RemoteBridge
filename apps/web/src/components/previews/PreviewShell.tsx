@@ -79,7 +79,7 @@ export function ToolbarButton({ icon, label, shortcut, onClick, active, disabled
       title={shortcut ? `${label} (${shortcut})` : label}
       className={`p-2 rounded transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center ${
         active
-          ? 'bg-primary text-white'
+          ? 'bg-primary text-primary-foreground'
           : 'hover:bg-secondary text-muted-foreground hover:text-foreground'
       } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
     >

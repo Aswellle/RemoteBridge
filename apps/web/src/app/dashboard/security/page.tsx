@@ -1,12 +1,15 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAppStore } from '@/store/app-store';
 import api from '@/lib/api';
 import { ShieldCheck, Loader2, AlertTriangle } from 'lucide-react';
 import NotConnected from '@/components/ui/NotConnected';
 import { EVENT_TYPE_LABELS, EVENT_TYPE_COLORS } from '@remotebridge/shared';
 import { logger } from '@/lib/logger';
+
+/** 客户端 ID 输入防抖：停止输入 300ms 后才发起查询 */
+const FILTER_DEBOUNCE_MS = 300;
 
 // ===== 安全日志条目类型 =====
 interface SecurityLogEntry {
@@ -38,12 +41,34 @@ export default function SecurityPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // 筛选条件
+  // 筛选条件：事件类型立即生效；客户端 ID 输入先防抖，再提交为 appliedClientId
   const [filterEventType, setFilterEventType] = useState('');
   const [filterClientId, setFilterClientId] = useState('');
+  const [appliedClientId, setAppliedClientId] = useState('');
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestIdRef = useRef(0);
+
+  // 卸载时清理未触发的防抖定时器
+  useEffect(() => () => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  const handleClientIdChange = useCallback((value: string) => {
+    setFilterClientId(value);
+    if (debounceTimerRef.current !== null) clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      const next = value.trim();
+      setAppliedClientId((prev) => (prev === next ? prev : next));
+    }, FILTER_DEBOUNCE_MS);
+  }, []);
 
   // 获取安全日志
   const fetchLogs = useCallback(async (currentPage: number) => {
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
 
@@ -54,9 +79,13 @@ export default function SecurityPage() {
       };
 
       if (filterEventType) params.eventType = filterEventType;
-      if (filterClientId) params.clientId = filterClientId;
+      if (appliedClientId) params.clientId = appliedClientId;
 
       const response = await api.get('/security-logs', { params });
+
+      // 只采纳最后一次请求的响应，避免慢的旧查询覆盖新筛选结果
+      if (requestId !== requestIdRef.current) return;
+
       const result = response.data;
 
       if (result.success && result.data) {
@@ -69,13 +98,14 @@ export default function SecurityPage() {
         throw new Error(result.error?.message || '查询失败');
       }
     } catch (err: any) {
+      if (requestId !== requestIdRef.current) return;
       const msg = err.response?.data?.error?.message || err.message || '查询失败';
       setError(msg);
       logger.error('获取安全日志失败:', err);
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) setLoading(false);
     }
-  }, [pageSize, filterEventType, filterClientId]);
+  }, [pageSize, filterEventType, appliedClientId]);
 
   // 初始加载和筛选变化时重新获取
   useEffect(() => {
@@ -83,6 +113,33 @@ export default function SecurityPage() {
       fetchLogs(1);
     }
   }, [fetchLogs, connectionStatus]);
+
+  // 手动刷新：立即应用当前输入框中的客户端 ID，再按筛选条件从第一页查询
+  const refreshWithCurrentFilters = useCallback(() => {
+    const nextClientId = filterClientId.trim();
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    if (nextClientId !== appliedClientId) {
+      // appliedClientId 变化会触发上方 effect 从第一页查询，避免重复请求
+      setAppliedClientId(nextClientId);
+      return;
+    }
+    void fetchLogs(1);
+  }, [filterClientId, appliedClientId, fetchLogs]);
+
+  const hasActiveFilter = Boolean(filterEventType || appliedClientId);
+
+  const clearFilters = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    setFilterEventType('');
+    setFilterClientId('');
+    setAppliedClientId('');
+  }, []);
 
   // 格式化时间戳
   const formatTimestamp = (timestamp: number): string => {
@@ -145,14 +202,14 @@ export default function SecurityPage() {
             id="filter-client-id"
             type="text"
             value={filterClientId}
-            onChange={(e) => setFilterClientId(e.target.value)}
+            onChange={(e) => handleClientIdChange(e.target.value)}
             placeholder="筛选客户端"
             className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-base sm:text-sm w-48"
           />
         </div>
         <button
-          onClick={() => fetchLogs(1)}
-          className="px-4 py-1.5 bg-primary hover:bg-primary/90 text-white text-sm rounded-lg transition-colors"
+          onClick={refreshWithCurrentFilters}
+          className="px-4 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           刷新
         </button>
@@ -164,8 +221,8 @@ export default function SecurityPage() {
 
       {/* 错误提示 */}
       {error && (
-        <div className="bg-destructive/20 border border-destructive/50 rounded-lg p-4 mb-6 text-danger-text flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 shrink-0" />
+        <div role="alert" className="bg-destructive/20 border border-destructive/50 rounded-lg p-4 mb-6 text-danger-text flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
           {error}
         </div>
       )}
@@ -174,14 +231,30 @@ export default function SecurityPage() {
       <div className="bg-card rounded-lg shadow-lg overflow-hidden">
         {loading ? (
           <div className="flex items-center justify-center py-12">
-            <Loader2 className="animate-spin h-8 w-8 text-primary mr-3" />
+            <Loader2 className="animate-spin h-8 w-8 text-primary mr-3" aria-hidden="true" />
             <span className="text-muted-foreground">加载中…</span>
           </div>
         ) : logs.length === 0 ? (
           <div className="text-center text-muted-foreground py-12">
-            <ShieldCheck className="w-10 h-10 mx-auto mb-2 text-muted-foreground" />
-            <p>暂无安全日志</p>
-            <p className="text-sm mt-1 text-muted-foreground">安全事件将在此显示</p>
+            <ShieldCheck className="w-10 h-10 mx-auto mb-2 text-muted-foreground" aria-hidden="true" />
+            {hasActiveFilter ? (
+              <>
+                <p>没有符合筛选条件的日志</p>
+                <p className="text-sm mt-1 text-muted-foreground">调整事件类型或客户端 ID，或清除筛选后查看全部记录</p>
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="mt-4 px-4 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  清除筛选条件
+                </button>
+              </>
+            ) : (
+              <>
+                <p>暂无安全日志</p>
+                <p className="text-sm mt-1 text-muted-foreground">安全事件将在此显示</p>
+              </>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -208,7 +281,7 @@ export default function SecurityPage() {
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
                       {log.clientId ? (
-                        <span title={log.clientId}>{log.clientId.slice(0, 8)}...</span>
+                        <span title={log.clientId}>{log.clientId.slice(0, 8)}…</span>
                       ) : (
                         '-'
                       )}

@@ -167,7 +167,7 @@ export function CertificateTrustSection({ relayApiUrl }: CertificateTrustSection
             {cert ? (
               <div className="space-y-0.5 text-xs">
                 <div className="flex items-center gap-1.5 text-sm text-foreground">
-                  <ShieldCheck className="size-3.5 text-success" />
+                  <ShieldCheck className="size-3.5 text-success" aria-hidden="true" />
                   <span className="truncate">{cert.subject}</span>
                 </div>
                 <p className="text-muted-foreground">签发者：{cert.issuer}</p>
@@ -184,27 +184,34 @@ export function CertificateTrustSection({ relayApiUrl }: CertificateTrustSection
           </div>
         ) : (
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <ShieldAlert className="size-3.5 shrink-0" />
+            <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
             尚未导入自托管证书。若 Relay 使用公共 CA 签发的证书，无需导入。
           </p>
         )}
 
-        {problem && <p className="text-xs text-danger-text">{problem}</p>}
+        {problem && <p role="alert" className="text-xs text-danger-text">{problem}</p>}
 
         {/* 操作 */}
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="secondary" size="sm" onClick={handleImport} disabled={busy !== 'idle'}>
-            {busy === 'import' ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
+            {busy === 'import' ? (
+              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Upload className="size-3.5" aria-hidden="true" />
+            )}
             {imported ? '更换证书' : '导入根证书'}
           </Button>
           {imported && (
             <Button variant="ghost" size="sm" onClick={handleClear} disabled={busy !== 'idle' || trust?.fromEnvironment}>
-              <Trash2 className="size-3.5" />
+              <Trash2 className="size-3.5" aria-hidden="true" />
               移除
             </Button>
           )}
           <Button variant="ghost" size="sm" onClick={handleRefresh} disabled={busy !== 'idle'}>
-            <RefreshCw className={`size-3.5 ${busy === 'refresh' ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`size-3.5 ${busy === 'refresh' ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
             重新读取信任库
           </Button>
           <Button
@@ -213,23 +220,31 @@ export function CertificateTrustSection({ relayApiUrl }: CertificateTrustSection
             onClick={handleVerify}
             disabled={verify.state === 'checking'}
           >
-            {verify.state === 'checking' ? <Loader2 className="size-3.5 animate-spin" /> : null}
+            {verify.state === 'checking' ? (
+              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+            ) : null}
             验证当前 Relay
           </Button>
         </div>
 
         {message && (
-          <p className={`text-xs ${message.tone === 'success' ? 'text-success' : 'text-danger-text'}`}>
+          <p
+            role={message.tone === 'error' ? 'alert' : 'status'}
+            className={`text-xs ${message.tone === 'success' ? 'text-success' : 'text-danger-text'}`}
+          >
             {message.text}
           </p>
         )}
 
         {/* 验证结果 */}
         {verify.state === 'done' && (
-          <div className="rounded-sm bg-surface-subtle px-3 py-2 text-xs">
+          <div
+            role={verify.result.ok ? 'status' : 'alert'}
+            className="rounded-sm bg-surface-subtle px-3 py-2 text-xs"
+          >
             {verify.result.ok ? (
               <p className="flex items-center gap-1.5 text-success">
-                <ShieldCheck className="size-3.5" />
+                <ShieldCheck className="size-3.5" aria-hidden="true" />
                 证书校验通过
                 {verify.result.subject && <span className="text-muted-foreground">（{verify.result.subject}）</span>}
               </p>

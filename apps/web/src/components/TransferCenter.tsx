@@ -86,20 +86,22 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
   };
 
   return (
-    <div className="bg-card rounded-lg shadow-lg flex flex-col h-full">
+    // 自身不再绘制卡片/阴影：由宿主（桌面固定侧栏或移动端抽屉）提供表面，
+    // 面板只负责铺满可用高度并把滚动限制在列表区域
+    <div className="flex h-full min-h-0 flex-col">
       {/* Header */}
-      <div className="px-4 py-3 border-b border-border flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <HardDrive className="w-5 h-5 text-primary" />
-          <h3 className="font-semibold text-foreground">传输中心</h3>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <HardDrive className="h-5 w-5 shrink-0 text-accent-text" aria-hidden="true" />
+          <h2 className="font-semibold text-foreground">传输中心</h2>
           {activeRows.length > 0 && (
-            <span className="px-2 py-0.5 text-xs bg-primary/10 text-primary rounded-full">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
               {activeRows.length} 进行中
             </span>
           )}
         </div>
         {(completedDownloads > 0 || onClose) && (
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             {completedDownloads > 0 && (
               <button
                 type="button"
@@ -107,7 +109,7 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
                 className="flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-secondary rounded transition-colors"
                 title="仅清除状态为已完成的下载记录，不影响上传与失败/取消的任务"
               >
-                <Trash2 className="w-3 h-3" />
+                <Trash2 className="w-3 h-3" aria-hidden="true" />
                 清除已完成下载
               </button>
             )}
@@ -125,8 +127,8 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
         )}
       </div>
 
-      {/* Tabs */}
-      <div className="px-4 py-2 border-b border-border flex gap-1 overflow-x-auto">
+      {/* Tabs：四等分网格，窄到 320px 时也不会横向溢出或出现横向滚动条 */}
+      <div className="grid shrink-0 grid-cols-4 gap-1 border-b border-border px-4 py-2">
         {([
           { key: 'all', label: '全部', count: rows.length },
           { key: 'downloading', label: '下载', count: rows.filter((row) => row.kind === 'download' && isActiveTransfer(row)).length },
@@ -135,27 +137,28 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
         ] as const).map((tab) => (
           <button
             key={tab.key}
+            type="button"
             onClick={() => setActiveTab(tab.key)}
             aria-pressed={activeTab === tab.key}
-            className={`px-3 py-1 text-xs rounded-full transition-colors whitespace-nowrap ${
+            className={`flex min-w-0 items-center justify-center whitespace-nowrap rounded-full px-1 py-1 text-xs transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
               activeTab === tab.key
-                ? 'bg-primary text-white'
+                ? 'bg-primary text-primary-foreground'
                 : 'bg-secondary text-muted-foreground hover:text-foreground'
             }`}
           >
             {tab.label}
             {tab.count > 0 && (
-              <span className="ml-1 opacity-75">({tab.count})</span>
+              <span className="ml-0.5 tabular-nums">({tab.count})</span>
             )}
           </button>
         ))}
       </div>
 
-      {/* Transfer List */}
-      <div className="flex-1 overflow-auto">
+      {/* Transfer List：仅列表区域滚动，条目溢出时才出现纵向滚动条 */}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-48 text-muted-foreground">
-            <HardDrive className="w-12 h-12 mb-2 opacity-30" />
+          <div className="flex h-full min-h-40 flex-col items-center justify-center px-4 py-8 text-muted-foreground">
+            <HardDrive className="mb-2 h-12 w-12 opacity-30" aria-hidden="true" />
             <p className="text-sm">暂无传输任务</p>
           </div>
         ) : (
@@ -174,7 +177,7 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
 
       {/* Footer Stats */}
       {rows.length > 0 && (
-        <div className="px-4 py-2 border-t border-border text-xs text-muted-foreground flex items-center justify-between">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border px-4 py-2 text-xs text-muted-foreground">
           <span>总传输: {formatFileSize(totalBytes)}</span>
           {averageSpeed > 0 && (
             <span>平均速度: {formatSpeed(averageSpeed)}</span>
@@ -210,23 +213,23 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
         {/* Icon */}
         <div className="mt-0.5">
           {isDownloading ? (
-            <ArrowDownToLine className="w-5 h-5 text-blue-500" />
+            <ArrowDownToLine className="w-5 h-5 text-accent-text" aria-hidden="true" />
           ) : (
-            <ArrowUpFromLine className="w-5 h-5 text-green-500" />
+            <ArrowUpFromLine className="w-5 h-5 text-success" aria-hidden="true" />
           )}
         </div>
 
         {/* Info */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm text-foreground truncate">{transfer.fileName}</span>
+            <span className="text-sm text-foreground truncate" title={transfer.fileName}>{transfer.fileName}</span>
             <div className="flex items-center gap-1 shrink-0">
               {transfer.resumed && (
                 <span
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] bg-warning/15 text-warning"
                   title="刷新后从上次中断处继续"
                 >
-                  <RotateCcw className="w-3 h-3" />
+                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
                   恢复
                 </span>
               )}
@@ -238,27 +241,27 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
               {isActive && (
                 <button
                   onClick={onCancel}
-                  className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-destructive transition-colors"
+                  className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-destructive transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   title="取消"
                   aria-label={`取消 ${transfer.fileName} 的传输`}
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               )}
-              {isCompleted && <CheckCircle className="w-4 h-4 text-green-500" />}
+              {isCompleted && <CheckCircle className="w-4 h-4 text-success" aria-hidden="true" />}
               {isError && (transfer.kind === 'download' || hasRetryableUpload(transfer.id)) && (
                 <button
                   onClick={onRetry}
-                  className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-primary transition-colors"
+                  className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-primary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   title="重试"
                   aria-label={`重试 ${transfer.fileName} 的传输`}
                 >
-                  <RotateCcw className="w-4 h-4" />
+                  <RotateCcw className="w-4 h-4" aria-hidden="true" />
                 </button>
               )}
-              {isError && <XCircle className="w-4 h-4 text-destructive" />}
-              {isCancelled && <XCircle className="w-4 h-4 text-muted-foreground" />}
-              {isSkipped && <XCircle className="w-4 h-4 text-muted-foreground" />}
+              {isError && <XCircle className="w-4 h-4 text-danger-text" aria-hidden="true" />}
+              {isCancelled && <XCircle className="w-4 h-4 text-muted-foreground" aria-hidden="true" />}
+              {isSkipped && <XCircle className="w-4 h-4 text-muted-foreground" aria-hidden="true" />}
             </div>
           </div>
 
@@ -274,7 +277,7 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
                 aria-label={`${transfer.fileName} 传输进度`}
               >
                 <div
-                  className={`h-full rounded-full transition-[width,background-color] duration-300 ${isPaused ? 'bg-amber-500' : 'bg-primary'}`}
+                  className={`h-full rounded-full transition-[width,background-color] duration-300 ${isPaused ? 'bg-warning' : 'bg-primary'}`}
                   style={{ width: `${transfer.progress}%` }}
                 />
               </div>
@@ -283,13 +286,13 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
                   <span className="tabular-nums">{formatFileSize(transfer.transferredBytes)} / {formatFileSize(transfer.fileSize)}</span>
                   {/* 续传起点是固定值（暂存里已有的字节），不会随进度增长 */}
                   {transfer.resumeFrom !== undefined && transfer.resumeFrom > 0 && (
-                    <span className="ml-2 text-amber-600" title="本次从中断处继续，未从头下载">
+                    <span className="ml-2 text-warning" title="本次从中断处继续，未从头下载">
                       续传自 {formatFileSize(transfer.resumeFrom)}
                     </span>
                   )}
                 </span>
                 <span className="flex items-center gap-2 tabular-nums">
-                  {isPaused && <span className="text-amber-600">等待重连</span>}
+                  {isPaused && <span className="text-warning">等待重连</span>}
                   {transfer.speed > 0 && <span>{formatSpeed(transfer.speed)}</span>}
                   {transfer.eta > 0 && transfer.eta < 3600 && (
                     <span>剩余 {formatEta(transfer.eta)}</span>
@@ -305,7 +308,7 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
             <div className="mt-1 text-xs text-muted-foreground">
               {isCompleted && <span>已完成 · {formatFileSize(transfer.fileSize)}</span>}
               {isError && (
-                <span className="text-destructive">
+                <span className="text-danger-text">
                   失败{transfer.error ? `：${transfer.error}` : ''}
                   {canRetry && <span className="text-muted-foreground"> · 可点击右侧重试</span>}
                 </span>
@@ -347,7 +350,7 @@ function TransportBadge({
     <span
       className={`px-1.5 py-0.5 text-[10px] leading-none rounded border ${
         isP2p
-          ? 'border-green-500/40 text-green-600 bg-green-500/10'
+          ? 'border-success/40 text-success bg-success/10'
           : 'border-border text-muted-foreground bg-secondary/60'
       }`}
       title={title}

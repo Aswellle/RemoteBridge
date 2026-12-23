@@ -106,8 +106,10 @@ describe('FileList', () => {
       expect(list.contains(el as Node)).toBe(false);
     }
 
-    // 列头是纯视觉提示，不进入无障碍树
-    const header = document.querySelector('[aria-hidden="true"]');
+    // 列头是纯视觉提示，不进入无障碍树（装饰性图标同样 aria-hidden，需按文本定位列头）
+    const header = Array.from(document.querySelectorAll('[aria-hidden="true"]')).find((el) =>
+      el.textContent?.includes('名称'),
+    );
     expect(header?.textContent).toContain('名称');
     expect(list.contains(header as Node)).toBe(false);
 

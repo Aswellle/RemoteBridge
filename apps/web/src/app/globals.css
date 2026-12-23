@@ -84,8 +84,10 @@
     cursor: pointer;
   }
 
+  /* 占位符跟随主题的 muted-foreground：固定 gray-400 在浅色输入框上约 2.0–2.4:1，
+     达不到 4.5:1；显式指定 placeholder:text-muted-foreground 的输入框仍由工具类覆盖 */
   ::placeholder {
-    color: #9ca3af; /* v3 colors.gray.400 */
+    color: hsl(var(--muted-foreground));
     opacity: 1;
   }
 

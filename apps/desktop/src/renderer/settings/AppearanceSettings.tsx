@@ -19,8 +19,8 @@ export interface AppearanceSettingsProps {
 
 export function AppearanceSettings({ theme, onThemeChange, feedback }: AppearanceSettingsProps) {
   const options: { value: 'dark' | 'light'; label: string; icon: React.ReactNode }[] = [
-    { value: 'dark', label: '暗色', icon: <Moon className="[&>svg]:size-[18px]" /> },
-    { value: 'light', label: '亮色', icon: <Sun className="[&>svg]:size-[18px]" /> },
+    { value: 'dark', label: '暗色', icon: <Moon className="[&>svg]:size-[18px]" aria-hidden="true" /> },
+    { value: 'light', label: '亮色', icon: <Sun className="[&>svg]:size-[18px]" aria-hidden="true" /> },
   ];
 
   return (
@@ -43,6 +43,7 @@ export function AppearanceSettings({ theme, onThemeChange, feedback }: Appearanc
             return (
               <button
                 key={opt.value}
+                type="button"
                 role="radio"
                 aria-checked={isActive}
                 onClick={() => onThemeChange(opt.value)}

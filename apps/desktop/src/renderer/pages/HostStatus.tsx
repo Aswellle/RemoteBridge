@@ -145,7 +145,7 @@ export default function HostStatusPage({
                   />
                   <h2
                     id="host-availability-heading"
-                    className="text-2xl font-semibold text-foreground"
+                    className="text-xl font-semibold text-foreground"
                   >
                     {availability.title}
                   </h2>

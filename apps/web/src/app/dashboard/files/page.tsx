@@ -52,10 +52,11 @@ export default function FilesPage() {
     focusContainer: true,
   });
 
-  // 面板打开时窗口放大到桌面断点：桌面已有固定传输侧栏，关闭面板并解除主内容 inert
+  // 面板打开时窗口放大到桌面断点（xl，与右侧传输侧栏的显示断点一致）：
+  // 桌面已有固定传输侧栏，关闭面板并解除主内容 inert
   useEffect(() => {
     if (!transferOpen) return;
-    const desktopQuery = window.matchMedia('(min-width: 1024px)');
+    const desktopQuery = window.matchMedia('(min-width: 1280px)');
     const onDesktopChange = (event: MediaQueryListEvent) => {
       if (event.matches) setTransferOpen(false);
     };
@@ -122,10 +123,16 @@ export default function FilesPage() {
 
   return (
     <>
-      <div className="px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-24 lg:pb-8 flex flex-col lg:flex-row gap-4 lg:gap-6 lg:h-full">
-        {/* 左侧: 文件浏览 */}
-        <div className="flex-1 min-w-0" inert={transferOpen}>
-          <h1 className="text-xl sm:text-2xl font-semibold mb-4 sm:mb-6">文件浏览</h1>
+      {/* 桌面端（xl+）：固定双栏，左右各自在自己的区域内滚动，互不带动整页滚动 */}
+      <div className="flex flex-col xl:h-full xl:min-h-0 xl:flex-row">
+        {/* 左侧: 文件浏览（自身的滚动区） */}
+        <section
+          aria-label="文件浏览"
+          className="min-w-0 px-4 pb-24 pt-6 sm:px-6 sm:pt-8 xl:h-full xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain xl:px-8 xl:pb-8 xl:pt-6"
+          inert={transferOpen}
+        >
+          {/* 标题仅供读屏与标题层级，不再占用首屏一行空间 */}
+          <h1 className="sr-only text-2xl font-semibold">文件浏览</h1>
 
           {/* 收藏与最近访问 */}
           <FileShortcuts hostId={hostId} currentPath={currentPath} onNavigate={handleDirClick} />
@@ -133,12 +140,12 @@ export default function FilesPage() {
           {/* 面包屑 */}
           <Breadcrumb items={breadcrumbs} onNavigate={handleBreadcrumbClick} />
 
-          {/* 文件列表 */}
-          <div className="mt-4 bg-card rounded-lg shadow-lg overflow-hidden">
+          {/* 文件列表：用扁平边框建立边界，不再使用悬浮阴影卡片 */}
+          <div className="mt-4 overflow-hidden rounded-lg border border-border bg-card">
             {isLoadingDir ? (
               <div className="flex items-center justify-center py-12">
-                <Loader2 className="animate-spin h-8 w-8 text-primary mr-3" />
-                <span className="text-muted-foreground">加载中…</span>
+                <Loader2 className="animate-spin h-8 w-8 text-primary mr-3" aria-hidden="true" />
+                <span role="status" className="text-muted-foreground">加载中…</span>
               </div>
             ) : (
               <FileList
@@ -151,17 +158,20 @@ export default function FilesPage() {
               />
             )}
           </div>
-        </div>
+        </section>
 
-        {/* 右侧: 桌面端固定传输中心 */}
-        <aside className="hidden lg:block w-96 shrink-0 h-[calc(100dvh-12rem)]">
+        {/* 右侧: 桌面端固定传输中心，贴齐视口边缘，用竖向分隔线与左侧划界 */}
+        <aside
+          aria-label="传输中心"
+          className="hidden xl:flex xl:h-full xl:min-h-0 xl:w-96 xl:shrink-0 xl:flex-col xl:border-l xl:border-border xl:bg-card"
+        >
           <TransferCenter />
         </aside>
       </div>
 
       {/* 移动端: 传输摘要条（固定底部，不占用文件浏览首屏） */}
       <div
-        className="lg:hidden fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card px-4 py-2 shadow-lg"
+        className="xl:hidden fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card px-4 py-2 shadow-lg"
         inert={transferOpen}
       >
         <MobileTransferSummary
@@ -172,7 +182,7 @@ export default function FilesPage() {
       </div>
 
       {/* 移动端: 传输面板（保持挂载以保留面板内标签选择，关闭时仅隐藏） */}
-      <div className={transferOpen ? 'lg:hidden fixed inset-0 z-50' : 'hidden'}>
+      <div className={transferOpen ? 'xl:hidden fixed inset-0 z-50' : 'hidden'}>
         <div
           className="absolute inset-0 bg-black/60"
           onClick={closeTransferSheet}
