@@ -46,9 +46,15 @@ export function SettingsSidebar({ active, onChange }: SettingsSidebarProps) {
       >
         {/* 活跃指示条 */}
         {isActive && (
-          <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r bg-accent-solid" />
+          <span
+            className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r bg-accent-solid"
+            aria-hidden="true"
+          />
         )}
-        <span className={isActive ? 'text-accent-text' : 'text-muted-foreground/70'}>
+        <span
+          className={isActive ? 'text-accent-text' : 'text-muted-foreground/70'}
+          aria-hidden="true"
+        >
           {item.icon}
         </span>
         <span>{item.label}</span>
@@ -57,7 +63,7 @@ export function SettingsSidebar({ active, onChange }: SettingsSidebarProps) {
   };
 
   return (
-    <aside
+    <nav
       className="w-56 shrink-0 flex flex-col gap-0.5 py-4"
       aria-label="设置导航"
     >
@@ -70,6 +76,6 @@ export function SettingsSidebar({ active, onChange }: SettingsSidebarProps) {
         高级
       </div>
       {ADVANCED_NAV_ITEMS.map(renderItem)}
-    </aside>
+    </nav>
   );
 }

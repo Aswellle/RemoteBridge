@@ -142,7 +142,7 @@ describe('Desktop 设置保存模型', () => {
   }
 
   async function openSection(container: HTMLElement, label: string): Promise<void> {
-    const nav = container.querySelector('aside[aria-label="设置导航"]');
+    const nav = container.querySelector('nav[aria-label="设置导航"]');
     if (!nav) throw new Error('settings nav missing');
     const item = Array.from(nav.querySelectorAll<HTMLButtonElement>('button'))
       .find((b) => b.textContent?.trim() === label);
@@ -174,7 +174,7 @@ describe('Desktop 设置保存模型', () => {
     expect(container.textContent).not.toContain('修改后需点击底部「保存」才会生效');
 
     // 高级分组位于侧栏末尾，包含本地 Relay
-    const nav = container.querySelector('aside[aria-label="设置导航"]') as HTMLElement;
+    const nav = container.querySelector('nav[aria-label="设置导航"]') as HTMLElement;
     expect(nav.textContent).toContain('高级');
     expect(nav.textContent).toContain('本地 Relay');
 
