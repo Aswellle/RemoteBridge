@@ -180,7 +180,7 @@ export function LocalRelaySettings({
             className="mt-2 h-44 overflow-y-auto rounded-sm bg-surface-subtle p-2 font-mono text-xs text-muted-foreground"
           >
             {logs.length === 0 ? (
-              <span className="text-muted-foreground/50">暂无日志</span>
+              <span className="text-muted-foreground">暂无日志</span>
             ) : (
               logs.map((line, i) => <div key={i}>{line}</div>)
             )}
