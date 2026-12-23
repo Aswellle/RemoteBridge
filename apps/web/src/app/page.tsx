@@ -267,7 +267,7 @@ export default function HomePage() {
         <div className="mt-6 pt-4 border-t border-border/40">
           <p className="text-xs text-muted-foreground flex items-center gap-1.5">
             <Shield className="w-3.5 h-3.5 shrink-0" />
-            安全连接 · 端到端加密 · 无需开放端口
+            加密传输 · 无需开放端口
           </p>
         </div>
       </aside>
