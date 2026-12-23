@@ -411,16 +411,16 @@ function MessageBubble({ message }: MessageBubbleProps) {
           }`}
         >
           <div className="flex items-start gap-3">
-            <File className="w-8 h-8 shrink-0 text-primary mt-0.5" />
+            <File className="w-8 h-8 shrink-0 text-accent-text mt-0.5" aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium truncate">{fileName}</p>
+              <p className="text-sm font-medium truncate" title={fileName}>{fileName}</p>
               {fileSize !== undefined && (
                 <p className="text-xs text-muted-foreground">{formatFileSize(fileSize)}</p>
               )}
               {uploadStatus === 'uploading' && (
                 <div className="mt-2">
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1">
-                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
                     发送中 {uploadProgress ?? 0}%
                   </div>
                   <div className="h-1 bg-secondary rounded-full overflow-hidden">
@@ -433,21 +433,21 @@ function MessageBubble({ message }: MessageBubbleProps) {
               )}
               {uploadStatus === 'paused' && (
                 <div className="mt-2">
-                  <div className="flex items-center gap-1.5 text-xs text-amber-600 mb-1">
-                    <Loader2 className="w-3 h-3" />
+                  <div className="flex items-center gap-1.5 text-xs text-warning mb-1">
+                    <Loader2 className="w-3 h-3" aria-hidden="true" />
                     等待重连后继续 {uploadProgress ?? 0}%
                   </div>
                   <div className="h-1 bg-secondary rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-amber-500 rounded-full transition-[width]"
+                      className="h-full bg-warning rounded-full transition-[width]"
                       style={{ width: `${uploadProgress ?? 0}%` }}
                     />
                   </div>
                 </div>
               )}
               {uploadStatus === 'completed' && (
-                <div className="flex items-center gap-1 mt-1 text-xs text-green-500">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
+                <div className="flex items-center gap-1 mt-1 text-xs text-success">
+                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>已送达桌面端</span>
                   {savedPath && (
                     <span className="text-muted-foreground truncate max-w-[160px]" title={savedPath}>
@@ -457,8 +457,8 @@ function MessageBubble({ message }: MessageBubbleProps) {
                 </div>
               )}
               {uploadStatus === 'error' && (
-                <div className="flex items-center gap-1 mt-1 text-xs text-destructive">
-                  <XCircle className="w-3.5 h-3.5 shrink-0" />
+                <div className="flex items-center gap-1 mt-1 text-xs text-danger-text">
+                  <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span className="truncate" title={uploadError}>
                     发送失败{uploadError ? `：${uploadError}` : ''}
                   </span>
@@ -466,7 +466,7 @@ function MessageBubble({ message }: MessageBubbleProps) {
               )}
               {uploadStatus === 'skipped' && (
                 <div className="flex items-center gap-1 mt-1 text-xs text-muted-foreground">
-                  <MinusCircle className="w-3.5 h-3.5 shrink-0" />
+                  <MinusCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span className="truncate" title={uploadError}>
                     已跳过{uploadError ? `：${uploadError}` : ''}
                   </span>
@@ -474,7 +474,7 @@ function MessageBubble({ message }: MessageBubbleProps) {
               )}
             </div>
           </div>
-          <p className={`text-xs mt-2 ${isMe ? 'text-muted-foreground' : 'text-muted-foreground'}`}>
+          <p className="text-xs mt-2 text-muted-foreground">
             {formatRelativeTime(message.timestamp)}
           </p>
         </div>

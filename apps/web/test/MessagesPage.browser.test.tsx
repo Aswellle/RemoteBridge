@@ -15,6 +15,12 @@ const { mockState } = vi.hoisted(() => {
       type: string;
       timestamp: number;
       deliveryState?: 'queued' | 'accepted' | 'delivered' | 'read' | 'failed';
+      fileName?: string;
+      fileSize?: number;
+      uploadStatus?: 'uploading' | 'completed' | 'error' | 'skipped' | 'paused';
+      uploadProgress?: number;
+      uploadError?: string;
+      savedPath?: string;
     }>,
     sendMessage: vi.fn(),
     sendFile: vi.fn(),
@@ -418,5 +424,57 @@ describe('MessagesPage (component)', () => {
     });
     rerender(root, <MessagesPage />);
     expect(container.textContent).not.toContain('跳到最新');
+  });
+
+  it('uses semantic colors for file upload states and exposes the full filename via title', () => {
+    const longName = '季度报告-最终版本-含附录与全部财务报表汇总-2026.pdf';
+    mockState.messages = [
+      {
+        id: 'f1',
+        content: '',
+        direction: 'client_to_host',
+        type: 'file',
+        timestamp: 1000,
+        fileName: longName,
+        fileSize: 1024,
+        uploadStatus: 'paused',
+        uploadProgress: 40,
+      },
+      {
+        id: 'f2',
+        content: '',
+        direction: 'client_to_host',
+        type: 'file',
+        timestamp: 2000,
+        fileName: 'done.txt',
+        fileSize: 10,
+        uploadStatus: 'completed',
+      },
+      {
+        id: 'f3',
+        content: '',
+        direction: 'client_to_host',
+        type: 'file',
+        timestamp: 3000,
+        fileName: 'failed.txt',
+        fileSize: 10,
+        uploadStatus: 'error',
+        uploadError: 'HASH_MISMATCH',
+      },
+    ];
+    const container = render(<MessagesPage />);
+
+    const nameEl = Array.from(container.querySelectorAll('p')).find((p) => p.textContent === longName);
+    expect(nameEl?.getAttribute('title')).toBe(longName);
+    expect(container.querySelector('.text-warning')).not.toBeNull();
+    expect(container.querySelector('.bg-warning')).not.toBeNull();
+    expect(container.querySelector('.text-success')).not.toBeNull();
+    const errorLine = Array.from(container.querySelectorAll('.text-danger-text')).find((el) =>
+      el.textContent?.includes('发送失败'),
+    );
+    expect(errorLine).toBeTruthy();
+    expect(container.innerHTML).not.toContain('text-amber-600');
+    expect(container.innerHTML).not.toContain('bg-amber-500');
+    expect(container.innerHTML).not.toContain('text-green-500');
   });
 });
