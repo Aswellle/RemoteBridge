@@ -60,20 +60,20 @@ export default function FileShortcuts({ hostId, currentPath, onNavigate }: FileS
           type="button"
           onClick={handleToggleFavorite}
           aria-pressed={favorite}
-          className={`inline-flex min-h-[28px] items-center gap-1 rounded-full border px-3 transition-colors ${
+          className={`inline-flex min-h-[28px] items-center gap-1 rounded-full border px-3 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
             favorite
-              ? 'border-amber-400/60 bg-amber-400/10 text-amber-600'
+              ? 'border-accent-border/40 bg-accent-surface/10 text-accent-text'
               : 'border-border text-muted-foreground hover:text-foreground'
           }`}
         >
-          <Star className={`h-3.5 w-3.5 ${favorite ? 'fill-current' : ''}`} />
+          <Star className={`h-3.5 w-3.5 ${favorite ? 'fill-current' : ''}`} aria-hidden="true" />
           {favorite ? '已收藏' : '收藏当前目录'}
         </button>
       )}
 
       {favorites.length > 0 && (
         <span className="inline-flex flex-wrap items-center gap-1">
-          <Star className="h-3.5 w-3.5 text-amber-500" />
+          <Star className="h-3.5 w-3.5 text-accent-text" aria-hidden="true" />
           {favorites.map((item) => (
             <button
               key={`fav:${item.path}`}
@@ -82,7 +82,7 @@ export default function FileShortcuts({ hostId, currentPath, onNavigate }: FileS
               title={item.path}
               className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-muted px-3 text-foreground hover:bg-muted/70"
             >
-              <Folder className="h-3 w-3" />
+              <Folder className="h-3 w-3" aria-hidden="true" />
               {item.name}
             </button>
           ))}
@@ -91,7 +91,7 @@ export default function FileShortcuts({ hostId, currentPath, onNavigate }: FileS
 
       {recent.length > 0 && (
         <span className="inline-flex flex-wrap items-center gap-1">
-          <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+          <Clock className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
           {recent.map((item) => (
             <button
               key={`recent:${item.path}`}

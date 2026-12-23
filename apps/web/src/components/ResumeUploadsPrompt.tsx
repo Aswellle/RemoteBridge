@@ -120,7 +120,7 @@ export function ResumeUploadsPrompt() {
   return (
     <div className="border-b border-border bg-warning/10 px-4 py-3">
       <div className="flex items-start gap-2">
-        <RotateCcw className="w-4 h-4 mt-0.5 text-amber-600 shrink-0" />
+        <RotateCcw className="w-4 h-4 mt-0.5 text-warning shrink-0" aria-hidden="true" />
         <div className="flex-1 min-w-0">
           <p className="text-sm font-medium text-foreground">
             有 {records.length} 个上传等待恢复
@@ -142,16 +142,17 @@ export function ResumeUploadsPrompt() {
                   <span className="flex items-center gap-1 shrink-0">
                     {hasHandle && (
                       <button
+                        type="button"
                         onClick={() => void handleRestoreFromHandle(record)}
                         disabled={busy === record.uploadId}
                         className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-primary/40 bg-primary/10 hover:bg-primary/20 text-primary disabled:opacity-50 transition-colors"
                       >
-                        <FileKey className="w-3.5 h-3.5" />
+                        <FileKey className="w-3.5 h-3.5" aria-hidden="true" />
                         {busy === record.uploadId ? '恢复中…' : '自动续传'}
                       </button>
                     )}
                     <label className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-border bg-secondary hover:bg-secondary/70 cursor-pointer transition-colors">
-                      <Upload className="w-3.5 h-3.5" />
+                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                       选择文件继续
                       {/* sr-only 而非 hidden：display:none 的输入不可聚焦，
                           键盘用户将无法执行恢复上传的唯一入口 */}
@@ -167,12 +168,13 @@ export function ResumeUploadsPrompt() {
                     </label>
                   </span>
                   <button
+                    type="button"
                     onClick={() => handleDismiss(record)}
                     className="p-1 rounded text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors shrink-0"
                     title="忽略此记录"
                     aria-label={`忽略 ${record.fileName}`}
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                 </li>
               );

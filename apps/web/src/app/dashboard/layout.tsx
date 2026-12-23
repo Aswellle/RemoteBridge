@@ -76,7 +76,7 @@ function SidebarContent({
       </div>
 
       {/* 导航（始终可见 —— 不依赖连接状态，重连期间也能正常切换页面） */}
-      <nav className="flex-1 mt-2" role="navigation">
+      <nav className="flex-1 mt-2">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           return (
@@ -103,12 +103,12 @@ function SidebarContent({
                     transition={{ type: 'spring', stiffness: 350, damping: 30 }}
                   />
                 )}
-                <Icon className="w-5 h-5 mr-3 shrink-0" />
+                <Icon className="w-5 h-5 mr-3 shrink-0" aria-hidden="true" />
                 <span className="text-sm font-medium">{item.label}</span>
 
                 {/* 消息未读数 */}
                 {item.href === '/dashboard/messages' && unreadCount > 0 && (
-                  <span className="ml-auto bg-red-500 text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
+                  <span className="ml-auto bg-destructive text-destructive-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
                     {unreadCount > 99 ? '99+' : unreadCount}
                   </span>
                 )}
@@ -122,13 +122,14 @@ function SidebarContent({
       <div className="p-4 border-t border-border">
         <div className="flex items-center mb-3" aria-live="polite">
           <div
+            aria-hidden="true"
             className={`w-2 h-2 rounded-full mr-2 ${
               connectionStatus === 'connected'
-                ? 'bg-green-500 animate-pulse'
+                ? 'bg-success animate-pulse'
                 : connectionStatus === 'connecting'
-                ? 'bg-yellow-500 animate-pulse'
+                ? 'bg-warning animate-pulse'
                 : connectionStatus === 'error'
-                ? 'bg-red-500'
+                ? 'bg-destructive'
                 : 'bg-muted-foreground'
             }`}
           />
@@ -136,7 +137,7 @@ function SidebarContent({
             {connectionStatus === 'connected'
               ? '已连接'
               : connectionStatus === 'connecting'
-              ? '连接中...'
+              ? '连接中…'
               : connectionStatus === 'error'
               ? '连接错误'
               : '未连接'}
@@ -146,9 +147,9 @@ function SidebarContent({
         {connectionStatus === 'connected' && !confirmingReturn && (
           <button
             onClick={onDisconnect}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm rounded-lg transition-colors"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Unlink className="w-4 h-4" />
+            <Unlink className="w-4 h-4" aria-hidden="true" />
             断开连接
           </button>
         )}
@@ -159,13 +160,13 @@ function SidebarContent({
             <div className="flex gap-2">
               <button
                 onClick={() => setConfirmingReturn(false)}
-                className="flex-1 px-2 py-1.5 text-xs rounded-lg bg-secondary hover:bg-secondary/80 text-foreground transition-colors"
+                className="flex-1 px-2 py-1.5 text-xs rounded-lg bg-secondary hover:bg-secondary/80 text-foreground transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
               >
                 取消
               </button>
               <button
                 onClick={onReturnToConnect}
-                className="flex-1 px-2 py-1.5 text-xs rounded-lg bg-primary hover:bg-primary/90 text-white transition-colors"
+                className="flex-1 px-2 py-1.5 text-xs rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
               >
                 断开并返回连接页
               </button>
@@ -174,7 +175,7 @@ function SidebarContent({
         ) : (
           <button
             onClick={() => connectionStatus === 'connected' ? setConfirmingReturn(true) : onReturnToConnect()}
-            className={`mt-2 w-full px-3 py-2 text-foreground text-sm rounded-lg border border-primary/30 transition-colors ${
+            className={`mt-2 w-full px-3 py-2 text-foreground text-sm rounded-lg border border-primary/30 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
               connectionStatus === 'connected' ? 'bg-primary/10 hover:bg-primary/20' : 'bg-primary/20 hover:bg-primary/30'
             }`}
           >
