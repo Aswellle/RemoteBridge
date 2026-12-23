@@ -221,15 +221,18 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
             共 {total} 条记录
           </span>
           <Button variant="secondary" onClick={refreshWithCurrentFilters}>
-            <RefreshCw className="size-3.5" />
+            <RefreshCw className="size-3.5" aria-hidden="true" />
             刷新
           </Button>
         </div>
       </div>
       {error && (
-        <div className="mb-4 flex items-start justify-between gap-3 rounded-sm bg-surface-warning/10 px-3 py-2">
+        <div
+          role="alert"
+          className="mb-4 flex items-start justify-between gap-3 rounded-sm bg-surface-warning/10 px-3 py-2"
+        >
           <div className="flex items-start gap-2 min-w-0">
-            <AlertCircle className="mt-0.5 size-4 shrink-0 text-warning" />
+            <AlertCircle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
             <div className="min-w-0">
               <p className="text-sm text-foreground">{error}</p>
               {error.includes('无法连接到 Relay') && (
@@ -246,7 +249,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
               </Button>
             )}
             <Button variant="secondary" onClick={refreshWithCurrentFilters}>
-              <RefreshCw className="size-3" />
+              <RefreshCw className="size-3" aria-hidden="true" />
               重试
             </Button>
           </div>
@@ -257,18 +260,18 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
       <div className="bg-surface-raised rounded-lg overflow-hidden">
         {loading ? (
           <div className="flex items-center justify-center py-12">
-            <Loader2 className="mr-3 size-6 animate-spin text-accent-solid" />
+            <Loader2 className="mr-3 size-6 animate-spin text-accent-solid" aria-hidden="true" />
             <span className="text-muted-foreground">加载中…</span>
           </div>
         ) : logs.length === 0 ? (
           <EmptyState
-            icon={<ClipboardList />}
+            icon={<ClipboardList aria-hidden="true" />}
             title="暂无安全日志"
             description="安全事件发生后会自动记录到此处"
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full text-sm" aria-label="安全日志">
               <thead>
                 <tr className="border-b border-[color-mix(in_srgb,currentColor_8%,transparent)] text-muted-foreground text-left">
                   <th className="px-4 py-3 font-medium">时间</th>
@@ -281,7 +284,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
               <tbody>
                 {logs.map((log) => (
                   <tr key={log.id} className="border-b border-[color-mix(in_srgb,currentColor_8%,transparent)] hover:bg-surface-hover transition-colors">
-                    <td className="px-4 py-3 text-foreground whitespace-nowrap">
+                    <td className="px-4 py-3 text-foreground whitespace-nowrap tabular-nums">
                       {formatTimestamp(log.createdAt)}
                     </td>
                     <td className="px-4 py-3">
@@ -291,7 +294,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
                       {log.clientId ? (
-                        <span title={log.clientId}>{log.clientId.slice(0, 8)}...</span>
+                        <span title={log.clientId}>{log.clientId.slice(0, 8)}…</span>
                       ) : (
                         '-'
                       )}

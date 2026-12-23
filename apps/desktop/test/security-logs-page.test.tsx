@@ -333,6 +333,7 @@ describe('SecurityLogsPage 筛选请求', () => {
     expect(getInput().value).toBe('client-err');
     expect(getSelect().value).toBe('AUTH_FAIL');
     expect(document.body.textContent).toContain('查询失败');
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('查询失败');
 
     await act(async () => {
       findButton('重试').click();
