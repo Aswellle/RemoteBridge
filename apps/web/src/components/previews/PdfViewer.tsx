@@ -149,7 +149,7 @@ export default function PdfViewer({ url, fileName, verified }: PdfViewerProps) {
             <a
               href={url}
               download={fileName}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-white text-sm rounded-lg transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors"
             >
               <Download className="w-4 h-4" />
               下载文件

@@ -151,14 +151,14 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
           <div className="w-px h-4 bg-secondary" />
           <button
             onClick={() => setShowLineNumbers(v => !v)}
-            className={`flex items-center gap-1 px-2 py-1 text-xs rounded ${showLineNumbers ? 'bg-primary text-white' : 'bg-secondary text-foreground'}`}
+            className={`flex items-center gap-1 px-2 py-1 text-xs rounded ${showLineNumbers ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground'}`}
           >
             <Hash className="w-3 h-3" />
             行号
           </button>
           <button
             onClick={() => setWordWrap(v => !v)}
-            className={`flex items-center gap-1 px-2 py-1 text-xs rounded ${wordWrap ? 'bg-primary text-white' : 'bg-secondary text-foreground'}`}
+            className={`flex items-center gap-1 px-2 py-1 text-xs rounded ${wordWrap ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground'}`}
           >
             <WrapText className="w-3 h-3" />
             自动换行
@@ -240,7 +240,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
           {isPartial && (
             <button
               onClick={onDownload}
-              className="px-2 py-0.5 text-xs bg-secondary hover:bg-primary hover:text-white rounded transition-colors"
+              className="px-2 py-0.5 text-xs bg-secondary hover:bg-primary hover:text-primary-foreground rounded transition-colors"
               title="加载更多内容（下载完整文件）"
             >
               下载查看全部

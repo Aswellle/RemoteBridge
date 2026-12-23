@@ -78,7 +78,7 @@ function TblBtn({
       title={title}
       onClick={onClick}
       className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md transition-colors ${
-        active ? 'bg-primary text-white shadow-sm' : 'text-foreground/80 hover:bg-secondary'
+        active ? 'bg-primary text-primary-foreground shadow-sm' : 'text-foreground/80 hover:bg-secondary'
       }`}
     >
       {children}
@@ -443,7 +443,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
             onClick={() => setShowToc((v) => !v)}
             title={showToc ? '隐藏目录' : '显示目录'}
             className={`p-1.5 rounded-md transition-colors ${
-              showToc ? 'bg-primary text-white' : 'hover:bg-secondary text-foreground/80'
+              showToc ? 'bg-primary text-primary-foreground' : 'hover:bg-secondary text-foreground/80'
             }`}
           >
             <List className="w-4 h-4" />
@@ -473,7 +473,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
             title="搜索"
             onClick={() => setSearchOpen((v) => !v)}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md transition-colors ${
-              searchOpen ? 'bg-primary text-white shadow-sm' : 'text-foreground/80 hover:bg-secondary'
+              searchOpen ? 'bg-primary text-primary-foreground shadow-sm' : 'text-foreground/80 hover:bg-secondary'
             }`}
           >
             <Search className="w-3.5 h-3.5" />

@@ -315,7 +315,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
         {/* export */}
         <button
           onClick={handleExport}
-          className="inline-flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md bg-primary text-white hover:bg-primary/90 transition-colors"
+          className="inline-flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
         >
           <Download className="w-4 h-4" />
           导出 CSV

@@ -186,7 +186,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
               )}
               <button
                 onClick={handleDownload}
-                className="flex items-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-primary hover:bg-primary/90 text-white text-sm rounded-lg transition-colors"
+                className="flex items-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors"
                 aria-label="下载文件"
               >
                 <Download className="w-4 h-4" />
@@ -216,7 +216,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                   <p className="text-sm text-muted-foreground mb-4">出于安全原因，HTML/SVG 等活跃内容文件不支持预览</p>
                   <button
                     onClick={handleDownload}
-                    className="px-6 py-2 bg-primary hover:bg-primary/90 text-white rounded-lg transition-colors"
+                    className="px-6 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg transition-colors"
                   >
                     下载文件
                   </button>
@@ -261,7 +261,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                       <div className="flex items-center justify-center gap-3">
                         <button
                           onClick={handleOpenNewTab}
-                          className="px-6 py-2 bg-primary hover:bg-primary/90 text-white rounded-lg transition-colors"
+                          className="px-6 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg transition-colors"
                         >
                           在新标签页打开
                         </button>

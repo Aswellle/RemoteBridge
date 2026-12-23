@@ -126,7 +126,7 @@ function PreviewContent() {
             <p>不支持预览此文件类型</p>
             <p className="text-sm mt-1">{fileName}</p>
             <a href={blobUrl} download={fileName}
-              className="mt-4 inline-block px-6 py-2 bg-primary text-white rounded-lg hover:bg-primary/90">
+              className="mt-4 inline-block px-6 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90">
               下载文件
             </a>
           </div>

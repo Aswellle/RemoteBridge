@@ -375,7 +375,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
                 type="button"
                 onClick={handleStart}
                 disabled={!canStart}
-                className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors"
+                className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-primary-foreground text-sm font-medium rounded-lg transition-colors"
               >
                 <Upload className="w-4 h-4" />
                 {checking ? '检查中…' : allSkipped ? '全部跳过' : `发送 ${filesToSend.length} 个`}

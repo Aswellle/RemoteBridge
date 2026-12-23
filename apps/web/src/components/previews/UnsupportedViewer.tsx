@@ -64,7 +64,7 @@ export default function UnsupportedViewer({ fileName, onDownload }: UnsupportedV
         </p>
         <button
           onClick={onDownload}
-          className="flex items-center gap-2 mx-auto px-8 py-3 bg-primary hover:bg-primary/90 text-white font-medium rounded-lg transition-colors"
+          className="flex items-center gap-2 mx-auto px-8 py-3 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg transition-colors"
         >
           <Download className="w-5 h-5" />
           下载文件

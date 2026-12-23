@@ -24,7 +24,7 @@ export default function NotConnected({
         <p className="text-sm text-muted-foreground mb-6 leading-relaxed">{description}</p>
         <Link
           href="/"
-          className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary hover:bg-primary/90 text-white text-sm font-medium rounded-lg transition-colors"
+          className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium rounded-lg transition-colors"
         >
           前往连接
         </Link>
