@@ -86,20 +86,22 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
   };
 
   return (
-    <div className="bg-card rounded-lg shadow-lg flex flex-col h-full">
+    // 自身不再绘制卡片/阴影：由宿主（桌面固定侧栏或移动端抽屉）提供表面，
+    // 面板只负责铺满可用高度并把滚动限制在列表区域
+    <div className="flex h-full min-h-0 flex-col">
       {/* Header */}
-      <div className="px-4 py-3 border-b border-border flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <HardDrive className="w-5 h-5 text-accent-text" aria-hidden="true" />
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <HardDrive className="h-5 w-5 shrink-0 text-accent-text" aria-hidden="true" />
           <h2 className="font-semibold text-foreground">传输中心</h2>
           {activeRows.length > 0 && (
-            <span className="px-2 py-0.5 text-xs bg-primary/10 text-primary rounded-full">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
               {activeRows.length} 进行中
             </span>
           )}
         </div>
         {(completedDownloads > 0 || onClose) && (
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             {completedDownloads > 0 && (
               <button
                 type="button"
@@ -125,8 +127,8 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
         )}
       </div>
 
-      {/* Tabs */}
-      <div className="px-4 py-2 border-b border-border flex gap-1 overflow-x-auto">
+      {/* Tabs：四等分网格，窄到 320px 时也不会横向溢出或出现横向滚动条 */}
+      <div className="grid shrink-0 grid-cols-4 gap-1 border-b border-border px-4 py-2">
         {([
           { key: 'all', label: '全部', count: rows.length },
           { key: 'downloading', label: '下载', count: rows.filter((row) => row.kind === 'download' && isActiveTransfer(row)).length },
@@ -135,9 +137,10 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
         ] as const).map((tab) => (
           <button
             key={tab.key}
+            type="button"
             onClick={() => setActiveTab(tab.key)}
             aria-pressed={activeTab === tab.key}
-            className={`px-3 py-1 text-xs rounded-full transition-colors whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`flex min-w-0 items-center justify-center whitespace-nowrap rounded-full px-1 py-1 text-xs transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
               activeTab === tab.key
                 ? 'bg-primary text-primary-foreground'
                 : 'bg-secondary text-muted-foreground hover:text-foreground'
@@ -145,17 +148,17 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
           >
             {tab.label}
             {tab.count > 0 && (
-              <span className="ml-1 tabular-nums">({tab.count})</span>
+              <span className="ml-0.5 tabular-nums">({tab.count})</span>
             )}
           </button>
         ))}
       </div>
 
-      {/* Transfer List */}
-      <div className="flex-1 overflow-auto">
+      {/* Transfer List：仅列表区域滚动，条目溢出时才出现纵向滚动条 */}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-48 text-muted-foreground">
-            <HardDrive className="w-12 h-12 mb-2 opacity-30" aria-hidden="true" />
+          <div className="flex h-full min-h-40 flex-col items-center justify-center px-4 py-8 text-muted-foreground">
+            <HardDrive className="mb-2 h-12 w-12 opacity-30" aria-hidden="true" />
             <p className="text-sm">暂无传输任务</p>
           </div>
         ) : (
@@ -174,7 +177,7 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
 
       {/* Footer Stats */}
       {rows.length > 0 && (
-        <div className="px-4 py-2 border-t border-border text-xs text-muted-foreground flex items-center justify-between">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border px-4 py-2 text-xs text-muted-foreground">
           <span>总传输: {formatFileSize(totalBytes)}</span>
           {averageSpeed > 0 && (
             <span>平均速度: {formatSpeed(averageSpeed)}</span>

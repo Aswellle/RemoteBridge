@@ -196,6 +196,41 @@ describe('TransferCenter', () => {
     expect(findButton('清除已完成')).toBeUndefined();
   });
 
+  it('面板不自带悬浮卡片，只有列表区域承担纵向滚动', async () => {
+    await renderCenter();
+
+    const root = host?.firstElementChild as HTMLElement;
+    expect(root.className).toContain('flex');
+    expect(root.className).toContain('h-full');
+    expect(root.className).toContain('min-h-0');
+    // 卡片背景/圆角/阴影由宿主提供，面板自身不再绘制悬浮层
+    expect(root.className).not.toContain('bg-card');
+    expect(root.className).not.toContain('rounded-lg');
+    expect(root.className).not.toContain('shadow-lg');
+
+    // 标签栏四等分，避免窄宽度下出现横向滚动条
+    const tabBar = findTab('全部').parentElement as HTMLElement;
+    expect(tabBar.className).toContain('grid-cols-4');
+    expect(tabBar.className).not.toContain('overflow-x-auto');
+
+    // 头部、标签栏与底部统计固定，列表区是唯一可纵向滚动的容器
+    const header = root.children[0] as HTMLElement;
+    const footer = root.children[root.children.length - 1] as HTMLElement;
+    expect(header.className).toContain('shrink-0');
+    expect(tabBar.className).toContain('shrink-0');
+    expect(footer.className).toContain('shrink-0');
+
+    const scrollArea = Array.from(root.children).find((child) =>
+      child.className.includes('overflow-y-auto'),
+    ) as HTMLElement | undefined;
+    expect(scrollArea).toBeDefined();
+    expect(scrollArea!.className).toContain('min-h-0');
+    expect(scrollArea!.className).toContain('flex-1');
+    expect(scrollArea!.className).toContain('overscroll-contain');
+    expect(scrollArea!.textContent).toContain('active.zip');
+    expect(scrollArea!.textContent).toContain('done.zip');
+  });
+
   it('使用语义令牌、提供完整文件名提示并以 h2 作为区域标题', async () => {
     mocks.state.activeDownloads = [
       download({
