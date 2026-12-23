@@ -195,4 +195,47 @@ describe('TransferCenter', () => {
     expect(findButton('清除已完成下载')).toBeUndefined();
     expect(findButton('清除已完成')).toBeUndefined();
   });
+
+  it('使用语义令牌、提供完整文件名提示并以 h2 作为区域标题', async () => {
+    mocks.state.activeDownloads = [
+      download({
+        id: 'd-active',
+        fileName: 'very-long-file-name-that-will-be-truncated-in-the-list.zip',
+        status: 'downloading',
+        progress: 40,
+        resumed: true,
+        resumeFrom: 512,
+        transport: 'p2p',
+        peerPath: 'direct',
+      }),
+    ];
+    mocks.state.messages = [
+      fileMessage({
+        id: 'm-paused',
+        uploadId: 'u-paused',
+        fileName: 'paused.txt',
+        content: 'paused.txt',
+        uploadStatus: 'paused',
+        uploadProgress: 30,
+        timestamp: 50,
+      }),
+    ];
+    await renderCenter();
+
+    expect(document.querySelector('h2')?.textContent).toBe('传输中心');
+    const nameSpan = Array.from(document.querySelectorAll('span')).find(
+      (span) => span.textContent === 'very-long-file-name-that-will-be-truncated-in-the-list.zip',
+    );
+    expect(nameSpan?.getAttribute('title')).toBe(
+      'very-long-file-name-that-will-be-truncated-in-the-list.zip',
+    );
+
+    const html = document.body.innerHTML;
+    expect(html).not.toMatch(/amber|text-green-500|bg-green-500|text-blue-500|text-white\b/);
+    expect(html).toContain('text-warning');
+    expect(html).toContain('bg-warning');
+    expect(html).toContain('border-success/40');
+    expect(html).toContain('text-success');
+    expect(html).toContain('text-accent-text');
+  });
 });
