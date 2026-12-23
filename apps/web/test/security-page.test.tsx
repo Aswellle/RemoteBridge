@@ -249,4 +249,41 @@ describe('SecurityPage 查询与筛选', () => {
     const alert = container.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain('服务器繁忙');
   });
+
+  it('筛选无结果时说明是筛选导致，并可一键清除筛选条件', async () => {
+    mocks.get.mockResolvedValue(pageResponse([]));
+    const container = await renderPage();
+    await flushMicrotasks();
+    expect(container.textContent).toContain('暂无安全日志');
+
+    const select = container.querySelector<HTMLSelectElement>('#filter-event-type')!;
+    const input = container.querySelector<HTMLInputElement>('#filter-client-id')!;
+    await act(async () => {
+      setNativeSelectValue(select, 'AUTH_FAIL');
+    });
+    await flushMicrotasks();
+    await act(async () => {
+      setNativeInputValue(input, 'client-x');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    await flushMicrotasks();
+
+    expect(container.textContent).toContain('没有符合筛选条件的日志');
+    expect(container.textContent).not.toContain('暂无安全日志');
+
+    await act(async () => {
+      findButton(container, '清除筛选条件').click();
+    });
+    await flushMicrotasks();
+
+    expect(container.textContent).toContain('暂无安全日志');
+    expect(container.textContent).not.toContain('没有符合筛选条件的日志');
+    expect(input.value).toBe('');
+    expect(select.value).toBe('');
+    expect(mocks.get).toHaveBeenLastCalledWith('/security-logs', {
+      params: { page: 1, pageSize: 20 },
+    });
+  });
 });

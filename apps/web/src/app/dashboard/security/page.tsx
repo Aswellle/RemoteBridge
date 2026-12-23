@@ -129,6 +129,18 @@ export default function SecurityPage() {
     void fetchLogs(1);
   }, [filterClientId, appliedClientId, fetchLogs]);
 
+  const hasActiveFilter = Boolean(filterEventType || appliedClientId);
+
+  const clearFilters = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    setFilterEventType('');
+    setFilterClientId('');
+    setAppliedClientId('');
+  }, []);
+
   // 格式化时间戳
   const formatTimestamp = (timestamp: number): string => {
     try {
@@ -225,8 +237,24 @@ export default function SecurityPage() {
         ) : logs.length === 0 ? (
           <div className="text-center text-muted-foreground py-12">
             <ShieldCheck className="w-10 h-10 mx-auto mb-2 text-muted-foreground" aria-hidden="true" />
-            <p>暂无安全日志</p>
-            <p className="text-sm mt-1 text-muted-foreground">安全事件将在此显示</p>
+            {hasActiveFilter ? (
+              <>
+                <p>没有符合筛选条件的日志</p>
+                <p className="text-sm mt-1 text-muted-foreground">调整事件类型或客户端 ID，或清除筛选后查看全部记录</p>
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="mt-4 px-4 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  清除筛选条件
+                </button>
+              </>
+            ) : (
+              <>
+                <p>暂无安全日志</p>
+                <p className="text-sm mt-1 text-muted-foreground">安全事件将在此显示</p>
+              </>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
