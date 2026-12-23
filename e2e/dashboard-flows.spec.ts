@@ -573,6 +573,47 @@ test.describe('navigation — 移动端抽屉', () => {
   });
 });
 
+test.describe('navigation — 桌面侧栏悬停与选中', () => {
+  test('悬停与选中只做颜色过渡，不产生位移动画', async ({ page }) => {
+    await seedSession(page);
+    await mockRest(page);
+    await mockWs(page);
+    await openConnected(page, '/dashboard/files');
+
+    const filesLink = page.getByRole('link', { name: '文件浏览', exact: true });
+    const messagesLink = page.getByRole('link', { name: '消息', exact: true });
+
+    const structure = await messagesLink.evaluate((el) => {
+      const nav = el.closest('nav') as HTMLElement;
+      const style = getComputedStyle(el);
+      return {
+        directChild: el.parentElement === nav,
+        transitionProperty: style.transitionProperty,
+        transitionDuration: style.transitionDuration,
+      };
+    });
+    // 导航项直接挂在 nav 下，不再套 framer-motion 位移包裹层，只过渡颜色相关属性
+    expect(structure.directChild).toBe(true);
+    expect(structure.transitionProperty).not.toContain('transform');
+    expect(structure.transitionProperty).not.toContain('all');
+    expect(parseFloat(structure.transitionDuration)).toBeLessThanOrEqual(0.2);
+
+    await messagesLink.hover();
+    await page.waitForTimeout(200);
+    const hoverTransform = await messagesLink.evaluate((el) => getComputedStyle(el).transform);
+    expect(['none', 'matrix(1, 0, 0, 1, 0, 0)']).toContain(hoverTransform);
+
+    // 当前页选中态由背景色与静态左侧条表达，链接本身不产生位移
+    await expect(filesLink).toHaveAttribute('aria-current', 'page');
+    const activeState = await filesLink.evaluate((el) => ({
+      hasStaticBar: !!el.querySelector(':scope > span[aria-hidden="true"]'),
+      linkTransform: getComputedStyle(el).transform,
+    }));
+    expect(activeState.hasStaticBar).toBe(true);
+    expect(activeState.linkTransform).toBe('none');
+  });
+});
+
 test.describe('files — 移动端传输面板', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
@@ -824,12 +865,93 @@ test.describe('files — 移动端传输面板', () => {
     for (const cell of columns!.headerCells) {
       expect(cell.height, `列头「${cell.text}」应单行显示`).toBeLessThan(30);
     }
-    // 类型列（report-01.pdf 为 .pdf）同样保持单行且不溢出
-    const typeCell = columns!.rowCells.find((c) => c.text.toLowerCase().includes('pdf'));
+    // 类型列（report-01.pdf 为 .pdf）同样保持单行且不溢出；按精确文本定位，
+    // 避免命中名称列里同样包含 “pdf” 的文件名
+    const typeCell = columns!.rowCells.find((c) => c.text.toLowerCase() === '.pdf');
     expect(typeCell, '未找到类型列').toBeTruthy();
     expect(typeCell!.whiteSpace).toBe('nowrap');
     expect(typeCell!.height).toBeLessThan(30);
     expect(typeCell!.overflowing).toBe(false);
+  });
+
+  test('桌面端文件页固定双栏，左右各自滚动且不使用悬浮阴影', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openFilesPage(page, false);
+
+    const metrics = await page.evaluate(() => {
+      const files = document.querySelector('section[aria-label="文件浏览"]') as HTMLElement | null;
+      const transfer = document.querySelector('aside[aria-label="传输中心"]') as HTMLElement | null;
+      const main = document.querySelector('main') as HTMLElement | null;
+      const h1 = document.querySelector('main h1') as HTMLElement | null;
+      const list = document.querySelector('ul') as HTMLElement | null;
+      const filePanel = list?.parentElement?.parentElement as HTMLElement | null;
+      const transferRoot = transfer?.firstElementChild as HTMLElement | null;
+      const transferScroll = transferRoot
+        ? Array.from(transferRoot.children).find((child) =>
+            (child as HTMLElement).className.includes('overflow-y-auto'),
+          ) as HTMLElement | undefined
+        : undefined;
+      if (!files || !transfer || !main || !h1 || !filePanel || !transferRoot || !transferScroll) {
+        return null;
+      }
+      const h1Rect = h1.getBoundingClientRect();
+      const transferRect = transfer.getBoundingClientRect();
+      const filePanelStyle = getComputedStyle(filePanel);
+      const transferRootStyle = getComputedStyle(transferRoot);
+      return {
+        h1Text: h1.textContent,
+        h1Width: h1Rect.width,
+        h1Height: h1Rect.height,
+        transferTop: transferRect.top,
+        transferBottom: transferRect.bottom,
+        transferLeftBorder: parseFloat(getComputedStyle(transfer).borderLeftWidth),
+        transferRootShadow: transferRootStyle.boxShadow,
+        filePanelShadow: filePanelStyle.boxShadow,
+        filePanelBorder: parseFloat(filePanelStyle.borderTopWidth),
+        mainOverflow:
+          main.scrollHeight > main.clientHeight + 1 || main.scrollWidth > main.clientWidth + 1,
+        filesOverflowY: getComputedStyle(files).overflowY,
+        filesScrollable: files.scrollHeight > files.clientHeight + 1,
+        transferScrollOverflowY: getComputedStyle(transferScroll).overflowY,
+        winH: window.innerHeight,
+      };
+    });
+    expect(metrics, '未找到文件浏览或传输中心区域').not.toBeNull();
+
+    // 一级标题仅供读屏，不占据首屏可见行
+    expect(metrics!.h1Text).toBe('文件浏览');
+    expect(metrics!.h1Width).toBeLessThanOrEqual(1);
+    expect(metrics!.h1Height).toBeLessThanOrEqual(1);
+
+    // 传输中心贴齐视口上下边缘，用扁平竖向分隔线与左侧划界，不使用悬浮阴影
+    expect(metrics!.transferTop).toBeGreaterThanOrEqual(-1);
+    expect(metrics!.transferBottom).toBeLessThanOrEqual(metrics!.winH + 1);
+    expect(metrics!.transferBottom).toBeGreaterThanOrEqual(metrics!.winH - 2);
+    expect(metrics!.transferLeftBorder).toBeGreaterThanOrEqual(1);
+    expect(metrics!.transferRootShadow).toBe('none');
+    expect(metrics!.filePanelShadow).toBe('none');
+    expect(metrics!.filePanelBorder).toBeGreaterThanOrEqual(1);
+
+    // 整页不滚动：左侧文件区与传输列表各自维护独立滚动容器
+    expect(metrics!.mainOverflow).toBe(false);
+    expect(metrics!.filesOverflowY).toBe('auto');
+    expect(metrics!.filesScrollable).toBe(true);
+    expect(metrics!.transferScrollOverflowY).toBe('auto');
+
+    // 滚动左侧文件区后，右侧传输中心位置保持不变
+    const afterScroll = await page.evaluate(() => {
+      const files = document.querySelector('section[aria-label="文件浏览"]') as HTMLElement;
+      const transfer = document.querySelector('aside[aria-label="传输中心"]') as HTMLElement;
+      files.scrollTop = 160;
+      return {
+        filesScrollTop: files.scrollTop,
+        transferTop: transfer.getBoundingClientRect().top,
+        mainScrollTop: (document.querySelector('main') as HTMLElement).scrollTop,
+      };
+    });
+    expect(afterScroll.filesScrollTop).toBeGreaterThan(0);
+    expect(afterScroll.transferTop).toBe(metrics!.transferTop);
+    expect(afterScroll.mainScrollTop).toBe(0);
   });
 
   test('1024px–1279px 区间文件列表独占整行，不并排固定传输侧栏', async ({ page }) => {
@@ -845,14 +967,21 @@ test.describe('files — 移动端传输面板', () => {
         (b) => b.textContent?.trim() === 'report-01.pdf',
       );
       const row = btn?.closest('li')?.firstElementChild as HTMLElement | null;
+      const ul = document.querySelector('ul');
+      const panel = ul?.parentElement?.parentElement as HTMLElement | null;
+      const main = document.querySelector('main');
       return {
         rowWidth: row ? row.getBoundingClientRect().width : 0,
+        panelWidth: panel ? panel.getBoundingClientRect().width : 0,
+        mainWidth: main ? main.getBoundingClientRect().width : 0,
         viewport: window.innerWidth,
         overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       };
     });
     expect(layout.overflow).toBe(false);
-    // 内容区占满整行（视口减去左右 32px 内边距），而不是被 384px 侧栏挤压
-    expect(layout.rowWidth).toBeGreaterThan(layout.viewport - 120);
+    // 文件区占满主内容列（扣掉主内容区内边距），而不是被 384px 传输侧栏挤压
+    expect(layout.panelWidth).toBeGreaterThan(layout.mainWidth - 80);
+    expect(layout.rowWidth).toBeGreaterThanOrEqual(layout.panelWidth - 4);
+    expect(layout.rowWidth).toBeGreaterThan(600);
   });
 });
