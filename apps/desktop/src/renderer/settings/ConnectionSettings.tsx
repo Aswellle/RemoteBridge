@@ -173,15 +173,15 @@ export function ConnectionSettings({
           ))}
         </div>
         <div className="mt-3 flex items-start gap-2 rounded-sm bg-surface-warning/10 px-3 py-2 text-xs text-warning">
-          <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
+          <ShieldAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
           <span>
             P2P 直连时对端可能看到本机或公网 IP。若不想暴露，选择“仅中继”（TURN/WSS）。
             <button
               type="button"
               onClick={onOpenPrivacy}
-              className="ml-1 inline-flex items-center gap-0.5 font-medium text-accent-text underline underline-offset-2"
+              className="ml-1 inline-flex items-center gap-0.5 rounded-xs font-medium text-accent-text underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
             >
-              隐私与 P2P 说明 <ExternalLink className="size-3" />
+              隐私与 P2P 说明 <ExternalLink className="size-3" aria-hidden="true" />
             </button>
           </span>
         </div>
@@ -209,17 +209,18 @@ export function ConnectionSettings({
 
       {configUrlPointsToLocal && (
         <div className="mt-3 flex items-start gap-2 rounded-sm bg-surface-warning/10 px-3 py-2 text-xs text-warning">
-          <Plug className="mt-0.5 size-3.5 shrink-0" />
+          <Plug className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
           <span>
             {localRelayAvailable
               ? `上方 Relay 地址指向本机 :${lrPort}，但本地 Relay 尚未启动。`
               : `上方 Relay 地址指向本机 :${lrPort}，当前构建未内置本地 Relay（可选高级功能）；请改为自托管 Relay 地址。`}
             {localRelayAvailable && (
               <button
+                type="button"
                 onClick={onFillLocal}
-                className="ml-1 inline-flex items-center gap-0.5 font-medium text-accent-text underline underline-offset-2"
+                className="ml-1 inline-flex items-center gap-0.5 rounded-xs font-medium text-accent-text underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
               >
-                填充本地地址 <ArrowRight className="size-3" />
+                填充本地地址 <ArrowRight className="size-3" aria-hidden="true" />
               </button>
             )}
           </span>
