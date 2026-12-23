@@ -154,7 +154,7 @@ export default function HomePage() {
 
         {/* 主机列表标题 */}
         <div className="flex items-center gap-2 mb-1">
-          <History className="w-4 h-4 text-muted-foreground" />
+          <History className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
           <h2 id="recent-hosts-heading" className="text-sm font-medium text-muted-foreground">最近使用的主机</h2>
         </div>
         <p className="text-xs text-muted-foreground mb-3">连接码一次性使用，点击主机查看重新连接步骤</p>
@@ -162,7 +162,7 @@ export default function HomePage() {
         {/* 最近使用的主机卡片 */}
         {hostHistory.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center py-8">
-            <Monitor className="w-10 h-10 text-muted-foreground/30 mb-3" />
+            <Monitor className="w-10 h-10 text-muted-foreground/30 mb-3" aria-hidden="true" />
             <p className="text-sm text-muted-foreground">暂无主机记录</p>
             <p className="text-xs text-muted-foreground mt-1">首次连接后主机将显示在此处</p>
           </div>
@@ -188,13 +188,13 @@ export default function HomePage() {
                     }`}
                   >
                     <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
-                      <Monitor className="w-4 h-4 text-primary" />
+                      <Monitor className="w-4 h-4 text-primary" aria-hidden="true" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-foreground truncate">{entry.name}</p>
                       <p className="text-xs text-muted-foreground truncate">{entry.os || '未知系统'}</p>
                       <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1">
-                        <Clock className="w-2.5 h-2.5" />
+                        <Clock className="w-2.5 h-2.5" aria-hidden="true" />
                         {formatDate(entry.lastConnected)}
                       </p>
                     </div>
@@ -221,7 +221,7 @@ export default function HomePage() {
                     type="button"
                     onClick={() => handleCloseHostHelp(selectedHost.hostId)}
                     aria-label="收起重新连接步骤"
-                    className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                    className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -266,7 +266,7 @@ export default function HomePage() {
         {/* 底部安全说明 */}
         <div className="mt-6 pt-4 border-t border-border/40">
           <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-            <Shield className="w-3.5 h-3.5 shrink-0" />
+            <Shield className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             加密传输 · 无需开放端口
           </p>
         </div>
