@@ -123,10 +123,16 @@ export default function FilesPage() {
 
   return (
     <>
-      <div className="px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-24 xl:pb-8 flex flex-col xl:flex-row gap-4 xl:gap-6 xl:h-full">
-        {/* 左侧: 文件浏览 */}
-        <div className="flex-1 min-w-0" inert={transferOpen}>
-          <h1 className="text-xl sm:text-2xl font-semibold mb-4 sm:mb-6">文件浏览</h1>
+      {/* 桌面端（xl+）：固定双栏，左右各自在自己的区域内滚动，互不带动整页滚动 */}
+      <div className="flex flex-col xl:h-full xl:min-h-0 xl:flex-row">
+        {/* 左侧: 文件浏览（自身的滚动区） */}
+        <section
+          aria-label="文件浏览"
+          className="min-w-0 px-4 pb-24 pt-6 sm:px-6 sm:pt-8 xl:h-full xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain xl:px-8 xl:pb-8 xl:pt-6"
+          inert={transferOpen}
+        >
+          {/* 标题仅供读屏与标题层级，不再占用首屏一行空间 */}
+          <h1 className="sr-only text-2xl font-semibold">文件浏览</h1>
 
           {/* 收藏与最近访问 */}
           <FileShortcuts hostId={hostId} currentPath={currentPath} onNavigate={handleDirClick} />
@@ -134,8 +140,8 @@ export default function FilesPage() {
           {/* 面包屑 */}
           <Breadcrumb items={breadcrumbs} onNavigate={handleBreadcrumbClick} />
 
-          {/* 文件列表 */}
-          <div className="mt-4 bg-card rounded-lg shadow-lg overflow-hidden">
+          {/* 文件列表：用扁平边框建立边界，不再使用悬浮阴影卡片 */}
+          <div className="mt-4 overflow-hidden rounded-lg border border-border bg-card">
             {isLoadingDir ? (
               <div className="flex items-center justify-center py-12">
                 <Loader2 className="animate-spin h-8 w-8 text-primary mr-3" aria-hidden="true" />
@@ -152,10 +158,13 @@ export default function FilesPage() {
               />
             )}
           </div>
-        </div>
+        </section>
 
-        {/* 右侧: 桌面端固定传输中心 */}
-        <aside className="hidden xl:block w-96 shrink-0 h-[calc(100dvh-12rem)]">
+        {/* 右侧: 桌面端固定传输中心，贴齐视口边缘，用竖向分隔线与左侧划界 */}
+        <aside
+          aria-label="传输中心"
+          className="hidden xl:flex xl:h-full xl:min-h-0 xl:w-96 xl:shrink-0 xl:flex-col xl:border-l xl:border-border xl:bg-card"
+        >
           <TransferCenter />
         </aside>
       </div>
