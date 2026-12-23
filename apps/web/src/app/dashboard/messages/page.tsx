@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { MessageSquare, ArrowUp, Paperclip, File, CheckCircle2, XCircle, Loader2, MinusCircle } from 'lucide-react';
+import { MessageSquare, ArrowUp, ArrowDown, Paperclip, File, CheckCircle2, XCircle, Loader2, MinusCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import NotConnected from '@/components/ui/NotConnected';
 import UploadDialog from '@/components/UploadDialog';
@@ -53,6 +53,10 @@ export default function MessagesPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   /** 用户是否停在底部附近：向上翻历史时新消息不应劫持滚动位置 */
   const pinnedToBottomRef = useRef(true);
+  /** 上一次渲染时消息数量，用于计算翻历史期间新增的消息数 */
+  const prevMessageCountRef = useRef(0);
+  /** 翻历史期间到达的新消息数；为 0 时不显示「跳到最新」 */
+  const [pendingNewCount, setPendingNewCount] = useState(0);
 
   // 移动端软键盘：iOS Safari 弹出键盘时只缩小 visualViewport，布局视口不变，
   // 底部输入栏会被键盘遮住。按两者的高度差让消息页收缩到键盘上方；Android
@@ -146,14 +150,38 @@ export default function MessagesPage() {
   const handleScroll = () => {
     const container = scrollContainerRef.current;
     if (!container) return;
-    pinnedToBottomRef.current =
-      container.scrollHeight - container.scrollTop - container.clientHeight <= 100;
+    const atBottom = container.scrollHeight - container.scrollTop - container.clientHeight <= 100;
+    pinnedToBottomRef.current = atBottom;
+    if (atBottom) setPendingNewCount(0);
   };
 
-  // 自动滚动到底部：仅当用户原本就在底部时才跟随新消息
+  const scrollToLatest = () => {
+    const container = scrollContainerRef.current;
+    if (container) container.scrollTop = container.scrollHeight;
+    pinnedToBottomRef.current = true;
+    setPendingNewCount(0);
+  };
+
+  // 切换会话时重置滚动跟随与未读提示
   useEffect(() => {
-    if (!pinnedToBottomRef.current) return;
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    pinnedToBottomRef.current = true;
+    prevMessageCountRef.current = messages.length;
+    setPendingNewCount(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId]);
+
+  // 自动滚动到底部：仅当用户原本就在底部时才跟随新消息；
+  // 用户正在翻历史时只累计新消息数，由「跳到最新」按钮提供出口
+  useEffect(() => {
+    const nextCount = messages.length;
+    const grewBy = nextCount - prevMessageCountRef.current;
+    prevMessageCountRef.current = nextCount;
+    if (pinnedToBottomRef.current) {
+      setPendingNewCount(0);
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    } else if (grewBy > 0) {
+      setPendingNewCount((count) => count + grewBy);
+    }
   }, [messages]);
 
   // 键盘弹出改变了可视高度：停在底部时保持最新消息与输入栏可见
@@ -199,6 +227,9 @@ export default function MessagesPage() {
     }
     setSendError('');
     setInputValue('');
+    // 自己刚发出的消息应保持可见：无论此前是否在翻历史，发送成功后回到最新消息
+    pinnedToBottomRef.current = true;
+    setPendingNewCount(0);
   };
 
   if (connectionStatus !== 'connected') {
@@ -212,44 +243,56 @@ export default function MessagesPage() {
     >
       {/* 聊天标题 */}
       <div className="px-3 py-3 sm:px-6 sm:py-4 border-b border-border">
-        <h1 className="text-lg font-semibold">消息中心</h1>
+        <h1 className="text-xl sm:text-2xl font-semibold">消息中心</h1>
         <p className="text-sm text-muted-foreground">与远程主机实时通信</p>
       </div>
 
       {/* 消息列表：可聚焦，键盘/读屏用户也能滚动查看历史 */}
-      <div
-        ref={scrollContainerRef}
-        onScroll={handleScroll}
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 sm:px-6 sm:py-4 space-y-4"
-        role="log"
-        aria-live="polite"
-        aria-label="消息列表"
-        tabIndex={0}
-      >
-        {isLoadingHistory && (
-          <div className="space-y-4">
-            {[0, 1, 2, 3, 4].map((i) => (
-              <div key={i} className={`flex ${i % 2 === 0 ? 'justify-start' : 'justify-end'}`}>
-                <div className={`max-w-[70%] px-4 py-3 rounded-2xl ${i % 2 === 0 ? 'rounded-bl-md' : 'rounded-br-md'}`}>
-                  <Skeleton className="h-4 w-32 mb-2" />
-                  <Skeleton className="h-3 w-16" />
+      <div className="relative flex-1 min-h-0">
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleScroll}
+          className="h-full overflow-y-auto overscroll-contain px-3 py-3 sm:px-6 sm:py-4 space-y-4"
+          role="log"
+          aria-live="polite"
+          aria-label="消息列表"
+          tabIndex={0}
+        >
+          {isLoadingHistory && (
+            <div className="space-y-4">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className={`flex ${i % 2 === 0 ? 'justify-start' : 'justify-end'}`}>
+                  <div className={`max-w-[70%] px-4 py-3 rounded-2xl ${i % 2 === 0 ? 'rounded-bl-md' : 'rounded-br-md'}`}>
+                    <Skeleton className="h-4 w-32 mb-2" />
+                    <Skeleton className="h-3 w-16" />
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
+          {messages.length === 0 && !isLoadingHistory ? (
+            <div className="text-center text-muted-foreground py-12">
+              <MessageSquare className="w-10 h-10 mx-auto mb-2 text-muted-foreground" aria-hidden="true" />
+              <p>暂无消息</p>
+              <p className="text-sm mt-1">发送消息与主机通信</p>
+            </div>
+          ) : (
+            messages.map((msg) => (
+              <MessageBubble key={msg.id} message={msg} />
+            ))
+          )}
+          <div ref={messagesEndRef} />
+        </div>
+        {pendingNewCount > 0 && (
+          <button
+            type="button"
+            onClick={scrollToLatest}
+            className="absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-accent-border/30 bg-surface-raised px-3 py-1.5 text-xs font-medium text-accent-text shadow-md transition-colors hover:bg-surface-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ArrowDown className="size-3.5" aria-hidden="true" />
+            有新消息（{pendingNewCount} 条），跳到最新
+          </button>
         )}
-        {messages.length === 0 && !isLoadingHistory ? (
-          <div className="text-center text-muted-foreground py-12">
-            <MessageSquare className="w-10 h-10 mx-auto mb-2 text-muted-foreground" />
-            <p>暂无消息</p>
-            <p className="text-sm mt-1">发送消息与主机通信</p>
-          </div>
-        ) : (
-          messages.map((msg) => (
-            <MessageBubble key={msg.id} message={msg} />
-          ))
-        )}
-        <div ref={messagesEndRef} />
       </div>
 
       {/* 输入框：底部预留 iOS home indicator 安全区 */}

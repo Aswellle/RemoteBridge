@@ -136,6 +136,16 @@ test.describe('messages — outbox 投递状态', () => {
     // 滚动位置必须留在用户原处，不能被新消息拽回底部
     const after = await log.evaluate((el) => el.scrollTop);
     expect(Math.abs(after - before)).toBeLessThanOrEqual(4);
+
+    // 翻历史期间到达的新消息通过浮动按钮提示，点击后回到底部并清除提示
+    const jump = page.getByRole('button', { name: /有新消息（\d+ 条），跳到最新/ });
+    await expect(jump).toBeVisible();
+    await expect(jump).toContainText('有新消息（1 条）');
+    await jump.click();
+    await expect(jump).toHaveCount(0);
+    await expect
+      .poll(async () => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+      .toBeLessThanOrEqual(4);
   });
 });
 
