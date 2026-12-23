@@ -153,6 +153,7 @@ describe('probeRange', () => {
 
     const probe = await probeRange('http://relay/preview', 1024);
     expect(probe.supported).toBe(true);
+    expect(probe.totalBytes).toBe(1000);
     expect(probe.head && Array.from(probe.head)).toEqual([0x25, 0x50, 0x44, 0x46]);
     // 一次请求同时完成探测与头部读取：预览代理限流 10 次/分钟，不能打两次
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -168,7 +169,32 @@ describe('probeRange', () => {
 
     const probe = await probeRange('http://relay/preview', 16);
     expect(probe.supported).toBe(false);
+    expect(probe.totalBytes).toBeNull();
     expect(probe.head && Array.from(probe.head)).toEqual([1, 2, 3]);
+  });
+
+  it('uses Content-Length as the size when the server ignores Range', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => respond({
+      status: 200,
+      body: new Uint8Array([1, 2, 3]),
+      headers: { 'content-length': '2048' },
+    })));
+
+    const probe = await probeRange('http://relay/preview', 16);
+    expect(probe.supported).toBe(false);
+    expect(probe.totalBytes).toBe(2048);
+  });
+
+  it('does not use the partial Content-Length as the total for a 206 response', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => respond({
+      status: 206,
+      body: new Uint8Array([1, 2]),
+      headers: { 'content-range': 'bytes 0-1/5000', 'content-length': '2' },
+    })));
+
+    const probe = await probeRange('http://relay/preview', 16);
+    expect(probe.supported).toBe(true);
+    expect(probe.totalBytes).toBe(5000);
   });
 
   it('caps the head even if the server sends more than requested', async () => {
@@ -183,11 +209,11 @@ describe('probeRange', () => {
     vi.stubGlobal('fetch', vi.fn(async () => {
       throw new Error('network down');
     }));
-    expect(await probeRange('http://relay/preview')).toEqual({ supported: false, head: null });
+    expect(await probeRange('http://relay/preview')).toEqual({ supported: false, head: null, totalBytes: null });
   });
 
   it('returns an empty result for an error status', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => respond({ status: 429 })));
-    expect(await probeRange('http://relay/preview')).toEqual({ supported: false, head: null });
+    expect(await probeRange('http://relay/preview')).toEqual({ supported: false, head: null, totalBytes: null });
   });
 });
