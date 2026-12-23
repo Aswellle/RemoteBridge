@@ -175,4 +175,45 @@ describe('SettingsPage 连接信息与服务状态', () => {
     const dot = container.querySelector('span[aria-hidden="true"].bg-warning');
     expect(dot).not.toBeNull();
   });
+
+  it('断开连接前先确认，取消不断开，确认后断开并返回连接页', async () => {
+    render();
+    await settle();
+    const trigger = buttonByText(container, '断开连接');
+    trigger.focus();
+
+    flushSync(() => {
+      trigger.click();
+    });
+    let dialog = container.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dialog).not.toBeNull();
+    expect(dialog.querySelector('h2')?.textContent).toBe('断开当前连接？');
+    expect(dialog.textContent).toContain('重新输入');
+    // 危险操作默认聚焦取消
+    expect(document.activeElement).toBe(buttonByText(dialog, '取消'));
+
+    flushSync(() => {
+      (document.activeElement as HTMLElement).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(storeState.disconnect).not.toHaveBeenCalled();
+    expect(mocks.wsDisconnect).not.toHaveBeenCalled();
+    expect(mocks.routerPush).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(trigger);
+
+    flushSync(() => {
+      trigger.click();
+    });
+    dialog = container.querySelector('[role="dialog"]') as HTMLElement;
+    const confirm = buttonByText(dialog, '断开连接');
+    flushSync(() => {
+      confirm.click();
+    });
+    expect(storeState.disconnect).toHaveBeenCalledTimes(1);
+    expect(mocks.wsDisconnect).toHaveBeenCalledTimes(1);
+    expect(mocks.routerPush).toHaveBeenCalledWith('/');
+    expect(mocks.toastSuccess).toHaveBeenCalledWith('已断开连接');
+  });
 });

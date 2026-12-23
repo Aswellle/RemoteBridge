@@ -55,6 +55,8 @@ export default function SettingsPage() {
   const [clearingStaging, setClearingStaging] = useState(false);
   const [clearStagingError, setClearStagingError] = useState<string | null>(null);
   const clearStagingTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const disconnectTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const loadOverview = () => {
     setOverviewLoading(true);
@@ -381,9 +383,9 @@ export default function SettingsPage() {
               连接操作
             </h2>
             <button
-              onClick={handleDisconnect}
-              aria-label="断开连接"
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm font-medium rounded-lg transition-colors"
+              ref={disconnectTriggerRef}
+              onClick={() => setConfirmDisconnect(true)}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm font-medium rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Unlink className="w-4 h-4" aria-hidden="true" />
               断开连接
@@ -391,6 +393,21 @@ export default function SettingsPage() {
           </section>
         )}
       </div>
+
+      {confirmDisconnect && (
+        <ConfirmDialog
+          title="断开当前连接？"
+          description="断开后需要重新输入桌面端生成的连接码才能再次连接，进行中的传输会被取消。"
+          confirmLabel="断开连接"
+          tone="danger"
+          onConfirm={() => {
+            setConfirmDisconnect(false);
+            handleDisconnect();
+          }}
+          onCancel={() => setConfirmDisconnect(false)}
+          returnFocusRef={disconnectTriggerRef}
+        />
+      )}
 
       {confirmClearStaging && (
         <ConfirmDialog
