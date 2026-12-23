@@ -157,14 +157,14 @@ export default function HomePage() {
           <History className="w-4 h-4 text-muted-foreground" />
           <h2 id="recent-hosts-heading" className="text-sm font-medium text-muted-foreground">最近使用的主机</h2>
         </div>
-        <p className="text-xs text-muted-foreground/70 mb-3">连接码一次性使用，点击主机查看重新连接步骤</p>
+        <p className="text-xs text-muted-foreground mb-3">连接码一次性使用，点击主机查看重新连接步骤</p>
 
         {/* 最近使用的主机卡片 */}
         {hostHistory.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center py-8">
             <Monitor className="w-10 h-10 text-muted-foreground/30 mb-3" />
             <p className="text-sm text-muted-foreground">暂无主机记录</p>
-            <p className="text-xs text-muted-foreground/70 mt-1">首次连接后主机将显示在此处</p>
+            <p className="text-xs text-muted-foreground mt-1">首次连接后主机将显示在此处</p>
           </div>
         ) : (
           <div className="flex-1 overflow-y-auto space-y-2">
@@ -193,14 +193,14 @@ export default function HomePage() {
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-foreground truncate">{entry.name}</p>
                       <p className="text-xs text-muted-foreground truncate">{entry.os || '未知系统'}</p>
-                      <p className="text-xs text-muted-foreground/60 mt-0.5 flex items-center gap-1">
+                      <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1">
                         <Clock className="w-2.5 h-2.5" />
                         {formatDate(entry.lastConnected)}
                       </p>
                     </div>
                     <span className="sr-only">，查看重新连接步骤</span>
                     <ChevronRight
-                      className={`w-4 h-4 text-muted-foreground/60 group-hover:text-primary shrink-0 transition-transform ${isSelected ? 'rotate-90 text-primary' : ''}`}
+                      className={`w-4 h-4 text-muted-foreground group-hover:text-primary shrink-0 transition-transform ${isSelected ? 'rotate-90 text-primary' : ''}`}
                       aria-hidden="true"
                     />
                   </button>
