@@ -130,8 +130,11 @@ describe('ToastContainer', () => {
     expect(onAction).toHaveBeenCalledTimes(1);
     expect(items(container)).toHaveLength(1);
 
-    // 关闭按钮
-    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="关闭通知"]')!.click());
+    // 关闭按钮：type="button" 且提供不小于 24px 的点击热区
+    const closeButton = container.querySelector<HTMLButtonElement>('button[aria-label="关闭通知"]')!;
+    expect(closeButton.getAttribute('type')).toBe('button');
+    expect(closeButton.className).toContain('size-7');
+    act(() => closeButton.click());
     expect(items(container)).toHaveLength(0);
 
     // 卸载后计时器全部清理，推进时间不会触发任何更新
