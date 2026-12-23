@@ -363,10 +363,14 @@ export default function MessagesPage({
     return `${date.getFullYear()}/${md} ${hm}`;
   };
 
+  const selectedClientLabel = selectedClient
+    ? clients.find((c) => c.clientId === selectedClient)?.label || selectedClient.slice(0, 8)
+    : '消息中心';
+
   return (
     <div className="flex h-full">
       {/* 客户端列表侧边栏 */}
-      <aside className="w-56 bg-surface-subtle shrink-0 overflow-y-auto">
+      <aside className="w-56 bg-surface-subtle shrink-0 overflow-y-auto" aria-label="会话列表">
         <div className="px-4 py-3">
           <p className="text-sm font-semibold text-foreground">会话列表</p>
         </div>
@@ -382,9 +386,11 @@ export default function MessagesPage({
               return (
                 <button
                   key={client.clientId}
+                  type="button"
+                  aria-current={isSelected ? 'true' : undefined}
                   onClick={() => handleSelectClient(client.clientId)}
                   className={
-                    'relative flex items-center justify-between w-full px-3 py-2 rounded-lg transition-colors ' +
+                    'relative flex items-center justify-between w-full px-3 py-2 rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-inset ' +
                     (isSelected
                       ? 'bg-accent-surface/8 text-accent-text font-medium'
                       : 'text-foreground hover:bg-surface-hover')
@@ -398,14 +404,20 @@ export default function MessagesPage({
                   )}
                   <div className="flex items-center min-w-0">
                     <StatusDot status={client.online ? 'online' : 'offline'} />
-                    <span className="truncate text-sm ml-2">
+                    <span
+                      className="truncate text-sm ml-2"
+                      title={client.label || client.clientId.slice(0, 8)}
+                    >
                       {client.label || client.clientId.slice(0, 8)}
                     </span>
                   </div>
                   {unread > 0 && (
-                    <Badge tone="info" className="min-w-[18px] justify-center">
-                      {unread}
-                    </Badge>
+                    <>
+                      <Badge tone="info" className="min-w-[18px] justify-center" aria-hidden="true">
+                        {unread}
+                      </Badge>
+                      <span className="sr-only">{unread} 条未读</span>
+                    </>
                   )}
                 </button>
               );
@@ -417,10 +429,11 @@ export default function MessagesPage({
         {/* 聊天标题 */}
         <div className="px-6 py-3 flex items-center justify-between">
           <div>
-            <h1 className="text-lg font-semibold">
-              {selectedClient
-                ? clients.find((c) => c.clientId === selectedClient)?.label || selectedClient.slice(0, 8)
-                : '消息中心'}
+            <h1
+              className="text-lg font-semibold break-words"
+              title={selectedClient ? selectedClientLabel : undefined}
+            >
+              {selectedClientLabel}
             </h1>
             <p className="text-xs text-muted-foreground">与远程客户端实时通信</p>
           </div>
@@ -560,7 +573,9 @@ function MessageBubble({
               aria-hidden="true"
             />
             <div className="min-w-0">
-              <p className="text-sm font-medium truncate">{message.content}</p>
+              <p className="text-sm font-medium truncate" title={message.content}>
+                {message.content}
+              </p>
               <p className={`text-xs ${isMe ? 'text-primary-foreground' : 'text-muted-foreground'}`}>文件传输</p>
             </div>
           </div>

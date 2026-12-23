@@ -157,7 +157,11 @@ describe('MessagesPage', () => {
   }
 
   function findJumpButton(container: HTMLElement): HTMLButtonElement | null {
-    return container.querySelector<HTMLButtonElement>('button[type="button"]');
+    return (
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((button) =>
+        button.textContent?.includes('跳到最新'),
+      ) ?? null
+    );
   }
 
   async function setDraft(container: HTMLElement, text: string): Promise<void> {
@@ -430,5 +434,48 @@ describe('MessagesPage', () => {
     expect(container.querySelector<HTMLInputElement>('form input')?.value).toBe('');
     const logText = container.querySelector('[role="log"]')?.textContent ?? '';
     expect(logText.split('重试发出的消息').length - 1).toBe(1);
+  });
+  // ===== 会话列表与气泡可访问性 =====
+
+  it('会话按钮标记当前选中项，文件气泡保留完整文件名提示', async () => {
+    const longName = '一个非常长的文件名-用于验证截断后仍可查看全名.pdf';
+    mockHistory = [
+      historyRow({
+        id: 'file-1',
+        type: 'file',
+        content: longName,
+        sender_id: 'client-a',
+        created_at: 1700000001,
+      }),
+    ];
+    const container = await renderPage();
+
+    const sessionList = container.querySelector('aside[aria-label="会话列表"]');
+    expect(sessionList).not.toBeNull();
+    const sessionButtons = Array.from(sessionList!.querySelectorAll<HTMLButtonElement>('button'));
+    const selected = sessionButtons.find((b) => b.textContent?.includes('设备 A'))!;
+    const other = sessionButtons.find((b) => b.textContent?.includes('设备 B'))!;
+    expect(selected.getAttribute('aria-current')).toBe('true');
+    expect(other.getAttribute('aria-current')).toBeNull();
+    expect(selected.getAttribute('type')).toBe('button');
+
+    const fileName = Array.from(container.querySelectorAll('p'))
+      .find((p) => p.textContent === longName);
+    expect(fileName?.getAttribute('title')).toBe(longName);
+  });
+
+  it('未读徽标对读屏隐藏并由 sr-only 文本说明数量', async () => {
+    const container = await renderPage();
+    await emitNewMessage({
+      id: 'incoming-b',
+      sessionId: 'client-b',
+      senderId: 'client-b',
+      senderLabel: '设备 B',
+      content: '来自 B 的消息',
+    });
+    const sr = Array.from(container.querySelectorAll('.sr-only')).map((n) => n.textContent);
+    expect(sr).toContain('1 条未读');
+    const badges = Array.from(container.querySelectorAll('aside [aria-hidden="true"]'));
+    expect(badges.some((n) => n.textContent === '1')).toBe(true);
   });
 });
