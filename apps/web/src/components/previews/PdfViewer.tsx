@@ -141,7 +141,7 @@ export default function PdfViewer({ url, fileName, verified }: PdfViewerProps) {
       <div className="flex items-center justify-center h-full">
         <div className="text-center max-w-md px-6">
           <AlertTriangle className="w-10 h-10 mx-auto mb-4 text-destructive" aria-hidden="true" />
-          <p className="text-lg text-foreground mb-2">文件内容不是有效的 PDF</p>
+          <p role="alert" className="text-lg text-foreground mb-2">文件内容不是有效的 PDF</p>
           <p className="text-sm text-muted-foreground mb-4">
             扩展名是 .pdf，但文件内容不是 PDF。为避免把未知内容当作页面渲染，这里不内联打开。
           </p>
@@ -177,7 +177,7 @@ export default function PdfViewer({ url, fileName, verified }: PdfViewerProps) {
           <div className="absolute inset-0 flex items-center justify-center bg-background z-10">
             <div className="text-center">
               <Loader2 className="animate-spin h-8 w-8 text-primary mx-auto mb-3" aria-hidden="true" />
-              <p className="text-muted-foreground">正在加载 PDF...</p>
+              <p role="status" className="text-muted-foreground">正在加载 PDF…</p>
             </div>
           </div>
         )}

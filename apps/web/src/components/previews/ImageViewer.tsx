@@ -330,7 +330,7 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
           <div className="absolute inset-0 flex items-center justify-center bg-background z-10">
             <div className="text-center">
               <Loader2 className="animate-spin h-8 w-8 text-primary mx-auto mb-2" aria-hidden="true" />
-              <p className="text-sm text-muted-foreground">加载图片中...</p>
+              <p role="status" className="text-sm text-muted-foreground">加载图片中…</p>
             </div>
           </div>
         )}
@@ -339,7 +339,7 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
           <div className="absolute inset-0 flex items-center justify-center bg-background z-10">
             <div className="text-center text-destructive">
               <AlertTriangle className="w-8 h-8 mx-auto mb-2" aria-hidden="true" />
-              <p className="text-sm">图片加载失败</p>
+              <p role="alert" className="text-sm">图片加载失败</p>
             </div>
           </div>
         )}

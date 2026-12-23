@@ -228,14 +228,14 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
               <div className="flex items-center justify-center h-96">
                 <div className="text-center">
                   <Loader2 className="animate-spin h-10 w-10 text-primary mx-auto mb-4" aria-hidden="true" />
-                  <p className="text-muted-foreground">正在加载预览...</p>
+                  <p role="status" className="text-muted-foreground">正在加载预览…</p>
                 </div>
               </div>
             ) : error ? (
               <div className="flex items-center justify-center h-96">
                 <div className="text-center text-destructive">
                   <AlertTriangle className="w-10 h-10 mx-auto mb-4" aria-hidden="true" />
-                  <p className="text-lg">{error}</p>
+                  <p role="alert" className="text-lg">{error}</p>
                   <button
                     onClick={handleDownload}
                     className="mt-4 px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors"

@@ -464,7 +464,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
       {/* Error state */}
       {error && (
         <div className="absolute inset-0 flex items-center justify-center bg-background z-30">
-          <div className="text-center max-w-sm px-4">
+          <div role="alert" className="text-center max-w-sm px-4">
             <AlertTriangle className="h-12 w-12 text-destructive mx-auto mb-3" aria-hidden="true" />
             <p className="text-base font-medium text-foreground mb-1">
               {metadataError ? '视频超出预览上限' : '视频加载失败'}

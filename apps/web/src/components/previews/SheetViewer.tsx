@@ -263,7 +263,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
         <div className="text-center text-muted-foreground max-w-md">
           <AlertTriangle className="w-12 h-12 mx-auto mb-3 text-destructive" aria-hidden="true" />
           <p className="text-foreground font-medium mb-1">无法预览文件</p>
-          <p className="text-sm">{error}</p>
+          <p role="alert" className="text-sm">{error}</p>
         </div>
       </div>
     );

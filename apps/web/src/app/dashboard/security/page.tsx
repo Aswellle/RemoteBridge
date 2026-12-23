@@ -281,7 +281,7 @@ export default function SecurityPage() {
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
                       {log.clientId ? (
-                        <span title={log.clientId}>{log.clientId.slice(0, 8)}...</span>
+                        <span title={log.clientId}>{log.clientId.slice(0, 8)}…</span>
                       ) : (
                         '-'
                       )}

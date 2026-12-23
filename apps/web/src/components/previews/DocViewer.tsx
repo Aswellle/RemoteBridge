@@ -587,7 +587,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
           ) : error ? (
             <div className="flex flex-col items-center justify-center h-full gap-3 p-6 text-center">
               <X className="w-10 h-10 text-destructive" aria-hidden="true" />
-              <p className="text-sm text-destructive">{error}</p>
+              <p role="alert" className="text-sm text-destructive">{error}</p>
               <p className="text-xs text-muted-foreground">{fileName}</p>
             </div>
           ) : mode === 'markdown' ? (
