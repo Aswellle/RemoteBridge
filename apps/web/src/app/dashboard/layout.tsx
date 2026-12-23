@@ -24,11 +24,8 @@ type ConnectionStatus = ReturnType<typeof useAppStore.getState>['connectionStatu
 
 // ===== 侧边栏内容 =====
 // 必须是模块级组件：若定义在 DashboardLayout 函数体内，每次渲染都会产生新的
-// 组件类型，React 会整棵卸载重建侧边栏 —— framer-motion 的 layoutId 指示条
-// 因此丢失上一位置，切换标签时动画总是从顶部飘下来。
-// indicatorId 区分桌面/移动两个实例，避免 layoutId 冲突。
+// 组件类型，React 会整棵卸载重建侧边栏，导航项会闪烁并丢失焦点状态。
 function SidebarContent({
-  indicatorId,
   pathname,
   connectionStatus,
   unreadCount,
@@ -37,7 +34,6 @@ function SidebarContent({
   onReturnToConnect,
   onClose,
 }: {
-  indicatorId: string;
   pathname: string;
   connectionStatus: ConnectionStatus;
   unreadCount: number;
@@ -75,45 +71,41 @@ function SidebarContent({
         </button>
       </div>
 
-      {/* 导航（始终可见 —— 不依赖连接状态，重连期间也能正常切换页面） */}
+      {/* 导航（始终可见 —— 不依赖连接状态，重连期间也能正常切换页面）。
+          悬停/选中只用颜色与背景的平稳过渡，不做位移和滑动动画 */}
       <nav className="flex-1 mt-2">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
+          const active = isActive(item);
           return (
-            <motion.div
+            <Link
               key={item.href}
-              whileHover={{ x: 4 }}
-              transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+              href={item.href}
+              onClick={onNavClick}
+              aria-current={active ? 'page' : undefined}
+              className={`relative flex items-center px-4 py-3 transition-colors duration-150 ${
+                active
+                  ? 'bg-secondary text-foreground'
+                  : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'
+              }`}
             >
-              <Link
-                href={item.href}
-                onClick={onNavClick}
-                aria-current={isActive(item) ? 'page' : undefined}
-                className={`relative flex items-center px-4 py-3 transition-colors ${
-                  isActive(item)
-                    ? 'bg-secondary text-foreground'
-                    : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'
-                }`}
-              >
-                {/* 活跃指示条 */}
-                {isActive(item) && (
-                  <motion.div
-                    className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-primary rounded-r"
-                    layoutId={indicatorId}
-                    transition={{ type: 'spring', stiffness: 350, damping: 30 }}
-                  />
-                )}
-                <Icon className="w-5 h-5 mr-3 shrink-0" aria-hidden="true" />
-                <span className="text-sm font-medium">{item.label}</span>
+              {/* 活跃指示条（静态标记，切换页面时不播放滑动动画） */}
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r bg-primary"
+                />
+              )}
+              <Icon className="w-5 h-5 mr-3 shrink-0" aria-hidden="true" />
+              <span className="text-sm font-medium">{item.label}</span>
 
-                {/* 消息未读数 */}
-                {item.href === '/dashboard/messages' && unreadCount > 0 && (
-                  <span className="ml-auto bg-destructive text-destructive-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
-                    {unreadCount > 99 ? '99+' : unreadCount}
-                  </span>
-                )}
-              </Link>
-            </motion.div>
+              {/* 消息未读数 */}
+              {item.href === '/dashboard/messages' && unreadCount > 0 && (
+                <span className="ml-auto bg-destructive text-destructive-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
+            </Link>
           );
         })}
       </nav>
@@ -266,7 +258,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex w-64 bg-card border-r border-border flex-col shrink-0">
         <SidebarContent
-          indicatorId="sidebar-indicator-desktop"
           pathname={pathname}
           connectionStatus={connectionStatus}
           unreadCount={unreadCount}
@@ -318,7 +309,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               transition={{ type: 'spring', stiffness: 350, damping: 35 }}
             >
               <SidebarContent
-                indicatorId="sidebar-indicator-mobile"
                 pathname={pathname}
                 connectionStatus={connectionStatus}
                 unreadCount={unreadCount}
