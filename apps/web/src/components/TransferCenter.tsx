@@ -145,7 +145,7 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
           >
             {tab.label}
             {tab.count > 0 && (
-              <span className="ml-1 opacity-75">({tab.count})</span>
+              <span className="ml-1 tabular-nums">({tab.count})</span>
             )}
           </button>
         ))}
