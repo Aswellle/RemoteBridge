@@ -88,6 +88,48 @@ async function mockPreviewProxy(
   });
 }
 
+/** 从文件页打开 clip.mp4 的预览弹窗，返回弹窗定位器 */
+async function openModalVideo(page: Page, honorRange: boolean) {
+  const clip = readFileSync(ensureClip());
+  await seedDashboardSession(page);
+  await mockRest(page);
+  const ws = await mockWs(page);
+  await mockPreviewProxy(page, { honorRange, body: clip, contentType: 'video/mp4' });
+
+  await openConnected(page, '/dashboard/files');
+  const frame = await waitForFrame(ws.sent, 'CMD_LIST_ALLOWED');
+  const socket = await ws.route;
+  await socket.send(
+    JSON.stringify({
+      id: 'dir-list-video',
+      type: 'RESP_DIR_LIST',
+      payload: {
+        requestId: frame.payload?.requestId,
+        path: null,
+        entries: [
+          {
+            name: 'clip.mp4',
+            path: '/share/clip.mp4',
+            type: 'file',
+            size: clip.length,
+            modifiedAt: Date.now(),
+            extension: 'mp4',
+            isPreviewable: true,
+            permission: 'download',
+          },
+        ],
+        parentPath: null,
+      },
+      timestamp: Date.now(),
+    }),
+  );
+  await expect(page.getByText('clip.mp4', { exact: true })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole('button', { name: 'clip.mp4', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'clip.mp4' });
+  await expect(dialog).toBeVisible();
+  return { dialog, clip };
+}
+
 test.describe('preview — 区间流式', () => {
   test('streams video through the native element when the proxy honors Range', async ({ page }) => {
     await seedSession(page);
@@ -120,6 +162,110 @@ test.describe('preview — 区间流式', () => {
     // 预览代理限流 10 次/分钟，不能为两件事各打一次
     await expect.poll(() => rangeRequests.length, { timeout: 10_000 }).toBeGreaterThan(0);
     expect(rangeRequests[0]).toBe('bytes=0-1023');
+  });
+
+  test('video controls stay visible on the dark player in the default light theme', async ({ page }) => {
+    test.skip(!hasFfmpeg(), '需要 ffmpeg 生成视频素材（可用 FFMPEG_PATH 指定）');
+    await seedSession(page);
+    const clip = readFileSync(ensureClip());
+    await mockPreviewProxy(page, { honorRange: true, body: clip, contentType: 'video/mp4' });
+
+    await page.goto('/preview?path=%2Fshare%2Fclip.mp4&name=clip.mp4&ext=mp4');
+
+    // 默认是浅色主题，视频画面与控制条背景始终是深色，控制组件必须使用固定浅色
+    const playButton = page.getByRole('button', { name: '播放', exact: true });
+    await expect(playButton).toBeVisible({ timeout: 20_000 });
+    const colors = await playButton.evaluate((el) => {
+      const progress = document.querySelector('[role="slider"][aria-label="播放进度"]') as HTMLElement | null;
+      const playBar = progress?.lastElementChild as HTMLElement | null;
+      return {
+        button: getComputedStyle(el).color,
+        progressFill: playBar ? getComputedStyle(playBar).backgroundColor : '',
+        progressValue: progress?.getAttribute('aria-valuemax') ?? '',
+      };
+    });
+    expect(colors.button).toBe('rgb(255, 255, 255)');
+    expect(colors.progressFill).toBe('rgb(255, 255, 255)');
+    // 素材可解析：进度条上限是真实时长而不是 0
+    expect(Number(colors.progressValue)).toBeGreaterThan(0);
+  });
+
+  test('plays video inline inside the file preview modal and fits the viewport', async ({ page }) => {
+    test.skip(!hasFfmpeg(), '需要 ffmpeg 生成视频素材（可用 FFMPEG_PATH 指定）');
+    const { dialog } = await openModalVideo(page, true);
+    const video = dialog.locator('video');
+    await expect(video).toBeVisible({ timeout: 20_000 });
+    const src = await video.getAttribute('src');
+    expect(src).toContain('/proxy/preview/');
+    expect(src).not.toContain('blob:');
+    await expect(dialog.getByText('请在独立页面中预览')).toHaveCount(0);
+
+    const measure = () =>
+      page.evaluate(() => {
+        const dialogEl = document.querySelector('[role="dialog"][aria-labelledby="file-preview-title"]') as HTMLElement;
+        const videoEl = dialogEl.querySelector('video') as HTMLElement;
+        const progress = dialogEl.querySelector('[role="slider"][aria-label="播放进度"]') as HTMLElement;
+        const d = dialogEl.getBoundingClientRect();
+        const v = videoEl.getBoundingClientRect();
+        const c = progress.getBoundingClientRect();
+        const play = dialogEl.querySelector('[aria-label="播放"]')?.getBoundingClientRect();
+        return {
+          vw: innerWidth,
+          vh: innerHeight,
+          dialog: { top: d.top, bottom: d.bottom, left: d.left, right: d.right },
+          video: { top: v.top, bottom: v.bottom, height: v.height },
+          controls: { top: c.top, bottom: c.bottom, left: c.left, right: c.right },
+          play: play ? { left: play.left, right: play.right } : null,
+          overflowX: document.documentElement.scrollWidth > innerWidth + 1,
+        };
+      });
+
+    const desktop = await measure();
+    expect(desktop.dialog.top).toBeGreaterThanOrEqual(0);
+    expect(desktop.dialog.bottom).toBeLessThanOrEqual(desktop.vh + 1);
+    expect(desktop.dialog.left).toBeGreaterThanOrEqual(0);
+    expect(desktop.dialog.right).toBeLessThanOrEqual(desktop.vw + 1);
+    expect(desktop.video.height).toBeGreaterThan(200);
+    expect(desktop.controls.top).toBeGreaterThanOrEqual(desktop.video.top);
+    expect(desktop.controls.bottom).toBeLessThanOrEqual(desktop.dialog.bottom + 1);
+
+    // 时长解析后进度条可用，浅色主题下控制组件仍为白色
+    const progress = dialog.getByRole('slider', { name: '播放进度' });
+    await expect.poll(async () => Number(await progress.getAttribute('aria-valuemax')), {
+      timeout: 15_000,
+    }).toBeGreaterThan(0);
+    await expect(dialog.getByRole('button', { name: '播放', exact: true })).toHaveCSS('color', 'rgb(255, 255, 255)');
+
+    // 窄屏与横屏手机下弹窗仍完整落在视口内，控制条不撑出横向滚动
+    for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+      await page.setViewportSize(viewport);
+      const m = await measure();
+      expect(m.dialog.top, `${viewport.width}x${viewport.height} 弹窗顶部溢出`).toBeGreaterThanOrEqual(0);
+      expect(m.dialog.bottom, `${viewport.width}x${viewport.height} 弹窗底部溢出`).toBeLessThanOrEqual(m.vh + 1);
+      expect(m.controls.bottom, `${viewport.width}x${viewport.height} 控制条超出弹窗`).toBeLessThanOrEqual(m.dialog.bottom + 1);
+      expect(m.controls.left, `${viewport.width}x${viewport.height} 进度条超出弹窗左侧`).toBeGreaterThanOrEqual(m.dialog.left);
+      expect(m.controls.right, `${viewport.width}x${viewport.height} 进度条超出弹窗右侧`).toBeLessThanOrEqual(m.dialog.right + 1);
+      expect(m.play, `${viewport.width}x${viewport.height} 播放按钮不可见`).not.toBeNull();
+      expect(m.play!.left, `${viewport.width}x${viewport.height} 播放按钮超出弹窗左侧`).toBeGreaterThanOrEqual(m.dialog.left);
+      expect(m.overflowX, `${viewport.width}x${viewport.height} 出现横向滚动`).toBe(false);
+    }
+  });
+
+  test('falls back to a blob source inside the preview modal when Range is ignored', async ({ page }) => {
+    test.skip(!hasFfmpeg(), '需要 ffmpeg 生成视频素材（可用 FFMPEG_PATH 指定）');
+    const { dialog } = await openModalVideo(page, false);
+
+    const video = dialog.locator('video');
+    await expect(video).toBeVisible({ timeout: 20_000 });
+    const src = await video.getAttribute('src');
+    expect(src).toMatch(/^blob:/);
+
+    // 完整下载到 Blob 后初始化状态也要与已加载的媒体同步（duration/加载态）
+    const progress = dialog.getByRole('slider', { name: '播放进度' });
+    await expect.poll(async () => Number(await progress.getAttribute('aria-valuemax')), {
+      timeout: 15_000,
+    }).toBeGreaterThan(0);
+    await expect(dialog.getByRole('button', { name: '播放', exact: true })).toHaveCSS('color', 'rgb(255, 255, 255)');
   });
 
   test('video progress and volume sliders are operable from the keyboard', async ({ page }) => {

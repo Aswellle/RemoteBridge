@@ -7,6 +7,8 @@ import { isVideoMetadataTooLarge } from '@/lib/preview-limits';
 interface VideoViewerProps {
   url: string;
   fileName: string;
+  /** 嵌入弹窗等受限容器：铺满父级剩余高度，而不是独占整屏 */
+  embedded?: boolean;
 }
 
 const SPEED_OPTIONS = [0.5, 1, 1.5, 2] as const;
@@ -24,7 +26,7 @@ function formatTime(seconds: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-export default function VideoViewer({ url, fileName }: VideoViewerProps) {
+export default function VideoViewer({ url, fileName, embedded = false }: VideoViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const progressBarRef = useRef<HTMLDivElement>(null);
@@ -323,6 +325,17 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
     video.addEventListener('error', onError);
     video.addEventListener('volumechange', onVolume);
 
+    // 本地/高速来源可能在监听器挂上之前就已完成元数据加载，补齐一次当前状态，
+    // 否则时长与加载态会永远停在初始值（进度条不可用、加载遮罩不消失）
+    if (video.error) {
+      onError();
+    } else {
+      if (video.readyState >= 1) onLoadedMetadata();
+      if (video.readyState >= 2) setIsLoading(false);
+      if (video.buffered.length > 0) onProgress();
+      setIsPlaying(!video.paused && !video.ended);
+    }
+
     return () => {
       video.removeEventListener('timeupdate', onTimeUpdate);
       video.removeEventListener('loadedmetadata', onLoadedMetadata);
@@ -434,7 +447,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
   return (
     <div
       ref={containerRef}
-      className={`relative h-dvh w-full bg-black overflow-hidden select-none ${showControls ? 'cursor-default' : 'cursor-none'}`}
+      className={`relative w-full bg-black overflow-hidden select-none ${embedded ? 'flex-1 min-h-0' : 'h-dvh'} ${showControls ? 'cursor-default' : 'cursor-none'}`}
       onMouseMove={handleActivity}
     >
       {/* Video element */}
@@ -453,10 +466,10 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
 
       {/* Loading state */}
       {isLoading && !error && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/40 z-30 pointer-events-none">
+        <div className="absolute inset-0 flex items-center justify-center bg-black/50 z-30 pointer-events-none">
           <div className="text-center">
-            <Loader2 className="animate-spin h-10 w-10 text-primary mx-auto mb-3" aria-hidden="true" />
-            <p className="text-sm text-foreground/80">正在加载视频…</p>
+            <Loader2 className="animate-spin h-10 w-10 text-white mx-auto mb-3" aria-hidden="true" />
+            <p className="text-sm text-white/90">正在加载视频…</p>
           </div>
         </div>
       )}
@@ -490,12 +503,13 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
         className={`absolute top-0 left-0 right-0 z-20 p-4 bg-linear-to-b/srgb from-black/70 to-transparent transition-opacity duration-300 ${showControls ? 'opacity-100' : 'opacity-0'}`}
         onMouseMove={(e) => e.stopPropagation()}
       >
-        <span className="text-sm text-foreground font-medium drop-shadow-md">{fileName}</span>
+        <span className="text-sm text-white font-medium drop-shadow-md">{fileName}</span>
       </div>
 
-      {/* Bottom controls bar */}
+      {/* Bottom controls bar：视频画面始终是深色背景，控件统一使用固定的浅色，
+          不随明/暗主题取 text-foreground（浅色主题下会变成深色而看不清） */}
       <div
-        className={`absolute bottom-0 left-0 right-0 z-20 bg-linear-to-t/srgb from-black/80 via-black/60 to-transparent pt-10 px-4 pb-3 transition-opacity duration-300 ${showControls ? 'opacity-100' : 'invisible opacity-0'}`}
+        className={`absolute bottom-0 left-0 right-0 z-20 bg-linear-to-t/srgb from-black/90 via-black/65 to-transparent pt-10 px-3 pb-3 sm:px-4 transition-opacity duration-300 ${showControls ? 'opacity-100' : 'invisible opacity-0'}`}
         onMouseMove={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
@@ -511,35 +525,35 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
           aria-valuenow={Math.round(currentTime)}
           aria-valuetext={`${formatTime(currentTime)} / ${formatTime(duration)}`}
           aria-orientation="horizontal"
-          className="group relative h-2 mb-3 cursor-pointer rounded-full bg-white/25 hover:h-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground transition-[height]"
+          className="group relative h-2 mb-3 cursor-pointer rounded-full bg-white/30 hover:h-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white transition-[height]"
           onPointerDown={handleProgressPointerDown}
           onKeyDown={handleProgressKeyDown}
         >
           {/* Buffered */}
           <div
-            className="absolute inset-y-0 left-0 rounded-full bg-white/30"
+            className="absolute inset-y-0 left-0 rounded-full bg-white/40"
             style={{ width: `${bufferedPercent}%` }}
           />
           {/* Played */}
           <div
-            className="absolute inset-y-0 left-0 rounded-full bg-primary"
+            className="absolute inset-y-0 left-0 rounded-full bg-white"
             style={{ width: `${progressPercent}%` }}
           />
           {/* Thumb */}
           <div
-            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-3.5 w-3.5 rounded-full bg-primary opacity-0 group-hover:opacity-100 transition-opacity shadow"
+            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-3.5 w-3.5 rounded-full bg-white opacity-0 group-hover:opacity-100 transition-opacity shadow"
             style={{ left: `${progressPercent}%` }}
           />
         </div>
 
         {/* Controls row */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           {/* Left cluster */}
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1 sm:gap-2">
             {/* Play / Pause */}
             <button
               onClick={togglePlay}
-              className="rounded-full p-1.5 text-foreground hover:bg-white/15 transition-colors"
+              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               aria-label={isPlaying ? '暂停' : '播放'}
               title={isPlaying ? '暂停 (Space)' : '播放 (Space)'}
             >
@@ -547,10 +561,10 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
             </button>
 
             {/* Volume */}
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 sm:gap-1.5">
               <button
                 onClick={toggleMute}
-                className="rounded-full p-1.5 text-foreground hover:bg-white/15 transition-colors"
+                className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 aria-label={isMuted ? '取消静音' : '静音'}
                 title={isMuted ? '取消静音 (M)' : '静音 (M)'}
               >
@@ -570,23 +584,23 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
                 aria-valuenow={Math.round(effectiveVolume * 100)}
                 aria-valuetext={`${Math.round(effectiveVolume * 100)}%`}
                 aria-orientation="horizontal"
-                className="group relative w-20 h-1.5 cursor-pointer rounded-full bg-white/25 hover:h-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground transition-[height]"
+                className="group relative hidden h-1.5 w-20 cursor-pointer rounded-full bg-white/30 hover:h-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white transition-[height] sm:block"
                 onPointerDown={handleVolumePointerDown}
                 onKeyDown={handleVolumeKeyDown}
               >
                 <div
-                  className="absolute inset-y-0 left-0 rounded-full bg-foreground"
+                  className="absolute inset-y-0 left-0 rounded-full bg-white"
                   style={{ width: `${effectiveVolume * 100}%` }}
                 />
                 <div
-                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-3 w-3 rounded-full bg-foreground opacity-0 group-hover:opacity-100 transition-opacity"
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-3 w-3 rounded-full bg-white opacity-0 group-hover:opacity-100 transition-opacity"
                   style={{ left: `${effectiveVolume * 100}%` }}
                 />
               </div>
             </div>
 
             {/* Time display */}
-            <span className="text-xs text-foreground/90 tabular-nums ml-1">
+            <span className="ml-0.5 whitespace-nowrap text-xs text-white/90 tabular-nums sm:ml-1">
               {formatTime(currentTime)} / {formatTime(duration)}
             </span>
           </div>
@@ -595,14 +609,15 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
           <div className="flex-1" />
 
           {/* Right cluster */}
-          <div className="flex items-center gap-1 relative">
+          <div className="flex shrink-0 items-center gap-0.5 relative sm:gap-1">
             {/* Playback speed */}
             <div className="relative">
               <button
                 onClick={() => setShowSpeedMenu((v) => !v)}
-                className="rounded px-2 py-1 text-xs font-medium text-foreground hover:bg-white/15 transition-colors min-w-[40px]"
+                className="rounded px-2 py-1 text-xs font-medium text-white hover:bg-white/20 transition-colors min-w-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 aria-label="播放速度"
                 title="播放速度"
+                aria-expanded={showSpeedMenu}
               >
                 {playbackRate}x
               </button>
@@ -615,7 +630,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
                         setPlaybackRate(speed);
                         setShowSpeedMenu(false);
                       }}
-                      className={`block w-full px-4 py-1.5 text-xs text-left hover:bg-white/10 transition-colors ${playbackRate === speed ? 'text-primary font-semibold' : 'text-foreground'}`}
+                      className={`block w-full px-4 py-1.5 text-xs text-left transition-colors hover:bg-secondary ${playbackRate === speed ? 'text-primary font-semibold' : 'text-foreground'}`}
                     >
                       {speed}x
                     </button>
@@ -627,7 +642,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
             {/* Picture-in-Picture */}
             <button
               onClick={togglePip}
-              className="rounded-full p-1.5 text-foreground hover:bg-white/15 transition-colors"
+              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               aria-label="画中画"
               title="画中画"
             >
@@ -637,7 +652,7 @@ export default function VideoViewer({ url, fileName }: VideoViewerProps) {
             {/* Fullscreen */}
             <button
               onClick={toggleFullscreen}
-              className="rounded-full p-1.5 text-foreground hover:bg-white/15 transition-colors"
+              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               aria-label={document.fullscreenElement ? '退出全屏' : '全屏'}
               title={document.fullscreenElement ? '退出全屏 (F)' : '全屏 (F)'}
             >

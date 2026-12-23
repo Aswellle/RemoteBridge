@@ -102,11 +102,13 @@ export async function supportsRange(
   }
 }
 
-/** 一次探测的结论：是否透传 Range，以及顺带取回的文件头部 */
+/** 一次探测的结论：是否透传 Range、文件总大小，以及顺带取回的文件头部 */
 export interface RangeProbe {
   supported: boolean;
   /** 探测响应里带回来的字节；请求失败或服务端未返回内容时为 null */
   head: Uint8Array | null;
+  /** 文件总大小：206 取 Content-Range 的 total，200 取 Content-Length，未知时为 null */
+  totalBytes: number | null;
 }
 
 /**
@@ -135,14 +137,28 @@ export async function probeRange(
       },
     });
     if (!response.ok && response.status !== 206) {
-      return { supported: false, head: null };
+      return { supported: false, head: null, totalBytes: null };
     }
+    // 206 的 Content-Length 只是本次区间长度，必须从 Content-Range 取文件总大小；
+    // 200 的 Content-Length 才是整份文件大小
+    const contentRangeTotal = parseContentRange(response.headers.get('content-range'))?.total ?? null;
+    const contentLengthHeader = response.headers.get('content-length');
+    const contentLength = contentLengthHeader !== null ? Number(contentLengthHeader) : NaN;
+    const totalBytes = response.status === 206
+      ? contentRangeTotal
+      : Number.isFinite(contentLength) && contentLength >= 0
+        ? contentLength
+        : contentRangeTotal;
     const head = response.body
       ? await readBoundedBody(response.body, limit)
       : new Uint8Array(await response.arrayBuffer()).subarray(0, limit);
-    return { supported: response.status === 206, head: head.length > 0 ? head : null };
+    return {
+      supported: response.status === 206,
+      head: head.length > 0 ? head : null,
+      totalBytes,
+    };
   } catch {
-    return { supported: false, head: null };
+    return { supported: false, head: null, totalBytes: null };
   }
 }
 

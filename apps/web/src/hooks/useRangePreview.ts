@@ -22,6 +22,8 @@ export interface RangePreviewState {
    * - `null`：未做确认（非 PDF，或头部不足）
    */
   contentVerified: boolean | null;
+  /** 探测响应带回来的文件总大小；未知时为 null */
+  totalBytes: number | null;
 }
 
 /**
@@ -41,6 +43,7 @@ export function useRangePreview(filePath: string | null, extension: string | nul
     mode: 'probing',
     streamUrl: null,
     contentVerified: null,
+    totalBytes: null,
   });
   const abortRef = useRef<AbortController | null>(null);
 
@@ -48,7 +51,7 @@ export function useRangePreview(filePath: string | null, extension: string | nul
   // 直接改状态触发级联渲染。手动重试时由 retry 先置回 probing。
   const probe = useCallback(async () => {
     if (!filePath || !sessionId) {
-      setState({ mode: 'fallback', streamUrl: null, contentVerified: null });
+      setState({ mode: 'fallback', streamUrl: null, contentVerified: null, totalBytes: null });
       return;
     }
     abortRef.current?.abort();
@@ -69,21 +72,21 @@ export function useRangePreview(filePath: string | null, extension: string | nul
           // 内容不是 PDF：不要把它交给内置阅读器，也不要退回整份下载后内联渲染。
           // 保留 streamUrl，拒绝态里的「下载 / 新标签页打开」仍然要指向这份文件。
           logger.info('预览内容与 .pdf 扩展名不符，已阻止内联打开');
-          setState({ mode: 'fallback', streamUrl: url, contentVerified: false });
+          setState({ mode: 'fallback', streamUrl: url, contentVerified: false, totalBytes: result.totalBytes });
           return;
         }
       }
 
       if (result.supported) {
-        setState({ mode: 'stream', streamUrl: url, contentVerified });
+        setState({ mode: 'stream', streamUrl: url, contentVerified, totalBytes: result.totalBytes });
       } else {
         logger.info('预览代理未按区间返回，退回完整下载后预览');
-        setState({ mode: 'fallback', streamUrl: null, contentVerified });
+        setState({ mode: 'fallback', streamUrl: null, contentVerified, totalBytes: result.totalBytes });
       }
     } catch (err) {
       if (controller.signal.aborted) return;
       logger.info('预览区间探测失败，退回完整下载后预览', err);
-      setState({ mode: 'fallback', streamUrl: null, contentVerified: null });
+      setState({ mode: 'fallback', streamUrl: null, contentVerified: null, totalBytes: null });
     }
   }, [filePath, sessionId, extension]);
 
@@ -99,6 +102,7 @@ export function useRangePreview(filePath: string | null, extension: string | nul
     mode: state.mode,
     streamUrl: state.streamUrl,
     contentVerified: state.contentVerified,
+    totalBytes: state.totalBytes,
     retry: probe,
   };
 }
