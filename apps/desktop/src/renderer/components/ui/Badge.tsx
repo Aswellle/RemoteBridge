@@ -6,7 +6,7 @@
  * - Success=green / Warning=amber / Danger=red / Info=brand blue / Neutral=gray
  * - 操作类型使用唯一可识别颜色：list=cyan / download=purple / upload=sky / delete=rose
  */
-import type { ReactNode } from 'react';
+import type { HTMLAttributes, ReactNode } from 'react';
 
 export type BadgeTone =
   | 'neutral'
@@ -19,7 +19,7 @@ export type BadgeTone =
   | 'upload'
   | 'delete';
 
-export interface BadgeProps {
+export interface BadgeProps extends Omit<HTMLAttributes<HTMLSpanElement>, 'children'> {
   tone?: BadgeTone;
   children: ReactNode;
   className?: string;
@@ -40,9 +40,10 @@ const toneClasses: Record<BadgeTone, string> = {
   delete: 'bg-rose-500/10 text-rose-700 dark:text-rose-400',
 };
 
-export function Badge({ tone = 'neutral', children, className = '' }: BadgeProps) {
+export function Badge({ tone = 'neutral', children, className = '', ...rest }: BadgeProps) {
   return (
     <span
+      {...rest}
       className={
         'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ' +
         toneClasses[tone] +

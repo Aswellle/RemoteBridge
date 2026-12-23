@@ -18,7 +18,10 @@ export function EmptyState({ icon, title, description, action }: EmptyStateProps
   return (
     <div className="flex flex-col items-center justify-center px-4 py-12 text-center">
       {icon && (
-        <div className="mb-4 flex size-12 items-center justify-center rounded-xl bg-surface-subtle text-muted-foreground [&>svg]:size-6">
+        <div
+          className="mb-4 flex size-12 items-center justify-center rounded-xl bg-surface-subtle text-muted-foreground [&>svg]:size-6"
+          aria-hidden="true"
+        >
           {icon}
         </div>
       )}
