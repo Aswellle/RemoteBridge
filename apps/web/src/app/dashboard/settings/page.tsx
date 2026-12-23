@@ -161,7 +161,7 @@ export default function SettingsPage() {
   return (
     <div className="px-4 sm:px-6 lg:px-8 py-6 max-w-2xl">
       <h1 className="text-2xl font-semibold text-foreground mb-6 flex items-center gap-2">
-        <SettingsIcon className="w-6 h-6 text-muted-foreground" />
+        <SettingsIcon className="w-6 h-6 text-muted-foreground" aria-hidden="true" />
         设置
       </h1>
 
@@ -169,7 +169,7 @@ export default function SettingsPage() {
         {/* Client Label */}
         <section className="bg-card rounded-lg p-5 border border-border">
           <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide mb-3 flex items-center gap-2">
-            <Monitor className="w-4 h-4" />
+            <Monitor className="w-4 h-4" aria-hidden="true" />
             客户端信息
           </h2>
           <label htmlFor="client-label" className="block text-sm text-muted-foreground mb-1.5">设备标签</label>
@@ -181,13 +181,13 @@ export default function SettingsPage() {
               onChange={(e) => setClientLabel(e.target.value)}
               placeholder="我的设备"
               aria-label="设备标签"
-              className="flex-1 px-3 py-2 bg-secondary border border-border rounded-lg text-foreground text-sm focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
+              className="flex-1 min-w-0 px-3 py-2 bg-secondary border border-border rounded-lg text-foreground text-sm focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
             />
             <button
               onClick={handleSaveLabel}
-              className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-white text-sm rounded-lg transition-colors"
+              className="shrink-0 flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Save className="w-4 h-4" />
+              <Save className="w-4 h-4" aria-hidden="true" />
               保存
             </button>
           </div>
@@ -196,45 +196,45 @@ export default function SettingsPage() {
         {/* Connection Info */}
         <section className="bg-card rounded-lg p-5 border border-border">
           <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide mb-3 flex items-center gap-2">
-            <Info className="w-4 h-4" />
+            <Info className="w-4 h-4" aria-hidden="true" />
             连接信息
           </h2>
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-muted-foreground">状态</span>
-              <span className={`text-sm flex items-center gap-1.5 ${
+            <div className="flex items-start justify-between gap-4">
+              <span className="text-sm text-muted-foreground shrink-0">状态</span>
+              <span className={`text-sm flex items-center gap-1.5 text-right ${
                 connectionStatus === 'connected' ? 'text-success' :
                 connectionStatus === 'connecting' ? 'text-warning' :
-                connectionStatus === 'error' ? 'text-destructive' : 'text-muted-foreground'
+                connectionStatus === 'error' ? 'text-danger-text' : 'text-muted-foreground'
               }`}>
-                <span className={`w-2 h-2 rounded-full ${
+                <span aria-hidden="true" className={`w-2 h-2 rounded-full shrink-0 ${
                   connectionStatus === 'connected' ? 'bg-success' :
                   connectionStatus === 'connecting' ? 'bg-warning' :
                   connectionStatus === 'error' ? 'bg-destructive' : 'bg-muted'
                 }`} />
                 {connectionStatus === 'connected' ? '已连接' :
-                 connectionStatus === 'connecting' ? '连接中...' :
+                 connectionStatus === 'connecting' ? '连接中…' :
                  connectionStatus === 'error' ? '连接错误' : '未连接'}
               </span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-muted-foreground">会话 ID</span>
-              <span className="text-sm text-foreground font-mono">{sessionId || '-'}</span>
+            <div className="flex items-start justify-between gap-4">
+              <span className="text-sm text-muted-foreground shrink-0">会话 ID</span>
+              <span className="text-sm text-foreground font-mono min-w-0 break-all text-right">{sessionId || '-'}</span>
             </div>
             {hostInfo && (
               <>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted-foreground">主机名</span>
-                  <span className="text-sm text-foreground">{hostInfo.name || '-'}</span>
+                <div className="flex items-start justify-between gap-4">
+                  <span className="text-sm text-muted-foreground shrink-0">主机名</span>
+                  <span className="text-sm text-foreground min-w-0 break-words text-right">{hostInfo.name || '-'}</span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted-foreground">操作系统</span>
-                  <span className="text-sm text-foreground">{hostInfo.os || '-'}</span>
+                <div className="flex items-start justify-between gap-4">
+                  <span className="text-sm text-muted-foreground shrink-0">操作系统</span>
+                  <span className="text-sm text-foreground min-w-0 break-words text-right">{hostInfo.os || '-'}</span>
                 </div>
                 {hostInfo.version && (
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-muted-foreground">版本</span>
-                    <span className="text-sm text-foreground">{hostInfo.version}</span>
+                  <div className="flex items-start justify-between gap-4">
+                    <span className="text-sm text-muted-foreground shrink-0">版本</span>
+                    <span className="text-sm text-foreground min-w-0 break-all text-right">{hostInfo.version}</span>
                   </div>
                 )}
               </>
@@ -246,7 +246,7 @@ export default function SettingsPage() {
         <section className="bg-card rounded-lg p-5 border border-border">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide flex items-center gap-2">
-              <Activity className="w-4 h-4" />
+              <Activity className="w-4 h-4" aria-hidden="true" />
               服务状态
             </h2>
             <button
@@ -255,31 +255,31 @@ export default function SettingsPage() {
               aria-label="刷新服务状态"
               className="flex items-center gap-1.5 px-2.5 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-xs text-foreground transition-colors disabled:opacity-50"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${overviewLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${overviewLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
               刷新
             </button>
           </div>
           {overviewError ? (
-            <p className="text-sm text-muted-foreground">{overviewError}</p>
+            <p role="alert" className="text-sm text-danger-text">{overviewError}</p>
           ) : overview ? (
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-muted-foreground">在线主机 / 客户端</span>
-                <span className="text-sm text-foreground">
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-sm text-muted-foreground min-w-0">在线主机 / 客户端</span>
+                <span className="text-sm text-foreground shrink-0 text-right tabular-nums">
                   {overview.connections.hostsOnline} / {overview.connections.clientsOnline}
                 </span>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-muted-foreground">活跃会话</span>
-                <span className="text-sm text-foreground">{overview.sessions.active ?? '-'}</span>
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-sm text-muted-foreground min-w-0">活跃会话</span>
+                <span className="text-sm text-foreground shrink-0 text-right tabular-nums">{overview.sessions.active ?? '-'}</span>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-muted-foreground">活跃传输</span>
-                <span className="text-sm text-foreground">{overview.transfers.active}</span>
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-sm text-muted-foreground min-w-0">活跃传输</span>
+                <span className="text-sm text-foreground shrink-0 text-right tabular-nums">{overview.transfers.active}</span>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-muted-foreground">RTC 连接（直连 / TURN / 中继 / 失败）</span>
-                <span className="text-sm text-foreground">
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-sm text-muted-foreground min-w-0">RTC 连接（直连 / TURN / 中继 / 失败）</span>
+                <span className="text-sm text-foreground shrink-0 text-right tabular-nums">
                   {overview.rtc.connections.byPath.direct?.count ?? 0} /{' '}
                   {overview.rtc.connections.byPath.turn?.count ?? 0} /{' '}
                   {overview.rtc.connections.byPath.relay?.count ?? 0} /{' '}
@@ -299,7 +299,7 @@ export default function SettingsPage() {
         <section className="bg-card rounded-lg p-5 border border-border">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide flex items-center gap-2">
-              <HardDrive className="w-4 h-4" />
+              <HardDrive className="w-4 h-4" aria-hidden="true" />
               下载暂存
             </h2>
             <button
@@ -308,21 +308,21 @@ export default function SettingsPage() {
               aria-label="刷新下载暂存占用"
               className="flex items-center gap-1.5 px-2.5 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-xs text-foreground transition-colors disabled:opacity-50"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${stagingLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${stagingLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
               刷新
             </button>
           </div>
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-muted-foreground">未完成的下载</span>
-              <span className="text-sm text-foreground tabular-nums">
+            <div className="flex items-start justify-between gap-3">
+              <span className="text-sm text-muted-foreground min-w-0">未完成的下载</span>
+              <span className="text-sm text-foreground shrink-0 text-right tabular-nums">
                 {stagingUsage ? `${stagingUsage.count} 个 · ${formatFileSize(stagingUsage.bytes)}` : '不可用'}
               </span>
             </div>
             {stagingQuota && (
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-muted-foreground">浏览器存储占用</span>
-                <span className="text-sm text-foreground tabular-nums">
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-sm text-muted-foreground min-w-0">浏览器存储占用</span>
+                <span className="text-sm text-foreground shrink-0 text-right tabular-nums">
                   {formatFileSize(stagingQuota.usage)} / {formatFileSize(stagingQuota.quota)}
                 </span>
               </div>
@@ -340,7 +340,7 @@ export default function SettingsPage() {
               disabled={!stagingUsage || stagingUsage.count === 0}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-secondary hover:bg-secondary/80 disabled:opacity-50 disabled:cursor-not-allowed border border-border rounded-lg text-xs text-foreground transition-colors"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               清理下载暂存
             </button>
           </div>
@@ -349,23 +349,23 @@ export default function SettingsPage() {
         {/* Theme */}
         <section className="bg-card rounded-lg p-5 border border-border">
           <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide mb-3 flex items-center gap-2">
-            <Palette className="w-4 h-4" />
+            <Palette className="w-4 h-4" aria-hidden="true" />
             外观
           </h2>
-          <div className="flex items-center justify-between">
-            <span className="text-sm text-muted-foreground">主题</span>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-sm text-muted-foreground shrink-0">主题</span>
             <button
               onClick={toggleTheme}
               className="flex items-center gap-2 px-3 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-sm text-foreground transition-colors"
             >
               {theme === 'dark' ? (
                 <>
-                  <Sun className="w-4 h-4" />
+                  <Sun className="w-4 h-4" aria-hidden="true" />
                   切换到浅色模式
                 </>
               ) : (
                 <>
-                  <Moon className="w-4 h-4" />
+                  <Moon className="w-4 h-4" aria-hidden="true" />
                   切换到深色模式
                 </>
               )}
@@ -377,7 +377,7 @@ export default function SettingsPage() {
         {connectionStatus === 'connected' && (
           <section className="bg-card rounded-lg p-5 border border-destructive/40">
             <h2 className="text-sm font-semibold text-destructive uppercase tracking-wide mb-3 flex items-center gap-2">
-              <Unlink className="w-4 h-4" />
+              <Unlink className="w-4 h-4" aria-hidden="true" />
               连接操作
             </h2>
             <button
@@ -385,7 +385,7 @@ export default function SettingsPage() {
               aria-label="断开连接"
               className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm font-medium rounded-lg transition-colors"
             >
-              <Unlink className="w-4 h-4" />
+              <Unlink className="w-4 h-4" aria-hidden="true" />
               断开连接
             </button>
           </section>
