@@ -72,6 +72,7 @@ export default function HomePage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (connectionStatus === 'connecting') return;
     if (pin.length !== PIN_LENGTH) {
       setPinError('请输入 8 位连接码');
       pinInputRef.current?.focus();
@@ -249,7 +250,7 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={handleFocusPinInput}
-                    className="w-full px-3 py-2 rounded-lg bg-primary text-white font-medium hover:bg-primary/90 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                    className="w-full px-3 py-2 rounded-lg bg-primary text-primary-foreground font-medium hover:bg-primary/90 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     去输入连接码
                   </button>
@@ -275,7 +276,7 @@ export default function HomePage() {
       <main
         id="main-content"
         tabIndex={-1}
-        className="flex-1 min-w-0 flex items-center justify-center px-12 py-8 focus:outline-hidden"
+        className="flex-1 min-w-0 flex items-center justify-center px-4 py-6 sm:px-8 sm:py-8 lg:px-12 focus:outline-hidden"
       >
         <div className="w-full max-w-2xl">
           {/* 移动端品牌标识 — 侧边栏隐藏时显示 */}
@@ -295,7 +296,7 @@ export default function HomePage() {
           </motion.div>
 
           <motion.div
-            className="bg-card rounded-2xl shadow-xl p-10"
+            className="bg-card rounded-2xl shadow-xl p-6 sm:p-10"
             initial={{ opacity: 0, y: 24, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.4, delay: 0.1 }}
@@ -344,11 +345,12 @@ export default function HomePage() {
               {/* 连接按钮 */}
               <button
                 type="submit"
-                disabled={connectionStatus === 'connecting' || pin.length !== PIN_LENGTH}
-                className="w-full py-3 bg-primary hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-[background-color,transform] active:scale-[0.96] flex items-center justify-center"
+                disabled={connectionStatus === 'connecting'}
+                aria-busy={connectionStatus === 'connecting' || undefined}
+                className="w-full py-3 bg-primary hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed text-primary-foreground font-semibold rounded-lg transition-[background-color,transform] active:scale-[0.96] flex items-center justify-center focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {connectionStatus === 'connecting' ? (
-                  <><Loader2 className="animate-spin -ml-1 mr-2 h-5 w-5" />连接中…</>
+                  <><Loader2 className="animate-spin -ml-1 mr-2 h-5 w-5" aria-hidden="true" />连接中…</>
                 ) : '连接'}
               </button>
             </form>
