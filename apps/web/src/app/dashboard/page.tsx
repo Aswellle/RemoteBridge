@@ -4,8 +4,7 @@ import Link from 'next/link';
 import { useShallow } from 'zustand/react/shallow';
 import { useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Wifi, Monitor, MessageSquare, Download, FolderOpen, ShieldCheck, ArrowUp, ArrowDown, Info } from 'lucide-react';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Wifi, WifiOff, Loader2, Monitor, MessageSquare, Download, FolderOpen, ShieldCheck, ArrowUp, ArrowDown, Info } from 'lucide-react';
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { formatRelativeTime } from '@remotebridge/shared';
@@ -63,32 +62,71 @@ export default function DashboardPage() {
   // 最近 5 条消息
   const recentMessages = messages.slice(-5);
 
-  // 未连接时显示提示
+  const handleRetry = () => {
+    // 立即发起重连并把状态切到连接中，避免点击后界面停在「已断开」没有任何反馈；
+    // useWebSocket 的 connect() 对进行中的连接是幂等的，重复点击不会建多条连接。
+    useAppStore.getState().setConnectionStatus('connecting');
+    connect();
+  };
+
+  // 未连接时展示明确的状态与恢复入口（此前无论连接中、断线还是出错都渲染无限骨架屏，
+  // 用户只能盯着加载占位，既不知道发生了什么也没有可操作的出口）
   if (connectionStatus !== 'connected') {
+    const hasSession = Boolean(sessionId);
+    const reconnecting = connectionStatus === 'connecting' || connectionStatus === 'disconnected';
+    const isError = connectionStatus === 'error';
+    const title = !hasSession
+      ? '未连接到远程主机'
+      : isError
+        ? '连接出错'
+        : reconnecting
+          ? connectionStatus === 'disconnected' ? '连接已断开，正在重连…' : '正在连接远程主机…'
+          : '未连接到远程主机';
+    const description = !hasSession
+      ? '请先在连接页输入桌面端生成的 8 位连接码，连接成功后可在这里查看概览。'
+      : isError
+        ? '暂时无法连接到中继服务器。请检查网络连接，或确认中继服务地址后重试。'
+        : '正在建立与控制端的连接，恢复后本页会自动更新。';
+    const tone = isError
+      ? 'bg-destructive/10 text-danger-text'
+      : reconnecting
+        ? 'bg-warning/10 text-warning'
+        : 'bg-secondary text-muted-foreground';
+
     return (
       <div className="px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-        <Skeleton className="h-8 w-40 mb-6" />
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 mb-8">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="bg-card rounded-xl p-5 border border-border/50">
-              <div className="flex items-center justify-between mb-3">
-                <Skeleton className="h-4 w-16" />
-                <Skeleton className="h-8 w-8 rounded-lg" />
+        <h1 className="text-2xl font-semibold mb-6">连接概览</h1>
+        <div className="bg-card rounded-xl border border-border/50 p-6 sm:p-8 max-w-xl">
+          <div className="flex items-start gap-4">
+            <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${tone}`}>
+              {reconnecting && hasSession ? (
+                <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+              ) : (
+                <WifiOff className="w-5 h-5" aria-hidden="true" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-lg font-semibold text-foreground">{title}</h2>
+              <p className="text-sm text-muted-foreground mt-1.5">{description}</p>
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                {hasSession && (isError || connectionStatus === 'disconnected') && (
+                  <button
+                    type="button"
+                    onClick={handleRetry}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    重试连接
+                  </button>
+                )}
+                <Link
+                  href="/"
+                  className="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg border border-border text-foreground hover:bg-secondary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {hasSession ? '返回连接页' : '前往连接页'}
+                </Link>
               </div>
-              <Skeleton className="h-6 w-24 mb-2" />
-              <Skeleton className="h-3 w-20" />
             </div>
-          ))}
-        </div>
-        <Skeleton className="h-6 w-24 mb-4" />
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="bg-card rounded-xl p-5 border border-border/50">
-              <Skeleton className="h-10 w-10 rounded-lg mb-3" />
-              <Skeleton className="h-5 w-20 mb-2" />
-              <Skeleton className="h-3 w-32" />
-            </div>
-          ))}
+          </div>
         </div>
       </div>
     );

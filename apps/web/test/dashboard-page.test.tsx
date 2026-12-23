@@ -1,0 +1,187 @@
+// @vitest-environment happy-dom
+/**
+ * 连接概览页未连接状态测试。
+ *
+ * 覆盖：连接中 / 已断开 / 出错 / 无会话 分别展示明确标题、说明与恢复入口，
+ * 而不再长期停留在骨架屏；「重试连接」会把状态切到连接中并触发重连。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+
+const mocks = vi.hoisted(() => {
+  const connect = vi.fn();
+  const setConnectionStatus = vi.fn();
+  const state = {
+    connectionStatus: 'disconnected' as 'disconnected' | 'connecting' | 'connected' | 'error',
+    hostInfo: null as { name?: string; os?: string } | null,
+    messages: [] as Array<{
+      id: string;
+      type: string;
+      content: string;
+      direction: string;
+      timestamp: number;
+    }>,
+    activeDownloads: [] as Array<{ status: string }>,
+    unreadCount: 0,
+    sessionId: null as string | null,
+    setConnectionStatus,
+    connect,
+  };
+  return { connect, setConnectionStatus, state };
+});
+
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children?: ReactNode } & Record<string, unknown>) => (
+    <a href={href} {...rest}>{children}</a>
+  ),
+}));
+
+vi.mock('framer-motion', async () => {
+  const React = await import('react');
+  const componentCache = new Map<PropertyKey, unknown>();
+  const motion = new Proxy(
+    {},
+    {
+      get: (_target, tag) => {
+        if (!componentCache.has(tag)) {
+          componentCache.set(tag, function MotionElement({
+            children,
+            initial: _initial,
+            animate: _animate,
+            transition: _transition,
+            whileHover: _whileHover,
+            variants: _variants,
+            custom: _custom,
+            ...rest
+          }: { children?: ReactNode } & Record<string, unknown>) {
+            return React.createElement(tag as string, rest, children);
+          });
+        }
+        return componentCache.get(tag);
+      },
+    },
+  );
+  return { motion };
+});
+
+vi.mock('@/hooks/useWebSocket', () => ({
+  useWebSocket: () => ({ connect: mocks.connect, disconnect: vi.fn(), send: vi.fn() }),
+}));
+
+vi.mock('@/store/app-store', () => {
+  const useAppStore = (selector: (s: typeof mocks.state) => unknown) => selector(mocks.state);
+  useAppStore.getState = () => mocks.state;
+  return { useAppStore };
+});
+
+import DashboardPage from '@/app/dashboard/page';
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const roots: Root[] = [];
+const containers: HTMLElement[] = [];
+
+async function renderPage(): Promise<HTMLElement> {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  roots.push(root);
+  containers.push(container);
+  await act(async () => {
+    root.render(<DashboardPage />);
+  });
+  return container;
+}
+
+function unmountAll(): void {
+  for (const root of roots.splice(0)) {
+    flushSync(() => root.unmount());
+  }
+  for (const container of containers.splice(0)) container.remove();
+}
+
+function findButton(container: HTMLElement, text: string): HTMLButtonElement | undefined {
+  return Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes(text));
+}
+
+describe('DashboardPage 未连接状态', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.state.connectionStatus = 'disconnected';
+    mocks.state.sessionId = null;
+    mocks.state.hostInfo = null;
+    mocks.state.messages = [];
+    mocks.state.activeDownloads = [];
+    mocks.state.unreadCount = 0;
+  });
+
+  afterEach(() => {
+    unmountAll();
+  });
+
+  it('无会话时给出引导和前往连接页入口，而不是骨架屏', async () => {
+    const container = await renderPage();
+    expect(container.querySelector('h1')?.textContent).toBe('连接概览');
+    expect(container.textContent).toContain('未连接到远程主机');
+    expect(container.textContent).toContain('8 位连接码');
+    const link = Array.from(container.querySelectorAll('a')).find((a) => a.textContent?.includes('前往连接页'));
+    expect(link?.getAttribute('href')).toBe('/');
+    expect(findButton(container, '重试连接')).toBeUndefined();
+    expect(container.querySelector('.animate-pulse')).toBeNull();
+  });
+
+  it('正在连接时展示进行中状态且不提供重试', async () => {
+    mocks.state.connectionStatus = 'connecting';
+    mocks.state.sessionId = 'session-1';
+    const container = await renderPage();
+    expect(container.textContent).toContain('正在连接远程主机…');
+    expect(findButton(container, '重试连接')).toBeUndefined();
+    const link = Array.from(container.querySelectorAll('a')).find((a) => a.textContent?.includes('返回连接页'));
+    expect(link?.getAttribute('href')).toBe('/');
+  });
+
+  it('断线时展示自动重连说明，重试按钮会先切到连接中再触发重连', async () => {
+    mocks.state.connectionStatus = 'disconnected';
+    mocks.state.sessionId = 'session-1';
+    const container = await renderPage();
+    expect(container.textContent).toContain('连接已断开，正在重连…');
+
+    const retry = findButton(container, '重试连接');
+    expect(retry).toBeTruthy();
+    await act(async () => {
+      retry!.click();
+    });
+    expect(mocks.setConnectionStatus).toHaveBeenCalledWith('connecting');
+    expect(mocks.connect).toHaveBeenCalledTimes(1);
+    expect(mocks.setConnectionStatus.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.connect.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('连接出错时说明原因并提供重试与返回连接页', async () => {
+    mocks.state.connectionStatus = 'error';
+    mocks.state.sessionId = 'session-1';
+    const container = await renderPage();
+    expect(container.textContent).toContain('连接出错');
+    expect(container.textContent).toContain('中继服务器');
+    expect(findButton(container, '重试连接')).toBeTruthy();
+
+    await act(async () => {
+      findButton(container, '重试连接')!.click();
+    });
+    expect(mocks.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('已连接时渲染概览统计与快速操作', async () => {
+    mocks.state.connectionStatus = 'connected';
+    mocks.state.sessionId = 'session-1';
+    mocks.state.hostInfo = { name: '书房主机', os: 'Windows 11' };
+    const container = await renderPage();
+    expect(container.textContent).toContain('已连接');
+    expect(container.textContent).toContain('书房主机');
+    expect(container.textContent).toContain('快速操作');
+    expect(container.textContent).toContain('暂无消息记录');
+  });
+});
