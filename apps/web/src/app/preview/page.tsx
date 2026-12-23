@@ -12,7 +12,7 @@ import DocViewer from '@/components/previews/DocViewer';
 import PdfViewer from '@/components/previews/PdfViewer';
 import { Loader2, AlertTriangle } from 'lucide-react';
 
-function PreviewContent() {
+function PreviewBody() {
   const params = useSearchParams();
   const filePath = params.get('path');
   const fileName = params.get('name') || 'file';
@@ -140,6 +140,21 @@ function PreviewContent() {
         </div>
       );
   }
+}
+
+/**
+ * 独立预览页没有仪表盘侧栏提供页面地标：补上 main 与仅读屏可见的标题，
+ * 并给出确定高度让 PdfViewer 等 h-full 布局铺满视口。
+ */
+function PreviewContent() {
+  const params = useSearchParams();
+  const fileName = params.get('name');
+  return (
+    <main className="h-dvh">
+      <h1 className="sr-only">{fileName ? `文件预览：${fileName}` : '文件预览'}</h1>
+      <PreviewBody />
+    </main>
+  );
 }
 
 export default function PreviewPage() {
