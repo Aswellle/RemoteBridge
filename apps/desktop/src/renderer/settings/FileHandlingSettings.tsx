@@ -100,7 +100,7 @@ export function FileHandlingSettings({
                     aria-label={`打开${CATEGORY_LABELS[cat]}保存目录`}
                     disabled={!(value || defaults?.[cat])}
                   >
-                    <FolderOpen className="size-3.5" />
+                    <FolderOpen className="size-3.5" aria-hidden="true" />
                     打开
                   </Button>
                   <Button
@@ -110,7 +110,7 @@ export function FileHandlingSettings({
                     aria-label={`恢复${CATEGORY_LABELS[cat]}默认路径`}
                     disabled={isDefault}
                   >
-                    <RotateCcw className="size-3.5" />
+                    <RotateCcw className="size-3.5" aria-hidden="true" />
                   </Button>
                 </div>
               </div>
