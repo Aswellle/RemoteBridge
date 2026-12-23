@@ -52,10 +52,11 @@ export default function FilesPage() {
     focusContainer: true,
   });
 
-  // 面板打开时窗口放大到桌面断点：桌面已有固定传输侧栏，关闭面板并解除主内容 inert
+  // 面板打开时窗口放大到桌面断点（xl，与右侧传输侧栏的显示断点一致）：
+  // 桌面已有固定传输侧栏，关闭面板并解除主内容 inert
   useEffect(() => {
     if (!transferOpen) return;
-    const desktopQuery = window.matchMedia('(min-width: 1024px)');
+    const desktopQuery = window.matchMedia('(min-width: 1280px)');
     const onDesktopChange = (event: MediaQueryListEvent) => {
       if (event.matches) setTransferOpen(false);
     };
@@ -122,7 +123,7 @@ export default function FilesPage() {
 
   return (
     <>
-      <div className="px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-24 lg:pb-8 flex flex-col lg:flex-row gap-4 lg:gap-6 lg:h-full">
+      <div className="px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-24 xl:pb-8 flex flex-col xl:flex-row gap-4 xl:gap-6 xl:h-full">
         {/* 左侧: 文件浏览 */}
         <div className="flex-1 min-w-0" inert={transferOpen}>
           <h1 className="text-xl sm:text-2xl font-semibold mb-4 sm:mb-6">文件浏览</h1>
@@ -154,14 +155,14 @@ export default function FilesPage() {
         </div>
 
         {/* 右侧: 桌面端固定传输中心 */}
-        <aside className="hidden lg:block w-96 shrink-0 h-[calc(100dvh-12rem)]">
+        <aside className="hidden xl:block w-96 shrink-0 h-[calc(100dvh-12rem)]">
           <TransferCenter />
         </aside>
       </div>
 
       {/* 移动端: 传输摘要条（固定底部，不占用文件浏览首屏） */}
       <div
-        className="lg:hidden fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card px-4 py-2 shadow-lg"
+        className="xl:hidden fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card px-4 py-2 shadow-lg"
         inert={transferOpen}
       >
         <MobileTransferSummary
@@ -172,7 +173,7 @@ export default function FilesPage() {
       </div>
 
       {/* 移动端: 传输面板（保持挂载以保留面板内标签选择，关闭时仅隐藏） */}
-      <div className={transferOpen ? 'lg:hidden fixed inset-0 z-50' : 'hidden'}>
+      <div className={transferOpen ? 'xl:hidden fixed inset-0 z-50' : 'hidden'}>
         <div
           className="absolute inset-0 bg-black/60"
           onClick={closeTransferSheet}

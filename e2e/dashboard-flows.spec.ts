@@ -785,5 +785,74 @@ test.describe('files — 移动端传输面板', () => {
     await expect(transferTrigger(page)).toBeHidden();
     await expect(page.getByRole('heading', { name: '传输中心' })).toBeVisible();
     await expect(page.getByRole('dialog', { name: '传输中心' })).toBeHidden();
+
+    // 根目录视图同时有权限列：列头与单元格都不能换行或被挤压溢出
+    const columns = await page.evaluate(() => {
+      const header = [...document.querySelectorAll('div[aria-hidden="true"]')].find((el) =>
+        /修改时间/.test(el.textContent || ''),
+      );
+      if (!header) return null;
+      const headerCells = [...header.children].map((c) => {
+        const el = c as HTMLElement;
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return {
+          text: (el.textContent || '').trim(),
+          lines: range.getClientRects().length,
+          height: el.getBoundingClientRect().height,
+        };
+      });
+      const btn = [...document.querySelectorAll('ul li button')].find(
+        (b) => b.textContent?.trim() === 'report-01.pdf',
+      );
+      const row = btn?.closest('li')?.firstElementChild as HTMLElement | null;
+      if (!row) return null;
+      const rowCells = [...row.children].map((c) => {
+        const el = c as HTMLElement;
+        return {
+          text: (el.textContent || '').trim(),
+          lines: el.getClientRects().length,
+          height: el.getBoundingClientRect().height,
+          whiteSpace: getComputedStyle(el).whiteSpace,
+          overflowing: el.scrollWidth > el.clientWidth + 1,
+        };
+      });
+      return { headerCells, rowCells, rowWidth: row.getBoundingClientRect().width };
+    });
+    expect(columns, '未找到文件列表列头或文件行').not.toBeNull();
+    // 每列标签单行显示（换行时高度会超过一行 20px）
+    for (const cell of columns!.headerCells) {
+      expect(cell.height, `列头「${cell.text}」应单行显示`).toBeLessThan(30);
+    }
+    // 类型列（report-01.pdf 为 .pdf）同样保持单行且不溢出
+    const typeCell = columns!.rowCells.find((c) => c.text.toLowerCase().includes('pdf'));
+    expect(typeCell, '未找到类型列').toBeTruthy();
+    expect(typeCell!.whiteSpace).toBe('nowrap');
+    expect(typeCell!.height).toBeLessThan(30);
+    expect(typeCell!.overflowing).toBe(false);
+  });
+
+  test('1024px–1279px 区间文件列表独占整行，不并排固定传输侧栏', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await openFilesPage(page, false);
+
+    // xl 以下使用底部摘要条，右侧固定侧栏隐藏，避免 12 列文件表被压到 300px 左右
+    await expect(transferTrigger(page)).toBeVisible();
+    await expect(page.getByRole('heading', { name: '传输中心' })).toBeHidden();
+
+    const layout = await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('ul li button')].find(
+        (b) => b.textContent?.trim() === 'report-01.pdf',
+      );
+      const row = btn?.closest('li')?.firstElementChild as HTMLElement | null;
+      return {
+        rowWidth: row ? row.getBoundingClientRect().width : 0,
+        viewport: window.innerWidth,
+        overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+      };
+    });
+    expect(layout.overflow).toBe(false);
+    // 内容区占满整行（视口减去左右 32px 内边距），而不是被 384px 侧栏挤压
+    expect(layout.rowWidth).toBeGreaterThan(layout.viewport - 120);
   });
 });

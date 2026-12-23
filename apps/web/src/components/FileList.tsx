@@ -258,12 +258,12 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
           {/* Desktop header: hidden on mobile（纯视觉列头，列表项自身带有完整文本） */}
           <div
             aria-hidden="true"
-            className="hidden md:grid grid-cols-12 gap-4 px-6 py-3 text-sm font-medium text-muted-foreground bg-card/80"
+            className="hidden md:grid grid-cols-12 gap-4 px-6 py-3 text-sm font-medium text-muted-foreground bg-card/80 whitespace-nowrap"
           >
-            <div className={isRootView ? 'col-span-5' : 'col-span-6'}>名称</div>
+            <div className={isRootView ? 'col-span-4' : 'col-span-6'}>名称</div>
             {isRootView && <div className="col-span-2">权限</div>}
             <div className="col-span-2 text-right">大小</div>
-            <div className="col-span-1">类型</div>
+            <div className="col-span-2">类型</div>
             <div className="col-span-2 text-right">修改时间</div>
           </div>
 
@@ -370,7 +370,7 @@ const FileRow = memo(function FileRow({
       onClick={handleClick}
     >
       {/* 名称 */}
-      <div className={`${isRootView ? 'md:col-span-5' : 'md:col-span-6'} flex items-center min-w-0`}>
+      <div className={`${isRootView ? 'md:col-span-4' : 'md:col-span-6'} flex items-center min-w-0`}>
         {!isDir && onToggleSelected ? (
           <input
             type="checkbox"
@@ -424,12 +424,12 @@ const FileRow = memo(function FileRow({
       </div>
 
       {/* 类型 - 仅桌面端 */}
-      <div className="hidden md:block col-span-1 text-muted-foreground text-sm">
+      <div className="hidden md:block col-span-2 text-muted-foreground text-sm whitespace-nowrap">
         {isDir ? '文件夹' : (entry.extension ? `.${entry.extension}` : '文件')}
       </div>
 
       {/* 修改时间 - 仅桌面端 */}
-      <div className="hidden md:block col-span-2 text-right text-muted-foreground text-sm">
+      <div className="hidden md:block col-span-2 text-right text-muted-foreground text-sm whitespace-nowrap">
         {formatRelativeTime(entry.modifiedAt)}
       </div>
     </div>
