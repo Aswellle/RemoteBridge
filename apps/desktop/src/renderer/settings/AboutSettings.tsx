@@ -136,7 +136,7 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
               {checking && (
                 <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
                   <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                  正在检查更新...
+                  正在检查更新…
                 </p>
               )}
               {!checking && status.state === 'not-available' && (
@@ -158,7 +158,7 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
             {/* 发现新版本 —— 显眼下载按钮 */}
             {status.state === 'available' && (
               <Button variant="primary" size="lg" onClick={handleDownload} className="gap-2 px-6">
-                <Download className="size-4" />
+                <Download className="size-4" aria-hidden="true" />
                 下载 v{status.version}
               </Button>
             )}
@@ -168,9 +168,16 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
               <div className="w-40 space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-muted-foreground">下载中</span>
-                  <span className="font-mono text-foreground">{status.percent.toFixed(0)}%</span>
+                  <span className="font-mono tabular-nums text-foreground">{status.percent.toFixed(0)}%</span>
                 </div>
-                <div className="h-2 overflow-hidden rounded-full bg-surface-subtle">
+                <div
+                  role="progressbar"
+                  aria-label="更新下载进度"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(Math.min(Math.max(status.percent, 0), 100))}
+                  className="h-2 overflow-hidden rounded-full bg-surface-subtle"
+                >
                   <div
                     className="h-full rounded-full bg-accent-solid transition-[width] duration-200"
                     style={{ width: `${Math.min(status.percent, 100)}%` }}
@@ -186,7 +193,7 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
             {status.state === 'downloaded' && (
               <div className="flex items-center gap-3">
                 <div className="flex items-center gap-1.5 text-sm text-success">
-                  <Check className="size-4" />
+                  <Check className="size-4" aria-hidden="true" />
                   <span>v{status.version} 已就绪</span>
                 </div>
                 <Button variant="primary" onClick={handleInstall}>
@@ -200,9 +207,9 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
             {(status.state === 'idle' || status.state === 'not-available') && (
               <Button variant="primary" onClick={handleRetry} disabled={checking}>
                 {checking ? (
-                  <Loader2 className="size-3.5 animate-spin" />
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
                 ) : (
-                  <RefreshCw className="size-3.5" />
+                  <RefreshCw className="size-3.5" aria-hidden="true" />
                 )}
                 {checking ? '检查中…' : '检查更新'}
               </Button>
@@ -214,7 +221,7 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
             只在"关于"页内联提示，不进入全局更新横幅，避免影响正常操作 */}
         {checkError && (
           <div
-            role="status"
+            role="alert"
             className="mt-4 flex items-start gap-2 rounded-sm bg-surface-danger/10 px-3 py-2.5 text-danger-text"
           >
             <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -241,20 +248,22 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
       {/* ===== 外部链接 ===== */}
       <div className="mt-4 flex gap-3">
         <button
+          type="button"
           onClick={handleOpenGitHub}
-          className="flex flex-1 items-center justify-center gap-2 rounded-sm bg-surface-raised px-4 py-3 text-sm font-medium text-foreground transition-colors hover:bg-surface-hover"
+          className="flex flex-1 items-center justify-center gap-2 rounded-sm bg-surface-raised px-4 py-3 text-sm font-medium text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
         >
-          <Github className="size-4" />
+          <Github className="size-4" aria-hidden="true" />
           开源仓库
-          <ExternalLink className="size-3 text-muted-foreground" />
+          <ExternalLink className="size-3 text-muted-foreground" aria-hidden="true" />
         </button>
         <button
+          type="button"
           onClick={handleOpenChangelog}
-          className="flex flex-1 items-center justify-center gap-2 rounded-sm bg-surface-raised px-4 py-3 text-sm font-medium text-foreground transition-colors hover:bg-surface-hover"
+          className="flex flex-1 items-center justify-center gap-2 rounded-sm bg-surface-raised px-4 py-3 text-sm font-medium text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
         >
-          <ScrollText className="size-4" />
+          <ScrollText className="size-4" aria-hidden="true" />
           更新日志
-          <ExternalLink className="size-3 text-muted-foreground" />
+          <ExternalLink className="size-3 text-muted-foreground" aria-hidden="true" />
         </button>
       </div>
 
