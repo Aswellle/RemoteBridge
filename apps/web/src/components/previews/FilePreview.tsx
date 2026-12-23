@@ -3,11 +3,13 @@
 import { useEffect, useCallback, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Download, X, Loader2, AlertTriangle, Image, FileText, FileType, FolderOpen, ExternalLink, Share2 } from 'lucide-react';
+import { Download, X, Loader2, AlertTriangle, Image, FileText, FileType, Film, FolderOpen, ExternalLink, Share2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getFileCategory } from '@remotebridge/shared';
 import { requiresFullPagePreview } from '@/lib/preview-render-mode';
 import { usePreview } from '@/hooks/usePreview';
+import { useRangePreview } from '@/hooks/useRangePreview';
+import { useFileStream } from '@/hooks/useFileStream';
 import { useAppStore } from '@/store/app-store';
 import { canShareFile, mimeTypeForExtension, shareFileData } from '@/lib/share-file';
 import { logger } from '@/lib/logger';
@@ -16,6 +18,7 @@ import { useDialogA11y } from '@/components/ui/Dialog';
 // 按需加载预览组件：同一时间只会渲染其中一个，拆分后非激活类型不进入主 bundle
 const ImageViewer = dynamic(() => import('@/components/previews/ImageViewer'), { ssr: false });
 const TextViewer = dynamic(() => import('@/components/previews/TextViewer'), { ssr: false });
+const VideoViewer = dynamic(() => import('@/components/previews/VideoViewer'), { ssr: false });
 const UnsupportedViewer = dynamic(() => import('@/components/previews/UnsupportedViewer'), { ssr: false });
 
 // ===== 预览页面 Props =====
@@ -42,6 +45,34 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
     svg: true,
   };
   const isPreviewBlocked = ACTIVE_CONTENT_EXTS[fileExtension.toLowerCase()] === true;
+  const isVideo = localCategory === 'video' && !isPreviewBlocked;
+
+  // 视频在弹窗内直接播放：沿用独立预览页的 Range 流式路径，不把整份文件
+  // 读进内存；代理不支持 Range 时退回完整下载到 Blob。视频不走 WS 预览请求，
+  // 避免同时发生一次多余的整体下载。
+  const videoRange = useRangePreview(isVideo ? filePath : null, isVideo ? fileExtension : null);
+  const videoNeedsWhole = isVideo && videoRange.mode === 'fallback';
+  const {
+    blobUrl: videoBlobUrl,
+    error: videoFetchError,
+    progress: videoProgress,
+    fetchFile: fetchVideoFile,
+  } = useFileStream(videoNeedsWhole ? filePath : null);
+  useEffect(() => {
+    if (videoNeedsWhole) fetchVideoFile();
+  }, [videoNeedsWhole, fetchVideoFile]);
+
+  const videoSourceUrl = isVideo
+    ? videoRange.mode === 'stream'
+      ? videoRange.streamUrl
+      : videoBlobUrl
+    : null;
+  const videoLoading = isVideo && (
+    videoRange.mode === 'probing' ||
+    (videoRange.mode === 'fallback' && !videoBlobUrl && !videoFetchError)
+  );
+  const videoError = isVideo && videoRange.mode === 'fallback' ? videoFetchError : null;
+  const videoReady = isVideo && !!videoSourceUrl && !videoLoading && !videoError;
 
   // PDF 用新标签打开（Chrome 内置 PDF 阅读器全屏体验），防止 StrictMode 双触发
   const pdfOpenedRef = useRef(false);
@@ -53,16 +84,18 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
     }
   }, [effectiveCategory, previewUrl, onClose]);
 
-  // 请求预览（未知类型无需网络请求，直接展示 UnsupportedViewer）
+  // 请求预览（未知类型无需网络请求，直接展示 UnsupportedViewer；
+  // 视频由上面的 Range 流式/回退路径自行取内容）
+  const skipPreviewRequest = localCategory === 'unknown' || isPreviewBlocked || localCategory === 'video';
   useEffect(() => {
-    if (localCategory === 'unknown' || isPreviewBlocked) {
+    if (skipPreviewRequest) {
       return () => { clearPreview(); };
     }
     requestPreview(filePath);
     return () => {
       clearPreview();
     };
-  }, [filePath, requestPreview, clearPreview, localCategory, isPreviewBlocked]);
+  }, [filePath, requestPreview, clearPreview, skipPreviewRequest]);
   // 统一焦点圈定 + ESC 关闭 + 关闭后焦点归还给触发元素
   const modalRef = useRef<HTMLDivElement>(null);
   useDialogA11y({
@@ -96,9 +129,11 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
   }, [filePath, fileName, fileExtension]);
 
   // 分享只针对用户当前明确打开的文件，且仅在内容已完整加载、大小受限时提供
-  const shareable = !loading && !error && !isPreviewBlocked
+  const shareable = !isPreviewBlocked
     && localCategory !== 'unknown'
-    && canShareFile(fileSize, isPartial);
+    && (isVideo
+      ? videoReady && canShareFile(videoRange.totalBytes ?? 0, false)
+      : !loading && !error && canShareFile(fileSize, isPartial));
 
   const handleShare = useCallback(async () => {
     if (sharing) return;
@@ -109,6 +144,8 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
         data = rawBytes.slice().buffer;
       } else if (previewUrl) {
         data = await (await fetch(previewUrl)).arrayBuffer();
+      } else if (videoSourceUrl) {
+        data = await (await fetch(videoSourceUrl, { credentials: 'include' })).arrayBuffer();
       }
       if (!data) return;
 
@@ -126,9 +163,10 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
     } finally {
       setSharing(false);
     }
-  }, [sharing, rawBytes, previewUrl, fileName, fileExtension]);
+  }, [sharing, rawBytes, previewUrl, videoSourceUrl, fileName, fileExtension]);
 
   const CategoryIcon = effectiveCategory === 'image' ? Image
+    : effectiveCategory === 'video' ? Film
     : effectiveCategory === 'text' ? FileText
     : effectiveCategory === 'pdf' ? FileType
     : FolderOpen;
@@ -144,7 +182,11 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
       >
         {/* 模态框：阻止冒泡，防止内容区点击透传到遮罩 */}
         <motion.div
-          className="bg-background rounded-2xl shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden"
+          className={`bg-background rounded-2xl shadow-2xl w-full max-w-5xl flex flex-col overflow-hidden ${
+            isVideo
+              ? 'h-[min(80dvh,760px)] max-h-[calc(100dvh-2rem)]'
+              : 'max-h-[90dvh]'
+          }`}
           role="dialog"
           aria-modal="true"
           aria-labelledby="file-preview-title"
@@ -157,7 +199,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
           onClick={(e: React.MouseEvent) => e.stopPropagation()}
         >
           {/* 标题栏 */}
-          <div className="flex items-center justify-between px-4 py-3 sm:px-6 sm:py-4 border-b border-border">
+          <div className="flex shrink-0 items-center justify-between px-4 py-3 sm:px-6 sm:py-4 border-b border-border">
             <div className="flex items-center min-w-0">
               <CategoryIcon className="w-5 h-5 mr-2 sm:mr-3 text-muted-foreground shrink-0" aria-hidden="true" />
               <h2 id="file-preview-title" className="text-base sm:text-lg font-semibold text-foreground truncate">{fileName}</h2>
@@ -224,6 +266,43 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
               </div>
             ) : localCategory === 'unknown' ? (
               <UnsupportedViewer fileName={fileName} onDownload={handleDownload} />
+            ) : isVideo ? (
+              videoLoading ? (
+                <div className="flex flex-1 min-h-0 flex-col items-center justify-center gap-3 p-4">
+                  <Loader2 className="h-10 w-10 animate-spin text-primary" aria-hidden="true" />
+                  <p role="status" className="text-muted-foreground">
+                    {videoRange.mode === 'fallback' ? '正在加载视频…' : '正在准备视频…'}
+                  </p>
+                  {videoRange.mode === 'fallback' && videoProgress > 0 && (
+                    <div className="w-48">
+                      <div
+                        role="progressbar"
+                        aria-label="视频加载进度"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.min(Math.max(Math.round(videoProgress), 0), 100)}
+                        className="h-1.5 overflow-hidden rounded-full bg-secondary"
+                      >
+                        <div className="h-full bg-primary transition-[width]" style={{ width: `${videoProgress}%` }} />
+                      </div>
+                      <p className="mt-1 text-xs tabular-nums text-muted-foreground">{Math.round(videoProgress)}%</p>
+                    </div>
+                  )}
+                </div>
+              ) : videoError ? (
+                <div className="flex flex-1 min-h-0 flex-col items-center justify-center p-4 text-center text-destructive">
+                  <AlertTriangle className="mb-4 h-10 w-10" aria-hidden="true" />
+                  <p role="alert" className="text-lg">视频加载失败：{videoError}</p>
+                  <button
+                    onClick={handleDownload}
+                    className="mt-4 px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors"
+                  >
+                    直接下载文件
+                  </button>
+                </div>
+              ) : videoSourceUrl ? (
+                <VideoViewer url={videoSourceUrl} fileName={fileName} embedded />
+              ) : null
             ) : loading ? (
               <div className="flex items-center justify-center h-96">
                 <div className="text-center">
@@ -248,7 +327,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
               <div className="flex-1 min-h-0 flex flex-col">
                 {effectiveCategory === 'image' && previewUrl && <ImageViewer url={previewUrl} fileName={fileName} />}
                 {effectiveCategory === 'text' && rawBytes && <TextViewer rawBytes={rawBytes} fileName={fileName} isPartial={isPartial} onDownload={handleDownload} />}
-                {/* 视频/表格/文档只在独立预览页渲染（播放器与分页查看器占用整页），
+                {/* 表格/文档只在独立预览页渲染（分页查看器占用整页），
                     弹窗内不重复实现一份，给出明确的入口而不是留一块空白 */}
                 {requiresFullPagePreview(effectiveCategory) && effectiveCategory !== 'pdf' && (
                   <div className="flex items-center justify-center h-96">
@@ -256,7 +335,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                       <CategoryIcon className="w-12 h-12 mx-auto mb-4 text-muted-foreground" aria-hidden="true" />
                       <p className="text-lg text-foreground mb-2">请在独立页面中预览</p>
                       <p className="text-sm text-muted-foreground mb-6">
-                        {effectiveCategory === 'video' ? '视频播放器' : '此类型的查看器'}需要整页空间
+                        此类型的查看器需要整页空间
                       </p>
                       <div className="flex items-center justify-center gap-3">
                         <button
