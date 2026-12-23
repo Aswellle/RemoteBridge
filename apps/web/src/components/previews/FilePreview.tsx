@@ -159,7 +159,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
           {/* 标题栏 */}
           <div className="flex items-center justify-between px-4 py-3 sm:px-6 sm:py-4 border-b border-border">
             <div className="flex items-center min-w-0">
-              <CategoryIcon className="w-5 h-5 mr-2 sm:mr-3 text-muted-foreground shrink-0" />
+              <CategoryIcon className="w-5 h-5 mr-2 sm:mr-3 text-muted-foreground shrink-0" aria-hidden="true" />
               <h2 id="file-preview-title" className="text-base sm:text-lg font-semibold text-foreground truncate">{fileName}</h2>
             </div>
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 ml-2 sm:ml-4">
@@ -169,7 +169,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                 title="在新标签页全屏打开"
                 aria-label="新标签页打开"
               >
-                <ExternalLink className="w-4 h-4" />
+                <ExternalLink className="w-4 h-4" aria-hidden="true" />
                 <span className="hidden sm:inline">新标签页打开</span>
               </button>
               {shareable && (
@@ -180,7 +180,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                   title="分享文件"
                   aria-label="分享文件"
                 >
-                  {sharing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
+                  {sharing ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Share2 className="w-4 h-4" aria-hidden="true" />}
                   <span className="hidden sm:inline">分享</span>
                 </button>
               )}
@@ -189,7 +189,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                 className="flex items-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors"
                 aria-label="下载文件"
               >
-                <Download className="w-4 h-4" />
+                <Download className="w-4 h-4" aria-hidden="true" />
                 <span className="hidden sm:inline">下载</span>
               </button>
               <button
@@ -197,7 +197,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                 className="flex items-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
                 aria-label="关闭预览"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
                 <span className="hidden sm:inline">关闭</span>
               </button>
             </div>
@@ -211,7 +211,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
             {isPreviewBlocked ? (
               <div className="flex items-center justify-center h-96">
                 <div className="text-center">
-                  <AlertTriangle className="w-10 h-10 mx-auto mb-4 text-muted-foreground" />
+                  <AlertTriangle className="w-10 h-10 mx-auto mb-4 text-muted-foreground" aria-hidden="true" />
                   <p className="text-lg text-foreground mb-2">无法预览此文件类型</p>
                   <p className="text-sm text-muted-foreground mb-4">出于安全原因，HTML/SVG 等活跃内容文件不支持预览</p>
                   <button
@@ -227,14 +227,14 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
             ) : loading ? (
               <div className="flex items-center justify-center h-96">
                 <div className="text-center">
-                  <Loader2 className="animate-spin h-10 w-10 text-primary mx-auto mb-4" />
+                  <Loader2 className="animate-spin h-10 w-10 text-primary mx-auto mb-4" aria-hidden="true" />
                   <p className="text-muted-foreground">正在加载预览...</p>
                 </div>
               </div>
             ) : error ? (
               <div className="flex items-center justify-center h-96">
                 <div className="text-center text-destructive">
-                  <AlertTriangle className="w-10 h-10 mx-auto mb-4" />
+                  <AlertTriangle className="w-10 h-10 mx-auto mb-4" aria-hidden="true" />
                   <p className="text-lg">{error}</p>
                   <button
                     onClick={handleDownload}
@@ -253,7 +253,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                 {requiresFullPagePreview(effectiveCategory) && effectiveCategory !== 'pdf' && (
                   <div className="flex items-center justify-center h-96">
                     <div className="text-center">
-                      <CategoryIcon className="w-12 h-12 mx-auto mb-4 text-muted-foreground" />
+                      <CategoryIcon className="w-12 h-12 mx-auto mb-4 text-muted-foreground" aria-hidden="true" />
                       <p className="text-lg text-foreground mb-2">请在独立页面中预览</p>
                       <p className="text-sm text-muted-foreground mb-6">
                         {effectiveCategory === 'video' ? '视频播放器' : '此类型的查看器'}需要整页空间

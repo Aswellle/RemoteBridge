@@ -131,7 +131,7 @@ export default function PdfViewer({ url, fileName, verified }: PdfViewerProps) {
   if (content === 'checking') {
     return (
       <div className="flex items-center justify-center h-full">
-        <Loader2 className="animate-spin h-8 w-8 text-primary" />
+        <Loader2 className="animate-spin h-8 w-8 text-primary" aria-hidden="true" />
       </div>
     );
   }
@@ -140,7 +140,7 @@ export default function PdfViewer({ url, fileName, verified }: PdfViewerProps) {
     return (
       <div className="flex items-center justify-center h-full">
         <div className="text-center max-w-md px-6">
-          <AlertTriangle className="w-10 h-10 mx-auto mb-4 text-destructive" />
+          <AlertTriangle className="w-10 h-10 mx-auto mb-4 text-destructive" aria-hidden="true" />
           <p className="text-lg text-foreground mb-2">文件内容不是有效的 PDF</p>
           <p className="text-sm text-muted-foreground mb-4">
             扩展名是 .pdf，但文件内容不是 PDF。为避免把未知内容当作页面渲染，这里不内联打开。
@@ -151,7 +151,7 @@ export default function PdfViewer({ url, fileName, verified }: PdfViewerProps) {
               download={fileName}
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors"
             >
-              <Download className="w-4 h-4" />
+              <Download className="w-4 h-4" aria-hidden="true" />
               下载文件
             </a>
             <a
@@ -160,7 +160,7 @@ export default function PdfViewer({ url, fileName, verified }: PdfViewerProps) {
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
             >
-              <ExternalLink className="w-4 h-4" />
+              <ExternalLink className="w-4 h-4" aria-hidden="true" />
               在新标签页打开
             </a>
           </div>
@@ -176,7 +176,7 @@ export default function PdfViewer({ url, fileName, verified }: PdfViewerProps) {
         {loading && (
           <div className="absolute inset-0 flex items-center justify-center bg-background z-10">
             <div className="text-center">
-              <Loader2 className="animate-spin h-8 w-8 text-primary mx-auto mb-3" />
+              <Loader2 className="animate-spin h-8 w-8 text-primary mx-auto mb-3" aria-hidden="true" />
               <p className="text-muted-foreground">正在加载 PDF...</p>
             </div>
           </div>

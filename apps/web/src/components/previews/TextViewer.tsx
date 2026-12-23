@@ -127,7 +127,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
   if (!rawBytes) {
     return (
       <div className="flex items-center justify-center h-96">
-        <Loader2 className="animate-spin h-8 w-8 text-primary" />
+        <Loader2 className="animate-spin h-8 w-8 text-primary" aria-hidden="true" />
       </div>
     );
   }
@@ -153,14 +153,14 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
             onClick={() => setShowLineNumbers(v => !v)}
             className={`flex items-center gap-1 px-2 py-1 text-xs rounded ${showLineNumbers ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground'}`}
           >
-            <Hash className="w-3 h-3" />
+            <Hash className="w-3 h-3" aria-hidden="true" />
             行号
           </button>
           <button
             onClick={() => setWordWrap(v => !v)}
             className={`flex items-center gap-1 px-2 py-1 text-xs rounded ${wordWrap ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground'}`}
           >
-            <WrapText className="w-3 h-3" />
+            <WrapText className="w-3 h-3" aria-hidden="true" />
             自动换行
           </button>
           {/* 编码选择器：GBK 对应 Windows ANSI/记事本传统编码 */}
@@ -178,11 +178,11 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
         </div>
         <div className="flex items-center gap-2">
           <button onClick={handleZoomOut} className="p-1 hover:bg-secondary rounded" title="缩小字体" aria-label="缩小字体">
-            <ZoomOut className="w-4 h-4" />
+            <ZoomOut className="w-4 h-4" aria-hidden="true" />
           </button>
           <span className="text-xs text-muted-foreground">{fontSize}px</span>
           <button onClick={handleZoomIn} className="p-1 hover:bg-secondary rounded" title="放大字体" aria-label="放大字体">
-            <ZoomIn className="w-4 h-4" />
+            <ZoomIn className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>
