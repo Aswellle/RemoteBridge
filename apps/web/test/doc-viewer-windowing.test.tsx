@@ -87,3 +87,60 @@ describe('DocViewer — 大文件窗口化', () => {
     expect(container.textContent).toContain(`${LINE_COUNT.toLocaleString()} 行`);
   });
 });
+
+describe('DocViewer — 工具栏可访问性', () => {
+  async function renderFile(fileName: string, fileExt: string, content: string) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new TextEncoder().encode(content).buffer,
+      })),
+    );
+    for (let i = 0; i < 2; i++) {
+      flushSync(() => {
+        root.render(<DocViewer url="blob:fake" fileName={fileName} fileExt={fileExt} />);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  it('纯文本文件不渲染目录开关', async () => {
+    await renderViewer();
+
+    // 纯文本模式没有目录面板，开关必须隐藏，避免出现点击无反应的无效控件
+    expect(container.querySelector('button[aria-controls="doc-viewer-toc"]')).toBeNull();
+  });
+
+  it('Markdown 有标题时目录开关可折叠目录面板', async () => {
+    await renderFile('doc.md', 'md', '# 标题一\n\n正文\n\n## 小节\n\n更多内容');
+
+    const toggle = container.querySelector(
+      'button[aria-controls="doc-viewer-toc"]',
+    ) as HTMLButtonElement | null;
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute('aria-label')).toBe('隐藏目录');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelector('#doc-viewer-toc')).not.toBeNull();
+
+    flushSync(() => toggle!.click());
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle?.getAttribute('aria-label')).toBe('显示目录');
+    expect(container.querySelector('#doc-viewer-toc')).toBeNull();
+  });
+
+  it('搜索输入框与上一个/下一个按钮有可访问名称', async () => {
+    await renderViewer();
+
+    const searchButton = [...container.querySelectorAll('button')].find(
+      (b) => b.getAttribute('title') === '搜索',
+    );
+    expect(searchButton).toBeTruthy();
+    flushSync(() => searchButton!.click());
+
+    expect(container.querySelector('input[aria-label="搜索文档内容"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="上一个匹配"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="下一个匹配"]')).not.toBeNull();
+  });
+});

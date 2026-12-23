@@ -438,16 +438,23 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
       {/* —— 顶部工具栏 —— */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 bg-card border-b border-border flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={() => setShowToc((v) => !v)}
-            title={showToc ? '隐藏目录' : '显示目录'}
-            className={`p-1.5 rounded-md transition-colors ${
-              showToc ? 'bg-primary text-primary-foreground' : 'hover:bg-secondary text-foreground/80'
-            }`}
-          >
-            <List className="w-4 h-4" aria-hidden="true" />
-          </button>
+          {/* 目录仅 Markdown 且存在标题时出现；纯文本、无标题文件与窄屏下不渲染，
+              避免出现点了没有任何变化的无效开关 */}
+          {mode === 'markdown' && headings.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowToc((v) => !v)}
+              title={showToc ? '隐藏目录' : '显示目录'}
+              aria-label={showToc ? '隐藏目录' : '显示目录'}
+              aria-expanded={showToc}
+              aria-controls="doc-viewer-toc"
+              className={`hidden md:inline-flex p-1.5 rounded-md transition-colors ${
+                showToc ? 'bg-primary text-primary-foreground' : 'hover:bg-secondary text-foreground/80'
+              }`}
+            >
+              <List className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
           <span className="text-sm font-medium truncate max-w-[40vw]" title={fileName}>
             {fileName}
           </span>
@@ -528,6 +535,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
                 if (e.key === 'Escape') closeSearch();
               }}
               placeholder="搜索…（回车下一个，Shift+回车上一个）"
+              aria-label="搜索文档内容"
               className="flex-1 bg-transparent text-sm px-2 py-1.5 focus:outline-hidden focus:ring-2 focus:ring-ring rounded-md placeholder:text-muted-foreground"
             />
             {query && (
@@ -536,10 +544,10 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
               </span>
             )}
           </div>
-          <button type="button" title="上一个" onClick={() => goSearch(-1)} className="p-1.5 rounded-md hover:bg-secondary text-foreground/80">
+          <button type="button" title="上一个" aria-label="上一个匹配" onClick={() => goSearch(-1)} className="p-1.5 rounded-md hover:bg-secondary text-foreground/80">
             <ChevronUp className="w-4 h-4" aria-hidden="true" />
           </button>
-          <button type="button" title="下一个" onClick={() => goSearch(1)} className="p-1.5 rounded-md hover:bg-secondary text-foreground/80">
+          <button type="button" title="下一个" aria-label="下一个匹配" onClick={() => goSearch(1)} className="p-1.5 rounded-md hover:bg-secondary text-foreground/80">
             <ChevronDown className="w-4 h-4" aria-hidden="true" />
           </button>
           <button type="button" title="关闭" aria-label="关闭搜索" onClick={closeSearch} className="p-1.5 rounded-md hover:bg-secondary text-foreground/80">
@@ -551,7 +559,10 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
       {/* —— 主体：TOC + 内容 —— */}
       <div className="flex flex-1 overflow-hidden">
         {mode === 'markdown' && showToc && headings.length > 0 && (
-          <aside className="w-56 shrink-0 border-r border-border bg-card/40 overflow-y-auto py-3 hidden md:block">
+          <aside
+            id="doc-viewer-toc"
+            className="w-56 shrink-0 border-r border-border bg-card/40 overflow-y-auto py-3 hidden md:block"
+          >
             <div className="px-3 pb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               目录
             </div>

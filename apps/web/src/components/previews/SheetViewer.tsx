@@ -303,6 +303,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
         <select
           value={pageSize}
           onChange={(e) => setPageSize(Number(e.target.value))}
+          aria-label="每页行数"
           className="text-sm px-2 py-1.5 rounded-md border border-border bg-background text-foreground focus:outline-hidden focus:ring-2 focus:ring-primary"
         >
           {PAGE_SIZE_OPTIONS.map((size) => (
