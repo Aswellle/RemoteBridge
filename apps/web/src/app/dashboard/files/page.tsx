@@ -137,8 +137,8 @@ export default function FilesPage() {
           <div className="mt-4 bg-card rounded-lg shadow-lg overflow-hidden">
             {isLoadingDir ? (
               <div className="flex items-center justify-center py-12">
-                <Loader2 className="animate-spin h-8 w-8 text-primary mr-3" />
-                <span className="text-muted-foreground">加载中…</span>
+                <Loader2 className="animate-spin h-8 w-8 text-primary mr-3" aria-hidden="true" />
+                <span role="status" className="text-muted-foreground">加载中…</span>
               </div>
             ) : (
               <FileList

@@ -38,8 +38,8 @@ function PreviewContent() {
     return (
       <div className="flex items-center justify-center h-dvh bg-background">
         <div className="text-center text-muted-foreground">
-          <AlertTriangle className="w-12 h-12 mx-auto mb-3" />
-          <p>缺少文件路径参数</p>
+          <AlertTriangle className="w-12 h-12 mx-auto mb-3" aria-hidden="true" />
+          <p role="alert">缺少文件路径参数</p>
         </div>
       </div>
     );
@@ -62,8 +62,8 @@ function PreviewContent() {
     return (
       <div className="flex items-center justify-center h-dvh bg-background">
         <div className="text-center">
-          <Loader2 className="animate-spin h-10 w-10 text-primary mx-auto mb-4" />
-          <p className="text-muted-foreground">正在准备 {fileName}…</p>
+          <Loader2 className="animate-spin h-10 w-10 text-primary mx-auto mb-4" aria-hidden="true" />
+          <p role="status" className="text-muted-foreground">正在准备 {fileName}…</p>
         </div>
       </div>
     );
@@ -73,14 +73,21 @@ function PreviewContent() {
     return (
       <div className="flex items-center justify-center h-dvh bg-background">
         <div className="text-center">
-          <Loader2 className="animate-spin h-10 w-10 text-primary mx-auto mb-4" />
-          <p className="text-muted-foreground">正在加载 {fileName}…</p>
+          <Loader2 className="animate-spin h-10 w-10 text-primary mx-auto mb-4" aria-hidden="true" />
+          <p role="status" className="text-muted-foreground">正在加载 {fileName}…</p>
           {progress > 0 && (
             <div className="mt-3 w-48 mx-auto">
-              <div className="h-1.5 bg-secondary rounded-full overflow-hidden">
+              <div
+                role="progressbar"
+                aria-label="文件加载进度"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.min(Math.max(Math.round(progress), 0), 100)}
+                className="h-1.5 bg-secondary rounded-full overflow-hidden"
+              >
                 <div className="h-full bg-primary transition-[width]" style={{ width: `${progress}%` }} />
               </div>
-              <p className="text-xs text-muted-foreground mt-1">{progress}%</p>
+              <p className="text-xs text-muted-foreground mt-1 tabular-nums">{progress}%</p>
             </div>
           )}
         </div>
@@ -92,9 +99,9 @@ function PreviewContent() {
     return (
       <div className="flex items-center justify-center h-dvh bg-background">
         <div className="text-center text-destructive">
-          <AlertTriangle className="w-12 h-12 mx-auto mb-3" />
-          <p className="text-lg">{error}</p>
-          <p className="text-sm text-muted-foreground mt-2">{fileName}</p>
+          <AlertTriangle className="w-12 h-12 mx-auto mb-3" aria-hidden="true" />
+          <p role="alert" className="text-lg">{error}</p>
+          <p className="text-sm text-muted-foreground mt-2 break-all">{fileName}</p>
         </div>
       </div>
     );
@@ -122,9 +129,9 @@ function PreviewContent() {
       return (
         <div className="flex items-center justify-center h-dvh bg-background">
           <div className="text-center text-muted-foreground">
-            <AlertTriangle className="w-12 h-12 mx-auto mb-3" />
+            <AlertTriangle className="w-12 h-12 mx-auto mb-3" aria-hidden="true" />
             <p>不支持预览此文件类型</p>
-            <p className="text-sm mt-1">{fileName}</p>
+            <p className="text-sm mt-1 break-all">{fileName}</p>
             <a href={blobUrl} download={fileName}
               className="mt-4 inline-block px-6 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90">
               下载文件
@@ -139,7 +146,7 @@ export default function PreviewPage() {
   return (
     <Suspense fallback={
       <div className="flex items-center justify-center h-dvh bg-background">
-        <Loader2 className="animate-spin h-10 w-10 text-primary" />
+        <Loader2 className="animate-spin h-10 w-10 text-primary" aria-hidden="true" />
       </div>
     }>
       <PreviewContent />
