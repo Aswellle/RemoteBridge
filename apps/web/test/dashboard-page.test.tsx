@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => {
       content: string;
       direction: string;
       timestamp: number;
+      deliveryState?: 'queued' | 'accepted' | 'delivered' | 'read' | 'failed';
     }>,
     activeDownloads: [] as Array<{ status: string }>,
     unreadCount: 0,
@@ -183,5 +184,49 @@ describe('DashboardPage 未连接状态', () => {
     expect(container.textContent).toContain('书房主机');
     expect(container.textContent).toContain('快速操作');
     expect(container.textContent).toContain('暂无消息记录');
+  });
+
+  it('最近活动展示真实投递状态并为失败状态提供语义色与提示', async () => {
+    mocks.state.connectionStatus = 'connected';
+    mocks.state.sessionId = 'session-1';
+    mocks.state.messages = [
+      {
+        id: 'm1',
+        type: 'text',
+        content: '一条非常非常长的消息内容用于验证截断后仍可通过 title 查看全文',
+        direction: 'client_to_host',
+        timestamp: Date.now(),
+        deliveryState: 'failed',
+      },
+      {
+        id: 'm2',
+        type: 'text',
+        content: '第二条消息',
+        direction: 'client_to_host',
+        timestamp: Date.now(),
+        deliveryState: 'delivered',
+      },
+      {
+        id: 'm3',
+        type: 'text',
+        content: '主机回复',
+        direction: 'host_to_client',
+        timestamp: Date.now(),
+      },
+    ] as typeof mocks.state.messages;
+
+    const container = await renderPage();
+    const items = container.querySelectorAll('li');
+    expect(items).toHaveLength(3);
+
+    const failedStatus = items[0].querySelector('p.text-danger-text');
+    expect(failedStatus?.textContent).toBe('发送失败');
+    expect(failedStatus?.getAttribute('title')).toContain('重试');
+
+    expect(items[1].textContent).toContain('已送达');
+    expect(items[2].textContent).toContain('收到');
+    expect(items[0].querySelector('p.truncate')?.getAttribute('title')).toBe(
+      '一条非常非常长的消息内容用于验证截断后仍可通过 title 查看全文',
+    );
   });
 });

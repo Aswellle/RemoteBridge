@@ -7,7 +7,7 @@ import { motion } from 'framer-motion';
 import { Wifi, WifiOff, Loader2, Monitor, MessageSquare, Download, FolderOpen, ShieldCheck, ArrowUp, ArrowDown, Info } from 'lucide-react';
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
-import { formatRelativeTime } from '@remotebridge/shared';
+import { formatRelativeTime, MESSAGE_STATUS_HINTS, MESSAGE_STATUS_LABELS } from '@remotebridge/shared';
 
 const statCardVariants = {
   hidden: { opacity: 0, y: 20, scale: 0.95 },
@@ -149,8 +149,8 @@ export default function DashboardPage() {
         >
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm text-muted-foreground">连接状态</span>
-            <div className="w-8 h-8 rounded-lg bg-green-500/10 flex items-center justify-center">
-              <Wifi className="w-4 h-4 text-success" />
+            <div className="w-8 h-8 rounded-lg bg-success/10 flex items-center justify-center">
+              <Wifi className="w-4 h-4 text-success" aria-hidden="true" />
             </div>
           </div>
           <p className="text-lg font-semibold text-success">已连接</p>
@@ -168,8 +168,8 @@ export default function DashboardPage() {
         >
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm text-muted-foreground">远程主机</span>
-            <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
-              <Monitor className="w-4 h-4 text-primary" />
+            <div className="w-8 h-8 rounded-lg bg-accent-surface/10 flex items-center justify-center">
+              <Monitor className="w-4 h-4 text-accent-text" aria-hidden="true" />
             </div>
           </div>
           <p className="text-lg font-semibold text-foreground truncate">
@@ -191,8 +191,8 @@ export default function DashboardPage() {
         >
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm text-muted-foreground">消息数</span>
-            <div className="w-8 h-8 rounded-lg bg-purple-500/10 flex items-center justify-center">
-              <MessageSquare className="w-4 h-4 text-purple-400" />
+            <div className="w-8 h-8 rounded-lg bg-secondary flex items-center justify-center">
+              <MessageSquare className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
             </div>
           </div>
           <p className="text-lg font-semibold text-foreground">{messages.length}</p>
@@ -212,8 +212,8 @@ export default function DashboardPage() {
         >
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm text-muted-foreground">活跃下载</span>
-            <div className="w-8 h-8 rounded-lg bg-orange-500/10 flex items-center justify-center">
-              <Download className="w-4 h-4 text-orange-400" />
+            <div className="w-8 h-8 rounded-lg bg-secondary flex items-center justify-center">
+              <Download className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
             </div>
           </div>
           <p className="text-lg font-semibold text-foreground">{activeDownloads.length}</p>
@@ -233,8 +233,8 @@ export default function DashboardPage() {
               aria-label="浏览文件"
               className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-primary/50 transition-colors"
             >
-              <div className="w-10 h-10 rounded-lg bg-primary/20 flex items-center justify-center mb-3 group-hover:bg-primary/30 transition-colors">
-                <FolderOpen className="w-5 h-5 text-primary" />
+              <div className="w-10 h-10 rounded-lg bg-accent-surface/10 flex items-center justify-center mb-3 group-hover:bg-accent-surface/20 transition-colors">
+                <FolderOpen className="w-5 h-5 text-accent-text" aria-hidden="true" />
               </div>
               <p className="font-medium text-foreground">浏览文件</p>
               <p className="text-sm text-muted-foreground mt-1">查看和下载远程文件</p>
@@ -245,10 +245,10 @@ export default function DashboardPage() {
             <Link
               href="/dashboard/messages"
               aria-label="发送消息"
-              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-purple-500/50 transition-colors"
+              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-primary/50 transition-colors"
             >
-              <div className="w-10 h-10 rounded-lg bg-purple-600/20 flex items-center justify-center mb-3 group-hover:bg-purple-600/30 transition-colors">
-                <MessageSquare className="w-5 h-5 text-purple-400" />
+              <div className="w-10 h-10 rounded-lg bg-accent-surface/10 flex items-center justify-center mb-3 group-hover:bg-accent-surface/20 transition-colors">
+                <MessageSquare className="w-5 h-5 text-accent-text" aria-hidden="true" />
               </div>
               <p className="font-medium text-foreground">发送消息</p>
               <p className="text-sm text-muted-foreground mt-1">与远程主机实时通信</p>
@@ -259,10 +259,10 @@ export default function DashboardPage() {
             <Link
               href="/dashboard/security"
               aria-label="安全审计"
-              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-indigo-500/50 transition-colors"
+              className="group block bg-card rounded-xl p-5 border border-border/50 hover:border-primary/50 transition-colors"
             >
-              <div className="w-10 h-10 rounded-lg bg-indigo-600/20 flex items-center justify-center mb-3 group-hover:bg-indigo-600/30 transition-colors">
-                <ShieldCheck className="w-5 h-5 text-indigo-400" />
+              <div className="w-10 h-10 rounded-lg bg-accent-surface/10 flex items-center justify-center mb-3 group-hover:bg-accent-surface/20 transition-colors">
+                <ShieldCheck className="w-5 h-5 text-accent-text" aria-hidden="true" />
               </div>
               <p className="font-medium text-foreground">安全审计</p>
               <p className="text-sm text-muted-foreground mt-1">查看安全事件日志</p>
@@ -277,51 +277,59 @@ export default function DashboardPage() {
         <div className="bg-card rounded-xl border border-border/50 overflow-hidden">
           {recentMessages.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground">
-              <motion.div
-                animate={{ y: [0, -6, 0] }}
-                transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-                className="inline-block"
-              >
-                <MessageSquare className="w-10 h-10 mx-auto mb-3 text-muted-foreground" />
-              </motion.div>
+              <MessageSquare className="w-10 h-10 mx-auto mb-3 text-muted-foreground" aria-hidden="true" />
               <p>暂无消息记录</p>
               <p className="text-sm mt-1">消息交互将在这里显示</p>
             </div>
           ) : (
             <ul className="[&>*+*]:border-t [&>*+*]:border-border/50" role="list">
-              {recentMessages.map((msg) => (
-                <li key={msg.id} className="px-5 py-3.5 flex items-center gap-4 hover:bg-secondary/30 transition-colors">
-                  {/* 方向指示 */}
-                  <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-                    msg.direction === 'client_to_host'
-                      ? 'bg-primary/20 text-primary'
-                      : msg.type === 'system'
-                      ? 'bg-yellow-600/20 text-yellow-400'
-                      : 'bg-success/20 text-success'
-                  }`}>
-                    {msg.direction === 'client_to_host' ? (
-                      <ArrowUp className="w-4 h-4" />
-                    ) : msg.type === 'system' ? (
-                      <Info className="w-4 h-4" />
-                    ) : (
-                      <ArrowDown className="w-4 h-4" />
-                    )}
-                  </div>
+              {recentMessages.map((msg) => {
+                const isOutgoing = msg.direction === 'client_to_host';
+                const deliveryState = msg.deliveryState;
+                const statusLabel = isOutgoing
+                  ? (deliveryState ? MESSAGE_STATUS_LABELS[deliveryState] : '已发送')
+                  : msg.type === 'system'
+                    ? '系统'
+                    : '收到';
+                const statusHint = isOutgoing && deliveryState ? MESSAGE_STATUS_HINTS[deliveryState] : undefined;
+                const isFailed = isOutgoing && deliveryState === 'failed';
+                return (
+                  <li key={msg.id} className="px-5 py-3.5 flex items-center gap-4 hover:bg-secondary/30 transition-colors">
+                    {/* 方向指示 */}
+                    <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                      isOutgoing
+                        ? 'bg-accent-surface/10 text-accent-text'
+                        : msg.type === 'system'
+                          ? 'bg-warning/10 text-warning'
+                          : 'bg-success/10 text-success'
+                    }`}>
+                      {isOutgoing ? (
+                        <ArrowUp className="w-4 h-4" aria-hidden="true" />
+                      ) : msg.type === 'system' ? (
+                        <Info className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <ArrowDown className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </div>
 
-                  {/* 消息内容 */}
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm text-foreground truncate">{msg.content}</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      {msg.direction === 'client_to_host' ? '已发送' : msg.type === 'system' ? '系统' : '收到'}
-                    </p>
-                  </div>
+                    {/* 消息内容 */}
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm text-foreground truncate" title={msg.content}>{msg.content}</p>
+                      <p
+                        className={`text-xs mt-0.5 ${isFailed ? 'text-danger-text font-medium' : 'text-muted-foreground'}`}
+                        title={statusHint}
+                      >
+                        {statusLabel}
+                      </p>
+                    </div>
 
-                  {/* 时间 */}
-                  <span className="text-xs text-muted-foreground shrink-0">
-                    {formatRelativeTime(msg.timestamp)}
-                  </span>
-                </li>
-              ))}
+                    {/* 时间 */}
+                    <span className="text-xs text-muted-foreground shrink-0 tabular-nums">
+                      {formatRelativeTime(msg.timestamp)}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
