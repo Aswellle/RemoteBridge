@@ -187,7 +187,7 @@ export default function SecurityPage() {
             id="filter-event-type"
             value={filterEventType}
             onChange={(e) => setFilterEventType(e.target.value)}
-            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-base sm:text-sm"
+            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-base sm:text-sm pointer-coarse:min-h-[44px]"
           >
             <option value="">全部</option>
             {Object.entries(EVENT_TYPE_LABELS).map(([value, label]) => (
@@ -204,7 +204,7 @@ export default function SecurityPage() {
             value={filterClientId}
             onChange={(e) => handleClientIdChange(e.target.value)}
             placeholder="筛选客户端"
-            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-base sm:text-sm w-48"
+            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-base sm:text-sm w-48 pointer-coarse:min-h-[44px]"
           />
         </div>
         <button
@@ -244,7 +244,7 @@ export default function SecurityPage() {
                 <button
                   type="button"
                   onClick={clearFilters}
-                  className="mt-4 px-4 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  className="mt-4 px-4 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-[44px]"
                 >
                   清除筛选条件
                 </button>
@@ -310,28 +310,28 @@ export default function SecurityPage() {
             <button
               onClick={() => fetchLogs(1)}
               disabled={page <= 1}
-              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed pointer-coarse:min-h-[44px]"
             >
               首页
             </button>
             <button
               onClick={() => fetchLogs(page - 1)}
               disabled={page <= 1}
-              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed pointer-coarse:min-h-[44px]"
             >
               上一页
             </button>
             <button
               onClick={() => fetchLogs(page + 1)}
               disabled={page >= totalPages}
-              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed pointer-coarse:min-h-[44px]"
             >
               下一页
             </button>
             <button
               onClick={() => fetchLogs(totalPages)}
               disabled={page >= totalPages}
-              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed pointer-coarse:min-h-[44px]"
             >
               末页
             </button>

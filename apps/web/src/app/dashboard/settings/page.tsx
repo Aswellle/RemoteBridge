@@ -255,7 +255,7 @@ export default function SettingsPage() {
               onClick={loadOverview}
               disabled={overviewLoading}
               aria-label="刷新服务状态"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-xs text-foreground transition-colors disabled:opacity-50"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-xs text-foreground transition-colors disabled:opacity-50 pointer-coarse:min-h-[44px] pointer-coarse:px-3"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${overviewLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
               刷新
@@ -308,7 +308,7 @@ export default function SettingsPage() {
               onClick={loadStaging}
               disabled={stagingLoading}
               aria-label="刷新下载暂存占用"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-xs text-foreground transition-colors disabled:opacity-50"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-xs text-foreground transition-colors disabled:opacity-50 pointer-coarse:min-h-[44px] pointer-coarse:px-3"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${stagingLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
               刷新
@@ -340,7 +340,7 @@ export default function SettingsPage() {
                 setConfirmClearStaging(true);
               }}
               disabled={!stagingUsage || stagingUsage.count === 0}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-secondary hover:bg-secondary/80 disabled:opacity-50 disabled:cursor-not-allowed border border-border rounded-lg text-xs text-foreground transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-secondary hover:bg-secondary/80 disabled:opacity-50 disabled:cursor-not-allowed border border-border rounded-lg text-xs text-foreground transition-colors pointer-coarse:min-h-[44px]"
             >
               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               清理下载暂存
@@ -358,7 +358,7 @@ export default function SettingsPage() {
             <span className="text-sm text-muted-foreground shrink-0">主题</span>
             <button
               onClick={toggleTheme}
-              className="flex items-center gap-2 px-3 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-sm text-foreground transition-colors"
+              className="flex items-center gap-2 px-3 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-sm text-foreground transition-colors pointer-coarse:min-h-[44px]"
             >
               {theme === 'dark' ? (
                 <>
