@@ -16,6 +16,7 @@ import { Section, Input, Button, Divider } from '../components/ui';
 import type { UploadPaths } from './types';
 import { CATEGORY_LABELS } from './types';
 import { SaveModelHint } from './SaveModelHint';
+import { validateAbsoluteDirectoryPath } from './validation';
 
 export interface FileHandlingSettingsProps {
   paths: UploadPaths;
@@ -50,6 +51,10 @@ export function FileHandlingSettings({
   onSave,
 }: FileHandlingSettingsProps) {
   const categories = Object.keys(CATEGORY_LABELS) as (keyof UploadPaths)[];
+  const invalidCategories = categories.filter(
+    (cat) => !validateAbsoluteDirectoryPath(paths[cat] ?? '').valid,
+  );
+  const hasInvalidPath = invalidCategories.length > 0;
 
   return (
     <div>
@@ -66,6 +71,7 @@ export function FileHandlingSettings({
           {categories.map((cat, idx) => {
             const value = paths[cat] ?? '';
             const isDefault = !!defaults && value === defaults[cat];
+            const pathCheck = validateAbsoluteDirectoryPath(value);
             return (
               <div key={cat}>
                 {idx > 0 && <Divider className="my-1" />}
@@ -91,6 +97,8 @@ export function FileHandlingSettings({
                     placeholder={defaults?.[cat] ?? '（使用默认路径）'}
                     className="flex-1 font-mono text-xs"
                     title={value || defaults?.[cat] || ''}
+                    aria-invalid={!pathCheck.valid ? true : undefined}
+                    aria-describedby={!pathCheck.valid ? `upload-path-${cat}-error` : undefined}
                   />
                   <Button
                     variant="secondary"
@@ -113,6 +121,11 @@ export function FileHandlingSettings({
                     <RotateCcw className="size-3.5" aria-hidden="true" />
                   </Button>
                 </div>
+                {!pathCheck.valid && (
+                  <p id={`upload-path-${cat}-error`} role="alert" className="mt-1 pl-[92px] text-xs text-danger-text">
+                    {CATEGORY_LABELS[cat]}：{pathCheck.error}
+                  </p>
+                )}
               </div>
             );
           })}
@@ -121,7 +134,7 @@ export function FileHandlingSettings({
 
       {/* 操作 */}
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button variant="primary" onClick={onSave} disabled={isSaving || !hasDraft}>
+        <Button variant="primary" onClick={onSave} disabled={isSaving || !hasDraft || hasInvalidPath}>
           {isSaving ? '保存中…' : '保存路径'}
         </Button>
         {hasDraft && !isSaving && saveStatus !== 'success' && (

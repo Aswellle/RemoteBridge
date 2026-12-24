@@ -7,10 +7,11 @@
  * - 显式保存模式: 修改后显示 [Discard] [Save] footer。
  */
 import { Section, Input, StatusDot } from '../components/ui';
-import { Plug, ArrowRight, ShieldAlert, ExternalLink } from 'lucide-react';
+import { Plug, ArrowRight, ShieldAlert, ShieldCheck, ExternalLink } from 'lucide-react';
 import type { LocalRelayState } from './types';
 import { CertificateTrustSection } from './CertificateTrustSection';
 import { SaveModelHint } from './SaveModelHint';
+import { validateRelayUrlForMode, validateRelayApiForMode } from './validation';
 
 type ConnectionMode = 'local' | 'custom' | 'connect';
 type TransferPolicy = 'auto' | 'relay-only' | 'legacy-ws';
@@ -38,10 +39,10 @@ export interface ConnectionSettingsProps {
 }
 
 const STATUS_LABEL: Record<LocalRelayState, string> = {
-  stopped: '未连接',
-  starting: '连接中…',
-  running: '已连接',
-  error: '错误',
+  stopped: '未运行',
+  starting: '启动中…',
+  running: '运行中',
+  error: '异常',
 };
 
 const MODES: Array<{ key: ConnectionMode; label: string; description: string }> = [
@@ -77,6 +78,11 @@ export function ConnectionSettings({
   onFillLocal,
 }: ConnectionSettingsProps) {
   const editable = connectionMode === 'custom';
+  // 只在非空或已保存出错时标红，避免刚切到「自托管」还没输入就先看到红色报错
+  const relayValidation = validateRelayUrlForMode(relayUrl, connectionMode);
+  const apiValidation = validateRelayApiForMode(relayApiUrl, connectionMode);
+  const showRelayError = editable && !relayValidation.valid && Boolean(relayUrl.trim());
+  const showApiError = editable && !apiValidation.valid && Boolean(relayApiUrl.trim());
   return (
     <div>
       <header className="mb-6">
@@ -131,7 +137,14 @@ export function ConnectionSettings({
               placeholder="wss://example.com/ws"
               className="font-mono"
               readOnly={!editable}
+              aria-invalid={showRelayError ? true : undefined}
+              aria-describedby={showRelayError ? 'relay-url-error' : undefined}
             />
+            {showRelayError && (
+              <p id="relay-url-error" role="alert" className="mt-1.5 text-xs text-danger-text">
+                {relayValidation.error}
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="relay-api-url" className="mb-1 block text-xs text-muted-foreground">API 端点</label>
@@ -142,7 +155,14 @@ export function ConnectionSettings({
               placeholder="https://example.com/api/v1"
               className="font-mono"
               readOnly={!editable}
+              aria-invalid={showApiError ? true : undefined}
+              aria-describedby={showApiError ? 'relay-api-url-error' : undefined}
             />
+            {showApiError && (
+              <p id="relay-api-url-error" role="alert" className="mt-1.5 text-xs text-danger-text">
+                {apiValidation.error}
+              </p>
+            )}
           </div>
           {!editable && (
             <p className="text-xs text-muted-foreground">
@@ -172,19 +192,35 @@ export function ConnectionSettings({
             </button>
           ))}
         </div>
-        <div className="mt-3 flex items-start gap-2 rounded-sm bg-surface-warning/10 px-3 py-2 text-xs text-warning">
-          <ShieldAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-          <span>
-            P2P 直连时对端可能看到本机或公网 IP。若不想暴露，选择“仅中继”（TURN/WSS）。
-            <button
-              type="button"
-              onClick={onOpenPrivacy}
-              className="ml-1 inline-flex items-center gap-0.5 rounded-xs font-medium text-accent-text underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
-            >
-              隐私与 P2P 说明 <ExternalLink className="size-3" aria-hidden="true" />
-            </button>
-          </span>
-        </div>
+        {transferPolicy === 'auto' ? (
+          <div className="mt-3 flex items-start gap-2 rounded-sm bg-surface-warning/10 px-3 py-2 text-xs text-warning">
+            <ShieldAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              P2P 直连开启时对端可能看到本机或公网 IP。若不想暴露，选择“仅中继”（TURN/WSS）。
+              <button
+                type="button"
+                onClick={onOpenPrivacy}
+                className="ml-1 inline-flex items-center gap-0.5 rounded-xs font-medium text-accent-text underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
+              >
+                隐私与 P2P 说明 <ExternalLink className="size-3" aria-hidden="true" />
+              </button>
+            </span>
+          </div>
+        ) : (
+          <div className="mt-3 flex items-start gap-2 rounded-sm bg-surface-subtle px-3 py-2 text-xs text-muted-foreground">
+            <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-success" aria-hidden="true" />
+            <span>
+              当前不启用 P2P 直连，文件字节全部走中继通道，不会向对端暴露本机直连 IP。
+              <button
+                type="button"
+                onClick={onOpenPrivacy}
+                className="ml-1 inline-flex items-center gap-0.5 rounded-xs font-medium text-accent-text underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
+              >
+                隐私与 P2P 说明 <ExternalLink className="size-3" aria-hidden="true" />
+              </button>
+            </span>
+          </div>
+        )}
       </Section>
 
       <Section title="本地 Relay 状态">
