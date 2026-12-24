@@ -13,6 +13,7 @@ import { ResumeUploadsPrompt } from '@/components/ResumeUploadsPrompt';
 import { GlobalTransferChip, GlobalTransferDialog, SidebarTransferEntry } from '@/components/GlobalTransferCenter';
 import { useDialogA11y } from '@/components/ui/Dialog';
 import { deriveWebConnectionView } from '@remotebridge/shared';
+import { useHydrated } from '@/hooks/useHydrated';
 
 const NAV_ITEMS = [
   { href: '/dashboard', label: '概览', icon: LayoutDashboard, exact: true },
@@ -53,6 +54,9 @@ function SidebarContent({
   onClose: () => void;
 }) {
   const [confirmingReturn, setConfirmingReturn] = useState(false);
+  // SSR 预渲染时 sessionId/hostInfo 为空，客户端首帧会从 localStorage 恢复；
+  // 使用 hydrated 门控避免服务端/客户端首屏文本不一致导致 hydration mismatch
+  const hydrated = useHydrated();
 
   // 连接状态变化时重置确认步骤（避免重连后还留着确认框）
   useEffect(() => { setConfirmingReturn(false); }, [connectionStatus]);
@@ -128,8 +132,8 @@ function SidebarContent({
           {(() => {
             const view = deriveWebConnectionView({
               connectionStatus,
-              sessionId,
-              hostOnline,
+              sessionId: hydrated ? sessionId : null,
+              hostOnline: hydrated ? hostOnline : null,
             });
             const dotClass =
               view.tone === 'online'
@@ -145,12 +149,12 @@ function SidebarContent({
                   <span aria-hidden="true" className={`mr-2 h-2 w-2 shrink-0 rounded-full ${dotClass} ${view.tone === 'connecting' ? 'animate-pulse' : ''}`} />
                   <span className="text-xs font-medium text-foreground">{view.statusLabel}</span>
                 </div>
-                {sessionId && view.key !== 'connected' && (
+                {hydrated && sessionId && view.key !== 'connected' && (
                   <p className="mt-1 text-xs text-muted-foreground">
                     {view.key === 'host_offline' ? '中继在线，等待桌面端上线' : '会话已保留，恢复后自动更新'}
                   </p>
                 )}
-                {hostName && (
+                {hydrated && hostName && (
                   <p className="mt-1 truncate text-xs text-muted-foreground" title={hostName}>
                     目标：{hostName}
                   </p>

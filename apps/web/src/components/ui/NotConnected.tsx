@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { WifiOff, RefreshCw, Loader2, AlertTriangle, MonitorOff, type LucideIcon } from 'lucide-react';
 import { deriveWebConnectionView } from '@remotebridge/shared';
 import { useAppStore } from '@/store/app-store';
+import { useHydrated } from '@/hooks/useHydrated';
 import { useWebSocket } from '@/hooks/useWebSocket';
 
 interface NotConnectedProps {
@@ -30,11 +31,14 @@ export default function NotConnected({
   const hostInfo = useAppStore((s) => s.hostInfo);
   const setConnectionStatus = useAppStore((s) => s.setConnectionStatus);
   const { connect } = useWebSocket();
+  // SSR 预渲染 HTML 没有 localStorage 会话；首帧 hydrate 必须与 SSR 渲染同一个分支，
+  // 否则触发 hydration mismatch 导致 React 卸载重建整棵页面树（首屏卡顿并打断列表请求）
+  const hydrated = useHydrated();
 
   const view = deriveWebConnectionView({
-    connectionStatus,
-    sessionId,
-    hostOnline: hostInfo?.online,
+    connectionStatus: hydrated ? connectionStatus : 'disconnected',
+    sessionId: hydrated ? sessionId : null,
+    hostOnline: hydrated ? hostInfo?.online : null,
   });
 
   // 无会话：保留原有引导外观与文案（兼容既有测试与首次使用心智）

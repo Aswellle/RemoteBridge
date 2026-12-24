@@ -94,6 +94,13 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **Web 仪表盘未连接态首帧水合一致**：`NotConnected` 与侧栏底部状态在 SSR 预渲染时
+  `sessionId` 为 `null`（渲染「未连接 / 前往连接」分支），客户端 hydrate 首帧已从
+  localStorage 恢复会话（渲染「重连中 / 会话已保留」分支），两边首帧 DOM 结构不同触发
+  React hydration mismatch，React 卸载并客户端重建整棵页面树（Playwright 日志实测直接
+  报错 `Hydration failed`，首屏目录请求与渲染被拖慢数倍）。两处均通过 `useHydrated()`
+  门控首帧使用未恢复的会话快照（与服务端输出一致），挂载后再切到真实会话状态。
+
 - **Web 连接码错误内联反馈与会话失效横幅**：`store.connect` 失败此前只弹 toast 且把
   `connectionStatus` 置为 `error`（不回显英文错误的承诺只靠 toast 文案拼接），首页
   `handleSubmit` 空 catch 吞掉异常，输入框没有 `aria-invalid` 也不聚焦。现在失败恢复为
