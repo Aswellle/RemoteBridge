@@ -12,6 +12,7 @@ export type HostRelayConnectionState =
   | 'connected'
   | 'reconnecting'
   | 'disconnected'
+  | 'idle'
   | 'auth_recovering'
   | 'error';
 
@@ -34,14 +35,14 @@ export function describeHostRelayState(
       return {
         label: '已连接',
         title: '主机已就绪，可远程访问',
-        detail: '主机已连接到中继服务器。生成一次性连接码后，远程设备即可通过浏览器访问此电脑。',
+        detail: '主机已注册到 Relay。生成一次性连接码后，远程设备即可通过浏览器访问此电脑。',
         tone: 'online',
       };
     case 'connecting':
       return {
         label: '连接中',
-        title: '正在连接中继服务器…',
-        detail: '正在向 Relay 注册并建立控制连接，请稍候。',
+        title: '正在连接 Relay…',
+        detail: '正在向 Relay 注册主机，请稍候。',
         tone: 'connecting',
       };
     case 'reconnecting':
@@ -67,6 +68,7 @@ export function describeHostRelayState(
           : '主机与 Relay 之间的连接出现异常。可在下方重试连接，或到设置中检查地址与证书配置。',
         tone: 'danger',
       };
+    case 'idle':
     default:
       return {
         label: '未连接',

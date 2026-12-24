@@ -203,7 +203,12 @@ export function registerAuthHandlers(
 
   ipcMain.handle('relay:get-status', () => {
     const client = getRelayClient();
-    return { connected: !!client?.isConnected() };
+    return {
+      connected: !!client?.isConnected(),
+      connecting: client?.isConnectingNow() ?? false,
+      reconnectAttempts: client?.getReconnectAttempts() ?? 0,
+      lastPongAt: client?.getLastPongAt() ?? null,
+    };
   });
 
   // 等待 WS 连接就绪（轮询），启动后立即操作时避免失败

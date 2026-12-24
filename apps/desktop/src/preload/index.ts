@@ -234,7 +234,12 @@ export interface ElectronAPI {
   markFirstLaunchDone: () => Promise<void>;
   registerHost: () => Promise<{ success: boolean; data?: { hostId: string }; error?: string }>;
   disconnectRelay: () => Promise<{ success: boolean }>;
-  getRelayStatus: () => Promise<{ connected: boolean }>;
+  getRelayStatus: () => Promise<{
+    connected: boolean;
+    connecting?: boolean;
+    reconnectAttempts?: number;
+    lastPongAt?: number | null;
+  }>;
   generatePin: (expiresIn: number) => Promise<{ success: boolean; data?: { pin: string; expiresAt: number }; error?: string }>;
   getHostTokenExpiryDays: () => Promise<number | null>;
   listClients: () => Promise<Array<{

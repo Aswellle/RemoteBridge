@@ -313,6 +313,15 @@ describe('Desktop 主机状态页', () => {
       findButton(container, '断开连接').click();
     });
     await settle();
+    // 断开连接前需二次确认（会中断在线远程会话）
+    const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dialog).toBeTruthy();
+    expect(dialog.textContent).toContain('断开与 Relay 的连接');
+    expect(electronAPI.disconnectRelay).not.toHaveBeenCalled();
+    await act(async () => {
+      findButton(dialog, '断开连接').click();
+    });
+    await settle();
     expect(electronAPI.disconnectRelay).toHaveBeenCalledTimes(1);
     expect(container.querySelector('#host-availability-heading')?.textContent).toBe(
       '尚未连接到 Relay',

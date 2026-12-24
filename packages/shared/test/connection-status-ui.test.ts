@@ -17,6 +17,7 @@ describe('connection-status-ui 跨端状态词汇', () => {
     expect(describeHostRelayState('auth_recovering').detail).toContain('重新校验或注册');
     expect(describeHostRelayState('error', { relayReachable: false }).detail).toContain('请确认 Relay 服务已启动');
     expect(describeHostRelayState('disconnected').label).toBe('未连接');
+    expect(describeHostRelayState('idle').label).toBe('未连接');
   });
 
   it('Web 端区分无会话、连接中、自动重连、出错与「WS 连着但 Host 离线」', () => {
