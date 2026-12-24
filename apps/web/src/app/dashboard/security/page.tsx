@@ -257,56 +257,86 @@ export default function SecurityPage() {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border text-muted-foreground text-left">
-                  <th className="px-4 py-3 font-medium">时间</th>
-                  <th className="px-4 py-3 font-medium">事件类型</th>
-                  <th className="px-4 py-3 font-medium">客户端 ID</th>
-                  <th className="px-4 py-3 font-medium">IP 地址</th>
-                  <th className="px-4 py-3 font-medium">详情</th>
-                </tr>
-              </thead>
-              <tbody>
-                {logs.map((log) => (
-                  <tr key={log.id} className="border-b border-border/50 hover:bg-secondary/30 transition-colors">
-                    <td className="px-4 py-3 text-foreground whitespace-nowrap">
+          <>
+            {/* 移动端卡片列表：五列表格在窄屏会被挤压到「事件类型」逐字竖排且必须横向滚动 */}
+            <ul className="divide-y divide-border/50 md:hidden">
+              {logs.map((log) => (
+                <li key={log.id} className="px-4 py-3 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span
+                      className={`inline-block shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium ${EVENT_TYPE_COLORS[log.eventType as keyof typeof EVENT_TYPE_COLORS] || 'text-muted-foreground bg-muted/10'}`}
+                    >
+                      {EVENT_TYPE_LABELS[log.eventType as keyof typeof EVENT_TYPE_LABELS] || log.eventType}
+                    </span>
+                    <span className="text-xs text-muted-foreground tabular-nums">
                       {formatTimestamp(log.createdAt)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${EVENT_TYPE_COLORS[log.eventType as keyof typeof EVENT_TYPE_COLORS] || 'text-muted-foreground bg-muted/10'}`}>
-                        {EVENT_TYPE_LABELS[log.eventType as keyof typeof EVENT_TYPE_LABELS] || log.eventType}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
-                      {log.clientId ? (
-                        <span title={log.clientId}>{log.clientId.slice(0, 8)}…</span>
-                      ) : (
-                        '-'
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-foreground font-mono text-xs">
-                      {log.ipAddress || '-'}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground text-xs max-w-xs">
-                      <span className="line-clamp-2 block" title={log.detail || ''}>{parseDetail(log.detail)}</span>
-                    </td>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs text-muted-foreground">
+                    <span>
+                      客户端 <span className="text-foreground" title={log.clientId || ''}>{log.clientId ? `${log.clientId.slice(0, 8)}…` : '-'}</span>
+                    </span>
+                    <span>
+                      IP <span className="text-foreground">{log.ipAddress || '-'}</span>
+                    </span>
+                  </div>
+                  <p className="break-words text-xs text-muted-foreground">{parseDetail(log.detail)}</p>
+                </li>
+              ))}
+            </ul>
+
+            {/* 桌面端表格 */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-muted-foreground text-left">
+                    <th className="px-4 py-3 font-medium">时间</th>
+                    <th className="px-4 py-3 font-medium">事件类型</th>
+                    <th className="px-4 py-3 font-medium">客户端 ID</th>
+                    <th className="px-4 py-3 font-medium">IP 地址</th>
+                    <th className="px-4 py-3 font-medium">详情</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {logs.map((log) => (
+                    <tr key={log.id} className="border-b border-border/50 hover:bg-secondary/30 transition-colors">
+                      <td className="px-4 py-3 text-foreground whitespace-nowrap">
+                        {formatTimestamp(log.createdAt)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={`inline-block whitespace-nowrap px-2 py-0.5 rounded text-xs font-medium ${EVENT_TYPE_COLORS[log.eventType as keyof typeof EVENT_TYPE_COLORS] || 'text-muted-foreground bg-muted/10'}`}>
+                          {EVENT_TYPE_LABELS[log.eventType as keyof typeof EVENT_TYPE_LABELS] || log.eventType}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-muted-foreground whitespace-nowrap">
+                        {log.clientId ? (
+                          <span title={log.clientId}>{log.clientId.slice(0, 8)}…</span>
+                        ) : (
+                          '-'
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-foreground font-mono text-xs whitespace-nowrap">
+                        {log.ipAddress || '-'}
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground text-xs max-w-xs">
+                        <span className="line-clamp-2 block" title={log.detail || ''}>{parseDetail(log.detail)}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
       {/* 分页控件 */}
       {totalPages > 1 && (
-        <div className="flex items-center justify-between mt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 mt-4">
           <span className="text-sm text-muted-foreground tabular-nums">
             第 {page} / {totalPages} 页
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => fetchLogs(1)}
               disabled={page <= 1}
