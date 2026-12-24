@@ -73,6 +73,17 @@ This file starts tracking changes from the 2026-06 comprehensive code review
   失去可读性。工具栏改为允许换行、每个控件 `shrink-0` 且文字不折行，窄屏下
   折成两行而不是挤压单个控件；底栏补底部安全区内边距，文件名过长时截断并保留
   完整名称提示，「下载查看全部」在粗指针设备上放大到 44px 命中区。
+- **移动端视频播放器控件点了没有反应**：控件在播放 3 秒后自动隐藏，但只有
+  `mousemove` 能唤回，触屏没有这个事件，隐藏后点击画面只会切换播放；倍速菜单
+  在 `pointerdown` 冒泡时被关闭，菜单项在 `click` 落地前就被卸载，选速永远不
+  生效；进度条与音量条缺少 `touch-action: none`，拖动被浏览器滚动手势取消；
+  全屏按钮直接读 `document.fullscreenElement`，状态变化不触发重渲染，图标与
+  可访问名永远停在「全屏」，iOS 也没有 `webkitEnterFullscreen` 回退；画中画
+  在 iOS 上不支持却仍渲染成死按钮；`video.play()` 的拒绝未处理。现在指针按下
+  与移动都会唤回控件，唤回的那一次点击不再顺带切换播放，触屏点击立即响应而不
+  等待双击判定；倍速菜单只在点击画面时关闭；进度条与音量条锁定手势方向；全屏
+  状态由 `fullscreenchange` 驱动并接上 iOS 回退；画中画按能力检测渲染；
+  `play()` 拒绝被显式吞掉，UI 状态交给 video 事件回填。
 - **上传在约 11 MB 处被 Relay 断开**：客户端限制未确认在途字节的窗口与 Relay 的
   Host 出站缓冲上限**完全相等**（都是 8 MiB），窗口填满的同一刻缓冲也顶到上限，
   此后每一帧都判越界，Relay 只能以 `4009: Upload backpressure limit exceeded` 断连，

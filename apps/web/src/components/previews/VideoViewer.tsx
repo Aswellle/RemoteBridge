@@ -48,10 +48,24 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
   const [isSeeking, setIsSeeking] = useState(false);
   const [isDraggingVolume, setIsDraggingVolume] = useState(false);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  // 能力在首帧一次性读取即可；iOS Safari 没有画中画，按能力隐藏按钮，
+  // 避免留下点了没反应的「死按钮」
+  const [pipSupported] = useState(
+    () => typeof document !== 'undefined' && document.pictureInPictureEnabled === true
+  );
 
   // Ref mirror of isPlaying so the auto-hide timer callback reads a fresh value
   const isPlayingRef = useRef(false);
   useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
+
+  // 全屏状态由 fullscreenchange 驱动：requestFullscreen 成功后组件不会自动
+  // 重渲染，否则图标与 aria-label 永远停在「全屏」，看起来像按钮没生效
+  useEffect(() => {
+    const onFullscreenChange = () => setIsFullscreen(document.fullscreenElement === containerRef.current);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
 
   // ===== Core video actions =====
 
@@ -59,7 +73,9 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
     const video = videoRef.current;
     if (!video) return;
     if (video.paused || video.ended) {
-      video.play();
+      // 移动端 play() 可能被拒绝（解码失败、系统手势限制）；拒绝时不会触发
+      // playing 事件，UI 状态由 video 事件监听回填，这里只需吞掉未处理的拒绝
+      void video.play().catch(() => {});
     } else {
       video.pause();
     }
@@ -93,21 +109,32 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
 
   const toggleFullscreen = useCallback(async () => {
     const container = containerRef.current;
-    if (!container) return;
+    const video = videoRef.current;
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
-      } else {
+        return;
+      }
+      if (container?.requestFullscreen) {
         await container.requestFullscreen();
+        return;
       }
     } catch {
-      /* fullscreen unsupported or denied — ignore */
+      /* 容器全屏被拒绝时继续尝试视频元素的全屏回退 */
+    }
+    // iPhone 的 Safari 不支持元素全屏，只提供 video.webkitEnterFullscreen；
+    // 不接这条回退，全屏按钮在手机上就是完全无响应的死按钮
+    const legacy = video as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    try {
+      legacy?.webkitEnterFullscreen?.();
+    } catch {
+      /* 既不支持容器全屏也不支持视频全屏的设备保持原样 */
     }
   }, []);
 
   const togglePip = useCallback(async () => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !document.pictureInPictureEnabled) return;
     try {
       if (document.pictureInPictureElement) {
         await document.exitPictureInPicture();
@@ -128,12 +155,19 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
     }, AUTO_HIDE_DELAY);
   }, []);
 
-  const handleActivity = useCallback(() => {
+  // 单纯的「有交互」：唤回控件并重置自动隐藏计时。不关闭倍速菜单——
+  // 触屏点击菜单项时 pointerdown 会冒泡到这里，若顺手关闭菜单，
+  // 菜单会在 click 落到菜单项之前被卸载，选倍速就永远不会生效
+  const markActive = useCallback(() => {
     setShowControls(true);
-    setShowSpeedMenu(false);
     clearTimeout(hideTimerRef.current);
     if (isPlayingRef.current) scheduleHide();
   }, [scheduleHide]);
+
+  const handleActivity = useCallback(() => {
+    markActive();
+    setShowSpeedMenu(false);
+  }, [markActive]);
 
   // ===== Seeking =====
 
@@ -411,8 +445,23 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
 
   // ===== Click / double-click on video (distinguish via timer) =====
 
+  // 控件隐藏时的第一次点击只负责唤回控件。pointerdown 先于 click 触发，
+  // 此刻 showControls 还是旧值，用它记下意图，click 里跳过播放切换——
+  // 否则「想唤出控件」的那一下会顺手把视频暂停/播放
+  const suppressClickPlayRef = useRef(false);
+
   const handleVideoClick = () => {
     handleActivity();
+    if (suppressClickPlayRef.current) {
+      suppressClickPlayRef.current = false;
+      return;
+    }
+    // 触屏没有可靠的双击全屏，等待 250ms 判双击只会让点击像「没反应」；
+    // 精细指针保留延迟，用来区分单击播放与双击全屏
+    if (window.matchMedia('(pointer: coarse)').matches) {
+      togglePlay();
+      return;
+    }
     if (clickTimerRef.current) {
       clearTimeout(clickTimerRef.current);
       clickTimerRef.current = undefined;
@@ -448,13 +497,17 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
     <div
       ref={containerRef}
       className={`relative w-full bg-black overflow-hidden select-none ${embedded ? 'flex-1 min-h-0' : 'h-dvh'} ${showControls ? 'cursor-default' : 'cursor-none'}`}
-      onMouseMove={handleActivity}
+      onPointerMove={markActive}
+      onPointerDown={() => {
+        suppressClickPlayRef.current = !showControls;
+        markActive();
+      }}
     >
       {/* Video element */}
       <video
         ref={videoRef}
         src={url}
-        className="absolute inset-0 h-full w-full object-contain bg-black"
+        className="absolute inset-0 h-full w-full touch-manipulation object-contain bg-black"
         playsInline
         preload="auto"
         onClick={handleVideoClick}
@@ -526,7 +579,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
           aria-valuenow={Math.round(currentTime)}
           aria-valuetext={`${formatTime(currentTime)} / ${formatTime(duration)}`}
           aria-orientation="horizontal"
-          className="group relative mb-3 h-2 cursor-pointer rounded-full bg-white/30 transition-[height] hover:h-3 pointer-coarse:h-3 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:h-9 pointer-coarse:before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          className="group relative mb-3 h-2 cursor-pointer touch-none rounded-full bg-white/30 transition-[height] hover:h-3 pointer-coarse:h-3 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:h-9 pointer-coarse:before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           onPointerDown={handleProgressPointerDown}
           onKeyDown={handleProgressKeyDown}
         >
@@ -585,7 +638,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
                 aria-valuenow={Math.round(effectiveVolume * 100)}
                 aria-valuetext={`${Math.round(effectiveVolume * 100)}%`}
                 aria-orientation="horizontal"
-                className="group relative hidden h-1.5 w-20 cursor-pointer rounded-full bg-white/30 hover:h-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white transition-[height] sm:block"
+                className="group relative hidden h-1.5 w-20 cursor-pointer touch-none rounded-full bg-white/30 hover:h-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white transition-[height] sm:block"
                 onPointerDown={handleVolumePointerDown}
                 onKeyDown={handleVolumeKeyDown}
               >
@@ -640,24 +693,29 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
               )}
             </div>
 
-            {/* Picture-in-Picture */}
-            <button
-              onClick={togglePip}
-              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-              aria-label="画中画"
-              title="画中画"
-            >
-              <PictureInPicture2 className="h-5 w-5" aria-hidden="true" />
-            </button>
+            {/* Picture-in-Picture：iOS Safari 不支持画中画，能力检测不通过时
+                不渲染按钮，避免出现一个点了没有任何反应的死按钮 */}
+            {pipSupported && (
+              <button
+                onClick={togglePip}
+                className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                aria-label="画中画"
+                title="画中画"
+              >
+                <PictureInPicture2 className="h-5 w-5" aria-hidden="true" />
+              </button>
+            )}
 
-            {/* Fullscreen */}
+            {/* Fullscreen：图标与 aria-label 跟随 fullscreenchange 的组件状态，
+                不能再直接读 document.fullscreenElement——那个值变化不会触发重渲染，
+                按钮看起来就永远停在「全屏」，像是没生效 */}
             <button
               onClick={toggleFullscreen}
               className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-              aria-label={document.fullscreenElement ? '退出全屏' : '全屏'}
-              title={document.fullscreenElement ? '退出全屏 (F)' : '全屏 (F)'}
+              aria-label={isFullscreen ? '退出全屏' : '全屏'}
+              title={isFullscreen ? '退出全屏 (F)' : '全屏 (F)'}
             >
-              {document.fullscreenElement ? (
+              {isFullscreen ? (
                 <Minimize className="h-5 w-5" aria-hidden="true" />
               ) : (
                 <Maximize className="h-5 w-5" aria-hidden="true" />
