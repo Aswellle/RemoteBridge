@@ -476,7 +476,7 @@ test.describe('preview — 弹窗文本窗口化', () => {
       }
     })();
     try {
-      await page.getByRole('button', { name: 'huge.txt' }).click();
+      await page.getByRole('button', { name: 'huge.txt', exact: true }).click();
 
       const dialog = page.getByRole('dialog', { name: 'huge.txt' });
       await expect(dialog).toBeVisible({ timeout: 30_000 });

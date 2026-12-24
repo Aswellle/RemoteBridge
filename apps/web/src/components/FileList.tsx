@@ -30,6 +30,8 @@ interface FileListProps {
   onFileClick: (entry: FileEntry) => void;
   /** 批量下载用户勾选的文件（由页面负责发起真实下载请求） */
   onBulkDownload?: (entries: FileEntry[]) => void;
+  /** 单行下载：行内提供直接下载入口（由页面负责发起真实下载请求） */
+  onDownload?: (entry: FileEntry) => void;
   loading?: boolean;
   /** 当前展示的是白名单根目录列表（无 currentPath），用于显示权限徽章 */
   isRootView?: boolean;
@@ -56,7 +58,7 @@ const CATEGORY_ICON_MAP: Record<string, LucideIcon> = {
   text: FileText,
 };
 
-export default function FileList({ entries, onDirClick, onFileClick, onBulkDownload, loading, isRootView }: FileListProps) {
+export default function FileList({ entries, onDirClick, onFileClick, onBulkDownload, onDownload, loading, isRootView }: FileListProps) {
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<FileTypeFilter>('all');
   const [sortKey, setSortKey] = useState<FileSortKey>('name');
@@ -131,14 +133,16 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
     return (
       <div className="[&>*+*]:border-t [&>*+*]:border-border">
         <div className="grid grid-cols-12 gap-4 px-6 py-3 text-sm font-medium text-muted-foreground bg-card/80">
-          <div className="col-span-6">名称</div>
+          <div className="col-span-5">名称</div>
           <div className="col-span-2 text-right">大小</div>
           <div className="col-span-2">类型</div>
           <div className="col-span-2 text-right">修改时间</div>
+          {/* 行内下载入口占一列，与列表保持一致 */}
+          <div className="col-span-1" />
         </div>
         {Array.from({ length: 8 }).map((_, i) => (
           <div key={i} className="grid grid-cols-12 gap-4 px-6 py-3 items-center">
-            <div className="col-span-6 flex items-center">
+            <div className="col-span-5 flex items-center">
               <Skeleton className="w-5 h-5 mr-3 rounded" />
               <Skeleton className="h-4 w-32" />
             </div>
@@ -150,6 +154,9 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
             </div>
             <div className="col-span-2 flex justify-end">
               <Skeleton className="h-4 w-20" />
+            </div>
+            <div className="col-span-1 flex justify-end">
+              <Skeleton className="h-4 w-4" />
             </div>
           </div>
         ))}
@@ -260,11 +267,13 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
             aria-hidden="true"
             className="hidden md:grid grid-cols-12 gap-4 px-6 py-3 text-sm font-medium text-muted-foreground bg-card/80 whitespace-nowrap"
           >
-            <div className={isRootView ? 'col-span-4' : 'col-span-6'}>名称</div>
+            <div className={isRootView ? 'col-span-3' : 'col-span-5'}>名称</div>
             {isRootView && <div className="col-span-2">权限</div>}
             <div className="col-span-2 text-right">大小</div>
             <div className="col-span-2">类型</div>
             <div className="col-span-2 text-right">修改时间</div>
+            {/* 行内下载入口占一列，表头留空位保持列对齐 */}
+            <div className="col-span-1" />
           </div>
 
           {/* 文件列表（当前页）：列表语义只包含文件/目录条目 */}
@@ -275,6 +284,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
                   entry={entry}
                   onDirClick={onDirClick}
                   onFileClick={onFileClick}
+                  onDownload={onDownload}
                   isRootView={isRootView}
                   selected={selectedPaths.has(entry.path)}
                   selectionDisabled={!selectedPaths.has(entry.path) && selectedPaths.size >= MAX_BULK_DOWNLOAD}
@@ -320,6 +330,7 @@ interface FileRowProps {
   entry: FileEntry;
   onDirClick: (path: string) => void;
   onFileClick: (entry: FileEntry) => void;
+  onDownload?: (entry: FileEntry) => void;
   isRootView?: boolean;
   selected?: boolean;
   selectionDisabled?: boolean;
@@ -330,6 +341,7 @@ const FileRow = memo(function FileRow({
   entry,
   onDirClick,
   onFileClick,
+  onDownload,
   isRootView,
   selected = false,
   selectionDisabled = false,
@@ -355,6 +367,10 @@ const FileRow = memo(function FileRow({
     ? 'text-danger-text'
     : 'text-muted-foreground';
 
+  // 只读目录不提供下载入口：Host 必然拒绝，给出按钮反而是误导。
+  // 只有白名单根列表带 permission 字段，普通目录内为 undefined（沿用可下载）
+  const canDownload = Boolean(onDownload) && !isDir && entry.permission !== 'readonly';
+
   const handleClick = () => {
     if (isDir) {
       onDirClick(entry.path);
@@ -366,11 +382,11 @@ const FileRow = memo(function FileRow({
     <div
       // 移动端两列（名称自适应 + 大小按内容宽度），避免 12 列网格把大小列压到几像素；
       // md 起恢复 12 列布局
-      className="grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-12 gap-4 px-4 md:px-6 py-3 md:py-4 hover:bg-secondary/50 transition-colors items-center min-h-[44px]"
+      className="grid grid-cols-[minmax(0,1fr)_auto_auto] md:grid-cols-12 gap-4 px-4 md:px-6 py-3 md:py-4 hover:bg-secondary/50 transition-colors items-center min-h-[44px]"
       onClick={handleClick}
     >
       {/* 名称 */}
-      <div className={`${isRootView ? 'md:col-span-4' : 'md:col-span-6'} flex items-center min-w-0`}>
+      <div className={`${isRootView ? 'md:col-span-3' : 'md:col-span-5'} flex items-center min-w-0`}>
         {!isDir && onToggleSelected ? (
           <input
             type="checkbox"
@@ -431,6 +447,27 @@ const FileRow = memo(function FileRow({
       {/* 修改时间 - 仅桌面端 */}
       <div className="hidden md:block col-span-2 text-right text-muted-foreground text-sm whitespace-nowrap">
         {formatRelativeTime(entry.modifiedAt)}
+      </div>
+
+      {/* 行内下载：直接对当前文件发起下载授权，省去先开预览再找下载按钮 */}
+      <div className="md:col-span-1 flex justify-end">
+        {canDownload ? (
+          <button
+            type="button"
+            onClick={(event) => {
+              // 行本身点击会打开预览，下载按钮不能再冒泡触发它
+              event.stopPropagation();
+              onDownload?.(entry);
+            }}
+            aria-label={`下载 ${entry.name}`}
+            title={`下载 ${entry.name}`}
+            className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+          </button>
+        ) : (
+          <span className="block w-8" aria-hidden="true" />
+        )}
       </div>
     </div>
   );

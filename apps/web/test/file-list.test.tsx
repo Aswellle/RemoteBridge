@@ -225,6 +225,50 @@ describe('FileList', () => {
     expect(onFileClick).not.toHaveBeenCalled();
   });
 
+  it('行内下载按钮只触发下载回调，不打开文件', async () => {
+    const onFileClick = vi.fn();
+    const onDownload = vi.fn();
+    await renderList({ onFileClick, onDownload });
+
+    const findRow = (name: string) =>
+      Array.from(document.querySelectorAll('ul > li')).find((li) => li.textContent?.includes(name)) as HTMLElement;
+
+    const pdfDownload = findRow('report.pdf').querySelector('button[aria-label="下载 report.pdf"]') as HTMLButtonElement;
+    expect(pdfDownload).not.toBeNull();
+    expect(pdfDownload.title).toBe('下载 report.pdf');
+
+    await act(async () => {
+      pdfDownload.click();
+    });
+    expect(onDownload).toHaveBeenCalledWith(ENTRIES[1]);
+    expect(onFileClick).not.toHaveBeenCalled();
+  });
+
+  it('目录、只读条目与未提供回调时不渲染行内下载按钮', async () => {
+    // 白名单根列表：docs 为只读目录，notes.txt 为只读文件，report.pdf 可下载
+    const rootEntries: FileEntry[] = [
+      makeEntry({ name: 'docs', path: '/docs', type: 'dir', permission: 'readonly' }),
+      makeEntry({ name: 'notes.txt', path: '/docs/notes.txt', type: 'file', permission: 'readonly' }),
+      makeEntry({ name: 'report.pdf', path: '/docs/report.pdf', type: 'file', permission: 'download' }),
+    ];
+    const onDownload = vi.fn();
+    await renderList({ entries: rootEntries, onDownload, isRootView: true });
+
+    expect(document.querySelector('button[aria-label="下载 docs"]')).toBeNull();
+    expect(document.querySelector('button[aria-label="下载 notes.txt"]')).toBeNull();
+    expect(document.querySelector('button[aria-label="下载 report.pdf"]')).not.toBeNull();
+
+    // 未传 onDownload 时整列都不出现下载按钮
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    host?.remove();
+    host = null;
+    await renderList({ entries: ENTRIES });
+    expect(document.querySelector('[aria-label^="下载 "]')).toBeNull();
+  });
+
   it('点击行空白区域仍可打开文件或目录', async () => {
     const onDirClick = vi.fn();
     const onFileClick = vi.fn();

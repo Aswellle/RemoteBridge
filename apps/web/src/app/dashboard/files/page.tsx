@@ -101,6 +101,12 @@ export default function FilesPage() {
     toast.success('已加入下载队列', { description: `${entries.length} 个文件` });
   };
 
+  // 行内下载：用户明确点了某一个文件，保留保存位置选择器；
+  // 只有批量下载才跳过（连续弹窗会被浏览器拦截）
+  const handleDownload = (entry: FileEntry) => {
+    requestDownload(entry.path);
+  };
+
   // 面包屑导航（__ALLOWED_ROOT__ 表示回到共享目录列表）
   const handleBreadcrumbClick = (path: string) => {
     if (path === '__ALLOWED_ROOT__') {
@@ -154,6 +160,7 @@ export default function FilesPage() {
                 onDirClick={handleDirClick}
                 onFileClick={handleFileClick}
                 onBulkDownload={handleBulkDownload}
+                onDownload={handleDownload}
                 isRootView={!currentPath}
               />
             )}

@@ -470,7 +470,7 @@ test.describe('authenticated pages accessibility', () => {
 
     const stop = await answerPreviewRequests(ws, socket);
     try {
-      await page.getByRole('button', { name: 'notes.txt' }).click();
+      await page.getByRole('button', { name: 'notes.txt', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'notes.txt' });
       await expect(dialog).toBeVisible({ timeout: 15_000 });
       await expect(dialog.locator('pre').first()).toBeVisible({ timeout: 15_000 });
@@ -495,7 +495,7 @@ test.describe('authenticated pages accessibility', () => {
       }),
     );
     await expect(page.getByText('archive.bin', { exact: true })).toBeVisible({ timeout: 10_000 });
-    await page.getByRole('button', { name: 'archive.bin' }).click();
+    await page.getByRole('button', { name: 'archive.bin', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'archive.bin' });
     await expect(dialog).toBeVisible({ timeout: 10_000 });
     await expect(
