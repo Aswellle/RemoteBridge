@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { ZoomIn, ZoomOut, Maximize, RotateCcw, RotateCw, Loader2, AlertTriangle, Info, Play, Pause, SkipBack, SkipForward } from 'lucide-react';
+import { ZoomIn, ZoomOut, Maximize, RotateCcw, RotateCw, Loader2, AlertTriangle, Info } from 'lucide-react';
 
 interface ImageViewerProps {
   url: string;
@@ -18,7 +18,6 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
   const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
   const [imgLoading, setImgLoading] = useState(true);
   const [imgError, setImgError] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [fileSize, setFileSize] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -260,58 +259,73 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
 
   return (
     <div className={outerClass}>
-      {/* 工具栏 */}
-      <div className="flex items-center justify-between px-4 py-2 bg-card border-b border-border shrink-0">
-        <div className="flex items-center gap-2">
-          <button onClick={handleZoomOut} className="p-1.5 hover:bg-secondary rounded" title="缩小 (-)">
+      {/* 工具栏：窄屏下允许折行，粗指针设备上按钮放大到 44px 命中区 */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 sm:px-4 py-2 bg-card border-b border-border shrink-0">
+        <div className="flex flex-wrap items-center gap-1 sm:gap-2">
+          <button
+            onClick={handleZoomOut}
+            className="inline-flex items-center justify-center p-1.5 hover:bg-secondary rounded pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
+            title="缩小 (-)"
+            aria-label="缩小"
+          >
             <ZoomOut className="w-4 h-4" aria-hidden="true" />
           </button>
-          <span className="text-sm text-foreground font-mono min-w-[60px] text-center">
+          <span className="text-sm text-foreground font-mono min-w-[48px] sm:min-w-[60px] text-center">
             {Math.round(scale * 100)}%
           </span>
-          <button onClick={handleZoomIn} className="p-1.5 hover:bg-secondary rounded" title="放大 (+)">
+          <button
+            onClick={handleZoomIn}
+            className="inline-flex items-center justify-center p-1.5 hover:bg-secondary rounded pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
+            title="放大 (+)"
+            aria-label="放大"
+          >
             <ZoomIn className="w-4 h-4" aria-hidden="true" />
           </button>
           <div className="w-px h-5 bg-secondary mx-1"></div>
-          <button onClick={handleZoomFit} className="p-1.5 hover:bg-secondary rounded" title="适应窗口 (F)">
+          <button
+            onClick={handleZoomFit}
+            className="inline-flex items-center justify-center p-1.5 hover:bg-secondary rounded pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
+            title="适应窗口 (F)"
+            aria-label="适应窗口"
+          >
             <Maximize className="w-4 h-4" aria-hidden="true" />
           </button>
-          <button onClick={handleZoomOriginal} className="p-1.5 hover:bg-secondary rounded text-xs font-mono" title="原始大小 (0)">
+          <button
+            onClick={handleZoomOriginal}
+            className="inline-flex items-center justify-center p-1.5 hover:bg-secondary rounded text-xs font-mono pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
+            title="原始大小 (0)"
+            aria-label="原始大小"
+          >
             1:1
           </button>
           <div className="w-px h-5 bg-secondary mx-1"></div>
-          <button onClick={handleRotateLeft} className="p-1.5 hover:bg-secondary rounded" title="逆时针旋转">
+          <button
+            onClick={handleRotateLeft}
+            className="inline-flex items-center justify-center p-1.5 hover:bg-secondary rounded pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
+            title="逆时针旋转"
+            aria-label="逆时针旋转"
+          >
             <RotateCcw className="w-4 h-4" aria-hidden="true" />
           </button>
-          <button onClick={handleRotateRight} className="p-1.5 hover:bg-secondary rounded" title="顺时针旋转 (R)">
+          <button
+            onClick={handleRotateRight}
+            className="inline-flex items-center justify-center p-1.5 hover:bg-secondary rounded pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
+            title="顺时针旋转 (R)"
+            aria-label="顺时针旋转"
+          >
             <RotateCw className="w-4 h-4" aria-hidden="true" />
           </button>
-          <div className="w-px h-5 bg-secondary mx-1"></div>
-          {/* 幻灯片控制：单图时禁用 */}
-          <button onClick={() => {}} disabled className="p-1.5 rounded opacity-40 cursor-not-allowed" title="上一张（仅多图）">
-            <SkipBack className="w-4 h-4" aria-hidden="true" />
-          </button>
-          <button
-            onClick={() => setIsPlaying(p => !p)}
-            disabled
-            className="p-1.5 rounded opacity-40 cursor-not-allowed"
-            title="播放幻灯片（仅多图）"
-          >
-            {isPlaying ? <Pause className="w-4 h-4" aria-hidden="true" /> : <Play className="w-4 h-4" aria-hidden="true" />}
-          </button>
-          <button onClick={() => {}} disabled className="p-1.5 rounded opacity-40 cursor-not-allowed" title="下一张（仅多图）">
-            <SkipForward className="w-4 h-4" aria-hidden="true" />
-          </button>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2">
           <button
             onClick={() => setShowInfo(s => !s)}
-            className={`p-1.5 rounded ${showInfo ? 'bg-primary text-primary-foreground' : 'hover:bg-secondary'}`}
+            className={`inline-flex items-center justify-center p-1.5 rounded pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] ${showInfo ? 'bg-primary text-primary-foreground' : 'hover:bg-secondary'}`}
             title="图像信息 (I)"
+            aria-label="图像信息"
           >
             <Info className="w-4 h-4" aria-hidden="true" />
           </button>
-          <span className="text-xs text-muted-foreground">
+          <span className="hidden text-xs text-muted-foreground sm:inline">
             {displayedWidth} × {displayedHeight}px
             {naturalSize.width ? ` (原 ${naturalSize.width} × ${naturalSize.height})` : ''}
           </span>
@@ -401,10 +415,15 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
 
       </div>
 
-      {/* 底部信息栏 */}
-      <div className="px-4 py-2 bg-card border-t border-border flex items-center justify-between text-xs text-muted-foreground">
-        <span>{fileName}</span>
-        <span>拖拽移动 · 滚轮缩放 · 双指缩放 · 双击缩放 · R 旋转 · F 适应 · 0 原始大小 · I 信息</span>
+      {/* 底部信息栏：触屏只展示触屏手势，鼠标/键盘快捷键留给指针设备 */}
+      <div className="px-3 sm:px-4 py-2 bg-card border-t border-border flex items-center gap-3 text-xs text-muted-foreground">
+        <span className="min-w-0 truncate">{fileName}</span>
+        <span className="ml-auto text-right pointer-coarse:hidden">
+          拖拽移动 · 滚轮缩放 · 双指缩放 · 双击缩放 · R 旋转 · F 适应 · 0 原始大小 · I 信息
+        </span>
+        <span className="ml-auto shrink-0 text-right hidden pointer-coarse:inline">
+          双指缩放 · 双击缩放 · 拖拽移动
+        </span>
       </div>
     </div>
   );
