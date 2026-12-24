@@ -23,6 +23,9 @@ export * from './security-log-ui';
 // 跨端消息状态展示词汇
 export * from './message-status-ui';
 
+// 跨端连接状态解释词汇（区分进程、Relay 连接、主机在线与自动重连）
+export * from './connection-status-ui';
+
 // 跨平台系统字体栈（零网络依赖）
 export * from './ui-fonts';
 export * from './hash';

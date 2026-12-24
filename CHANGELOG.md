@@ -10,6 +10,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **跨端连接状态共享词汇**：`packages/shared/src/connection-status-ui.ts` 新增
+  `describeHostRelayState`（区分桌面 Host 已连接、连接中、自动重连中、身份恢复中、
+  连接异常与未连接）与 `deriveWebConnectionView`（区分 Web 端无会话、连接中、
+  断线自动重连、连接出错、WS 在线但 Host 离线、正常在线），供两端界面一致解释状态。
+
 - **Web 移动端触控适配**：补齐触屏设备上的交互细节。全局移除点击时的半透明高亮
   方块，交互控件加 `touch-action: manipulation` 去掉点击的 300ms 延迟（双指缩放
   保留），下拉刷新改为 `overscroll-behavior-y: contain`，避免整页重载带走进行中
