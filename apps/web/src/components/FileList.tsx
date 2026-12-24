@@ -802,7 +802,7 @@ function RowContextMenu({
       style={{ position: 'fixed', left: `${x}px`, top: `${y}px`, zIndex: 60 }}
       onKeyDown={handleKeyDown}
       onClick={(event) => event.stopPropagation()}
-      className="w-52 overflow-hidden rounded-lg border border-border bg-popover py-1 shadow-lg"
+      className="w-52 overflow-hidden rounded-lg border border-border bg-surface-overlay text-popover-foreground py-1 shadow-lg"
     >
       <button type="button" role="menuitem" onClick={onOpen} className={itemClass}>
         {isDir ? <FolderOpen className="h-4 w-4 text-muted-foreground" aria-hidden="true" /> : <FileText className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}

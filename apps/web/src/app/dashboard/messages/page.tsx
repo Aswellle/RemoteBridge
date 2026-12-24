@@ -348,7 +348,7 @@ export default function MessagesPage() {
             onClick={() => void handlePickFiles()}
             title="发送文件"
             aria-label="发送文件"
-            className="shrink-0 flex items-center justify-center w-12 h-12 bg-card border border-border rounded-lg text-muted-foreground hover:text-primary hover:border-primary/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+            className="shrink-0 flex items-center justify-center w-12 h-12 bg-card border border-border rounded-lg text-muted-foreground hover:text-accent-text hover:border-accent-border/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring transition-colors"
           >
             <Paperclip className="w-5 h-5" aria-hidden="true" />
           </button>

@@ -94,6 +94,16 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **Web 无障碍名称包含可见文本与语义地标**：全局传输入口（侧栏与移动端顶部胶囊）
+  此前 `aria-label` 为「打开传输中心」而可见文字为「传输中心 空闲」，触发 axe
+  `label-content-name-mismatch`（语音控制用户按可见文字找不到按钮），现改为包含全部
+  可见文本的可访问名称。`Breadcrumb` 补 `aria-label="面包屑导航"`、装饰性图标与分隔符
+  `aria-hidden="true"`、当前项 `aria-current="location"`，上级按钮显式 `type="button"`。
+  `Dialog` 的 `DialogProps` 改为联合类型，从 TypeScript 编译期强制 `labelledBy` 或
+  `ariaLabel` 至少传其一。文件右键/更多菜单容器改用已定义的 `bg-surface-overlay`
+  令牌（原 `bg-popover` 未在 Tailwind `@theme` 注册、不生成背景类）。设置页中文分组标题
+  去掉英文排版习惯的无意义 `uppercase tracking-wide` 字距。
+
 - **Web 文字对比度与图标按钮悬停色修正**：此前多处把填充用途的 `primary`（深色主题
   在 card 上仅 3.38:1、叠 `bg-primary/10` 更低）或 `destructive` 直接当文字色用，导致
   「N 进行中」徽标、恢复上传按钮、附件/行内操作图标悬停色、上传冲突与错误提示在深色

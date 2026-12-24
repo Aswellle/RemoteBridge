@@ -363,7 +363,7 @@ export default function FilesPage() {
               aria-hidden="true"
             >
               <div className="flex flex-col items-center gap-1.5 rounded-xl border-2 border-dashed border-primary/60 bg-card px-8 py-10 text-center">
-                <UploadCloud className="h-8 w-8 text-primary" aria-hidden="true" />
+                <UploadCloud className="h-8 w-8 text-accent-text" aria-hidden="true" />
                 <p className="text-sm font-medium text-foreground">松开即可上传</p>
                 <p className="text-xs text-muted-foreground">文件将发送到主机配置的上传目录</p>
               </div>
@@ -579,10 +579,10 @@ function MobileTransferSummary({
       aria-controls="mobile-transfer-sheet"
       className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-foreground transition-colors hover:bg-secondary/60 pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <HardDrive className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+      <HardDrive className="h-4 w-4 shrink-0 text-accent-text" aria-hidden="true" />
       <span className="shrink-0 font-medium">传输中心</span>
       {activeRows.length > 0 ? (
-        <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
+        <span className="shrink-0 rounded-full bg-accent-surface/10 px-2 py-0.5 text-xs text-accent-text">
           {activeRows.length} 进行中
         </span>
       ) : (

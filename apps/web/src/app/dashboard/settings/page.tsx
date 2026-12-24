@@ -174,7 +174,7 @@ export default function SettingsPage() {
       <div className="space-y-6">
         {/* Client Label */}
         <section className="bg-card rounded-lg p-5 border border-border">
-          <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide mb-3 flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-foreground mb-3 flex items-center gap-2">
             <Monitor className="w-4 h-4" aria-hidden="true" />
             客户端信息
           </h2>
@@ -201,7 +201,7 @@ export default function SettingsPage() {
 
         {/* Connection Info */}
         <section className="bg-card rounded-lg p-5 border border-border">
-          <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide mb-3 flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-foreground mb-3 flex items-center gap-2">
             <Info className="w-4 h-4" aria-hidden="true" />
             连接信息
           </h2>
@@ -251,7 +251,7 @@ export default function SettingsPage() {
         {/* Ops overview */}
         <section className="bg-card rounded-lg p-5 border border-border">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
               <Activity className="w-4 h-4" aria-hidden="true" />
               服务状态
             </h2>
@@ -304,7 +304,7 @@ export default function SettingsPage() {
         {/* 下载暂存 */}
         <section className="bg-card rounded-lg p-5 border border-border">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
               <HardDrive className="w-4 h-4" aria-hidden="true" />
               下载暂存
             </h2>
@@ -354,7 +354,7 @@ export default function SettingsPage() {
 
         {/* Theme */}
         <section className="bg-card rounded-lg p-5 border border-border">
-          <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide mb-3 flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-foreground mb-3 flex items-center gap-2">
             <Palette className="w-4 h-4" aria-hidden="true" />
             外观
           </h2>
@@ -382,14 +382,14 @@ export default function SettingsPage() {
         {/* Disconnect */}
         {connectionStatus === 'connected' && (
           <section className="bg-card rounded-lg p-5 border border-destructive/40">
-            <h2 className="text-sm font-semibold text-destructive uppercase tracking-wide mb-3 flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-danger-text mb-3 flex items-center gap-2">
               <Unlink className="w-4 h-4" aria-hidden="true" />
               连接操作
             </h2>
             <button
               ref={disconnectTriggerRef}
               onClick={() => setConfirmDisconnect(true)}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm font-medium rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-[44px]"
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/15 hover:bg-destructive/25 text-danger-text text-sm font-medium rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-[44px]"
             >
               <Unlink className="w-4 h-4" aria-hidden="true" />
               断开连接
