@@ -149,7 +149,7 @@ export default function PdfViewer({ url, fileName, verified }: PdfViewerProps) {
             <a
               href={url}
               download={fileName}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors pointer-coarse:min-h-[44px]"
             >
               <Download className="w-4 h-4" aria-hidden="true" />
               下载文件
@@ -158,7 +158,7 @@ export default function PdfViewer({ url, fileName, verified }: PdfViewerProps) {
               href={url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors pointer-coarse:min-h-[44px]"
             >
               <ExternalLink className="w-4 h-4" aria-hidden="true" />
               在新标签页打开

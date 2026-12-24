@@ -258,7 +258,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                   <p className="text-sm text-muted-foreground mb-4">出于安全原因，HTML/SVG 等活跃内容文件不支持预览</p>
                   <button
                     onClick={handleDownload}
-                    className="px-6 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg transition-colors"
+                    className="px-6 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg transition-colors pointer-coarse:min-h-[44px]"
                   >
                     下载文件
                   </button>
@@ -295,7 +295,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                   <p role="alert" className="text-lg">视频加载失败：{videoError}</p>
                   <button
                     onClick={handleDownload}
-                    className="mt-4 px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors"
+                    className="mt-4 px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors pointer-coarse:min-h-[44px]"
                   >
                     直接下载文件
                   </button>
@@ -317,7 +317,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                   <p role="alert" className="text-lg">{error}</p>
                   <button
                     onClick={handleDownload}
-                    className="mt-4 px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors"
+                    className="mt-4 px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors pointer-coarse:min-h-[44px]"
                   >
                     直接下载文件
                   </button>
@@ -340,13 +340,13 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                       <div className="flex items-center justify-center gap-3">
                         <button
                           onClick={handleOpenNewTab}
-                          className="px-6 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg transition-colors"
+                          className="px-6 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg transition-colors pointer-coarse:min-h-[44px]"
                         >
                           在新标签页打开
                         </button>
                         <button
                           onClick={handleDownload}
-                          className="px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors"
+                          className="px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors pointer-coarse:min-h-[44px]"
                         >
                           下载文件
                         </button>
