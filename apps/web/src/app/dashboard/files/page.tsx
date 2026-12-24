@@ -1,23 +1,42 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback, useMemo, type RefObject } from 'react';
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useMemo,
+  type ChangeEvent,
+  type DragEvent as ReactDragEvent,
+  type RefObject,
+} from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FolderOpen, Loader2, HardDrive, ChevronUp } from 'lucide-react';
+import { FolderOpen, Loader2, HardDrive, ChevronUp, UploadCloud } from 'lucide-react';
 import { toast } from 'sonner';
 import FilePreview from '@/components/previews/FilePreview';
 import TransferCenter from '@/components/TransferCenter';
 import FileList from '@/components/FileList';
 import FileShortcuts from '@/components/FileShortcuts';
 import Breadcrumb from '@/components/Breadcrumb';
+import UploadDialog from '@/components/UploadDialog';
 import NotConnected from '@/components/ui/NotConnected';
 import { useDialogA11y } from '@/components/ui/Dialog';
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { buildTransferRows, isActiveTransfer } from '@/lib/transfer-view';
+import type { UploadPlan } from '@/lib/upload-plan';
+import { filesFromDataTransfer } from '@/lib/upload/dropped-files';
+import { pickUploadFiles } from '@/lib/upload/pick-files';
+import { logger } from '@/lib/logger';
 import { FileEntry } from '@remotebridge/shared';
 
+/** 拖拽/投放事件只处理携带文件的拖拽，拖动选中的文本不应触发上传 */
+function carriesFiles(dataTransfer: DataTransfer | null): boolean {
+  return dataTransfer !== null && Array.from(dataTransfer.types).includes('Files');
+}
+
 export default function FilesPage() {
-  const { connectionStatus, sessionId, hostId, currentPath, dirEntries, isLoadingDir, listDir, listAllowed, requestDownload } = useAppStore(
+  const { connectionStatus, sessionId, hostId, currentPath, dirEntries, isLoadingDir, listDir, listAllowed, requestDownload, sendFile } = useAppStore(
     useShallow((s) => ({
       connectionStatus: s.connectionStatus,
       sessionId: s.sessionId,
@@ -28,6 +47,7 @@ export default function FilesPage() {
       listDir: s.listDir,
       listAllowed: s.listAllowed,
       requestDownload: s.requestDownload,
+      sendFile: s.sendFile,
     })),
   );
   const { connect } = useWebSocket();
@@ -36,6 +56,12 @@ export default function FilesPage() {
     name: string;
     extension: string;
   } | null>(null);
+
+  // 上传：拖拽投放与按钮选择都先进入确认框，由用户确认保存位置与同名策略
+  const [pendingFiles, setPendingFiles] = useState<File[] | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const dragDepthRef = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // 移动端传输面板：桌面端固定侧栏保持不变，小屏改为底部摘要条 + 可展开面板
   const [transferOpen, setTransferOpen] = useState(false);
@@ -107,6 +133,97 @@ export default function FilesPage() {
     requestDownload(entry.path);
   };
 
+  // 选中文件后先进入确认框：拖拽投放与按钮选择共用同一条流程
+  const queueUpload = useCallback((files: File[]) => {
+    if (files.length === 0) return;
+    setPendingFiles(files);
+  }, []);
+
+  const handlePickFiles = async () => {
+    const result = await pickUploadFiles();
+    if (result.status === 'picked') {
+      queueUpload(result.files);
+      return;
+    }
+    // 用户取消时不退回 input，否则取消后会立刻弹出第二个选择器
+    if (result.status === 'unsupported') fileInputRef.current?.click();
+  };
+
+  const handleFileSelect = (event: ChangeEvent<HTMLInputElement>) => {
+    // 必须先复制 files：置空 input.value 会同步清空 FileList
+    const selected = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    queueUpload(selected);
+  };
+
+  const handleUploadConfirm = async (plan: UploadPlan) => {
+    setPendingFiles(null);
+    if (plan.skipped.length > 0) {
+      toast.info('已跳过同名文件', {
+        description: `${plan.skipped.length} 个文件在目标目录中已存在`,
+      });
+    }
+    for (const file of plan.files) {
+      try {
+        await sendFile(file, {
+          targetCategory: plan.targetCategory,
+          conflictPolicy: plan.conflictPolicy,
+        });
+      } catch (err) {
+        logger.error('上传文件失败:', err);
+      }
+    }
+  };
+
+  // 计数而不是布尔值：在子元素之间移动时 dragenter/dragleave 成对触发，
+  // 只用布尔值会闪屏；离开整个区域时计数归零才收起投放提示
+  const handleDragEnter = (event: ReactDragEvent<HTMLElement>) => {
+    if (!carriesFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDragActive(true);
+  };
+  const handleDragOver = (event: ReactDragEvent<HTMLElement>) => {
+    if (!carriesFiles(event.dataTransfer)) return;
+    // 必须阻止默认行为，否则浏览器会拒绝 drop 并直接打开文件
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+  // dragleave 的 dataTransfer.types 在部分浏览器里已经清空，不能再用 carriesFiles 过滤，
+  // 否则计数减不下来，投放提示会一直停在屏幕上
+  const handleDragLeave = () => {
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragActive(false);
+  };
+  const handleDrop = (event: ReactDragEvent<HTMLElement>) => {
+    if (!carriesFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDragActive(false);
+    queueUpload(filesFromDataTransfer(event.dataTransfer));
+  };
+
+  // 拖到文件浏览区之外时阻止浏览器默认行为：否则松手会让浏览器直接打开该文件，
+  // 当前页面连同进行中的传输状态一起被替换掉
+  useEffect(() => {
+    const preventFileDrop = (event: DragEvent) => {
+      if (event.dataTransfer && Array.from(event.dataTransfer.types).includes('Files')) {
+        event.preventDefault();
+        // 在文件浏览区之外松手：没有进入 drop 处理，必须在这里把投放状态收掉
+        if (event.type === 'drop') {
+          dragDepthRef.current = 0;
+          setDragActive(false);
+        }
+      }
+    };
+    window.addEventListener('dragover', preventFileDrop);
+    window.addEventListener('drop', preventFileDrop);
+    return () => {
+      window.removeEventListener('dragover', preventFileDrop);
+      window.removeEventListener('drop', preventFileDrop);
+    };
+  }, []);
+
   // 面包屑导航（__ALLOWED_ROOT__ 表示回到共享目录列表）
   const handleBreadcrumbClick = (path: string) => {
     if (path === '__ALLOWED_ROOT__') {
@@ -131,20 +248,57 @@ export default function FilesPage() {
     <>
       {/* 桌面端（xl+）：固定双栏，左右各自在自己的区域内滚动，互不带动整页滚动 */}
       <div className="flex flex-col xl:h-full xl:min-h-0 xl:flex-row">
-        {/* 左侧: 文件浏览（自身的滚动区） */}
+        {/* 左侧: 文件浏览（自身的滚动区）；投放只作用于这一区域，不影响右侧传输中心 */}
         <section
           aria-label="文件浏览"
-          className="min-w-0 px-4 pb-24 pt-6 sm:px-6 sm:pt-8 xl:h-full xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain xl:px-8 xl:pb-8 xl:pt-6"
+          className="relative min-w-0 px-4 pb-24 pt-6 sm:px-6 sm:pt-8 xl:h-full xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain xl:px-8 xl:pb-8 xl:pt-6"
           inert={transferOpen}
+          onDragEnter={handleDragEnter}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
         >
           {/* 标题仅供读屏与标题层级，不再占用首屏一行空间 */}
           <h1 className="sr-only text-2xl font-semibold">文件浏览</h1>
 
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={handleFileSelect}
+            aria-label="选择要上传的文件"
+          />
+
+          {/* 拖拽投放提示：覆盖文件浏览区，不拦截指针事件，因此不会打断 dragenter 计数 */}
+          {dragActive && (
+            <div
+              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-background/80 backdrop-blur-sm"
+              aria-hidden="true"
+            >
+              <div className="flex flex-col items-center gap-1.5 rounded-xl border-2 border-dashed border-primary/60 bg-card px-8 py-10 text-center">
+                <UploadCloud className="h-8 w-8 text-primary" aria-hidden="true" />
+                <p className="text-sm font-medium text-foreground">松开即可上传</p>
+                <p className="text-xs text-muted-foreground">文件将发送到主机配置的上传目录</p>
+              </div>
+            </div>
+          )}
+
           {/* 收藏与最近访问 */}
           <FileShortcuts hostId={hostId} currentPath={currentPath} onNavigate={handleDirClick} />
 
-          {/* 面包屑 */}
-          <Breadcrumb items={breadcrumbs} onNavigate={handleBreadcrumbClick} />
+          {/* 面包屑与上传入口：拖拽之外保留键盘与触屏可达的入口 */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Breadcrumb items={breadcrumbs} onNavigate={handleBreadcrumbClick} />
+            <button
+              type="button"
+              onClick={handlePickFiles}
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-border px-3 text-sm text-foreground transition-colors hover:bg-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <UploadCloud className="h-4 w-4" aria-hidden="true" />
+              上传文件
+            </button>
+          </div>
 
           {/* 文件列表：用扁平边框建立边界，不再使用悬浮阴影卡片 */}
           <div className="mt-4 overflow-hidden rounded-lg border border-border bg-card">
@@ -207,6 +361,15 @@ export default function FilesPage() {
           <TransferCenter onClose={closeTransferSheet} />
         </div>
       </div>
+
+      {/* 上传确认：选择保存位置与同名策略后再开始发送 */}
+      {pendingFiles && (
+        <UploadDialog
+          files={pendingFiles}
+          onCancel={() => setPendingFiles(null)}
+          onConfirm={handleUploadConfirm}
+        />
+      )}
 
       {/* 预览弹窗 */}
       {previewFile && (

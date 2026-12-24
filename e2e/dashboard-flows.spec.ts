@@ -1052,3 +1052,144 @@ test.describe('transfer — 非文件页的全局入口', () => {
     await expect(page.getByRole('heading', { name: '传输中心' })).toBeVisible();
   });
 });
+
+test.describe('files — 拖拽与按钮上传', () => {
+  const ROOT_ENTRIES = [
+    {
+      name: 'docs',
+      path: 'D:\\Shared\\docs',
+      type: 'dir',
+      size: 0,
+      modifiedAt: 1_700_000_000,
+      extension: '',
+      isPreviewable: false,
+      permission: 'readonly',
+    },
+    {
+      name: 'readme.md',
+      path: 'D:\\Shared\\readme.md',
+      type: 'file',
+      size: 128,
+      modifiedAt: 1_700_000_100,
+      extension: 'md',
+      isPreviewable: true,
+      permission: 'download',
+    },
+  ];
+
+  async function openFilesRoot(page: Page) {
+    await seedSession(page);
+    await mockRest(page);
+    const ws = await mockWs(page);
+    await openConnected(page, '/dashboard/files');
+    const frame = await waitForFrame(ws.sent, 'CMD_LIST_ALLOWED');
+    const socket = await ws.route;
+    await socket.send(
+      JSON.stringify({
+        id: 'dir-list-1',
+        type: 'RESP_DIR_LIST',
+        payload: { requestId: frame.payload?.requestId, path: null, entries: ROOT_ENTRIES, parentPath: null },
+        timestamp: Date.now(),
+      }),
+    );
+    await expect(page.getByText('readme.md', { exact: true })).toBeVisible({ timeout: 10_000 });
+    return { ws, socket };
+  }
+
+  test('拖入文件显示投放提示并进入上传确认框，取消不产生上传请求', async ({ page }) => {
+    const { ws, socket } = await openFilesRoot(page);
+
+    // 拖入文件：文件浏览区覆盖「松开即可上传」提示
+    await page.evaluate(() => {
+      const section = document.querySelector('section[aria-label="文件浏览"]') as HTMLElement;
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['hello'], 'dropped.txt', { type: 'text/plain' }));
+      section.dispatchEvent(
+        new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer }),
+      );
+    });
+    await expect(page.getByText('松开即可上传')).toBeVisible();
+
+    await page.evaluate(() => {
+      const section = document.querySelector('section[aria-label="文件浏览"]') as HTMLElement;
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['hello'], 'dropped.txt', { type: 'text/plain' }));
+      section.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+    });
+
+    // 与附件入口同一套确认流程：先选保存位置与同名策略，再开始发送
+    const dialog = page.getByRole('dialog', { name: '发送文件' });
+    await expect(dialog).toBeVisible({ timeout: 10_000 });
+    await expect(dialog.getByText('dropped.txt', { exact: true })).toBeVisible();
+    await expect(page.getByText('松开即可上传')).toBeHidden();
+
+    // 开发态 StrictMode 会重复发起协商，按 requestId 去重逐个回应
+    const answered = new Set<string>();
+    await expect
+      .poll(
+        async () => {
+          for (const frame of ws.sent) {
+            const requestId = frame.payload?.requestId;
+            if (typeof requestId !== 'string' || answered.has(`${frame.type}:${requestId}`)) continue;
+            answered.add(`${frame.type}:${requestId}`);
+            if (frame.type === 'CMD_LIST_UPLOAD_TARGETS') {
+              await socket.send(
+                JSON.stringify({
+                  id: `upload-targets-${answered.size}`,
+                  type: 'RESP_UPLOAD_TARGETS',
+                  payload: {
+                    requestId,
+                    targets: [{ category: 'documents', path: 'D:\\Uploads\\documents' }],
+                  },
+                  timestamp: Date.now(),
+                }),
+              );
+            } else if (frame.type === 'CMD_UPLOAD_PRECHECK') {
+              await socket.send(
+                JSON.stringify({
+                  id: `upload-precheck-${answered.size}`,
+                  type: 'RESP_UPLOAD_PRECHECK',
+                  payload: { requestId, fileName: 'dropped.txt', exists: false },
+                  timestamp: Date.now(),
+                }),
+              );
+            }
+          }
+          return dialog.getByText('无冲突', { exact: true }).isVisible();
+        },
+        { timeout: 10_000 },
+      )
+      .toBe(true);
+
+    // Escape 关闭确认框，且不产生任何上传帧
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    expect(ws.sent.some((f) => f.type === 'UPLOAD_START')).toBe(false);
+  });
+
+  test('拖拽之外仍可通过上传按钮选择文件，关闭后焦点回到按钮', async ({ page }) => {
+    // 强制走隐藏 input 路径：File System Access 选择器无法由 Playwright 驱动
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'showOpenFilePicker', { configurable: true, value: undefined });
+    });
+    const { ws } = await openFilesRoot(page);
+
+    const button = page.getByRole('button', { name: '上传文件', exact: true });
+    await expect(button).toBeVisible();
+    await expect(button).toBeEnabled();
+
+    const chooserPromise = page.waitForEvent('filechooser');
+    await button.click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles({ name: 'picked.txt', mimeType: 'text/plain', buffer: Buffer.from('picked') });
+
+    const dialog = page.getByRole('dialog', { name: '发送文件' });
+    await expect(dialog).toBeVisible({ timeout: 10_000 });
+    await expect(dialog.getByText('picked.txt', { exact: true })).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(button).toBeFocused();
+    expect(ws.sent.some((f) => f.type === 'UPLOAD_START')).toBe(false);
+  });
+});
