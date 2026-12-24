@@ -595,7 +595,8 @@ export class WebSocketManager {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-        toast.error('连接已断开', { description, id: 'session-terminated', duration: Infinity });
+        // 首页会通过 ?reason= 展示可关闭的页内说明横幅，这里不再叠加永不过期的 toast
+    toast.error('连接已断开', { description, id: 'session-terminated' });
     this.store.getState().disconnect();
     if (typeof window !== 'undefined') {
       window.location.href = `/?reason=${reason}`;

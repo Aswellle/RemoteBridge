@@ -1418,8 +1418,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     } catch (err: any) {
       logger.error('连接失败:', err);
-      set({ connectionStatus: 'error' });
-      showErrorToast('连接失败', err?.response?.data?.error?.message || err?.message || '请检查连接码是否正确');
+      // 失败后恢复为 disconnected（而非 error）：连接码错误属于输入问题而非网络断连，
+      // 首页据此在输入框旁内联展示中文原因（不弹重复 toast），用户改码后可立即重试。
+      set({ connectionStatus: 'disconnected' });
       throw err;
     }
   },

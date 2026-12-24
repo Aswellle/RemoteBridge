@@ -94,6 +94,19 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **Web 连接码错误内联反馈与会话失效横幅**：`store.connect` 失败此前只弹 toast 且把
+  `connectionStatus` 置为 `error`（不回显英文错误的承诺只靠 toast 文案拼接），首页
+  `handleSubmit` 空 catch 吞掉异常，输入框没有 `aria-invalid` 也不聚焦。现在失败恢复为
+  `disconnected` 以便立即重试、不弹重复 toast，由首页调用 `describeConnectError`
+  （`lib/connect-error.ts`）映射为中文原因并写入 `#pin-error`（使用 `text-danger-text`
+  保证对比度）：区分无效/已过期（`INVALID_PIN`）、已被使用（`PIN_ALREADY_USED` / 409）、
+  格式错误、活跃会话数超限（`SESSION_LIMIT_EXCEEDED`）、尝试过于频繁（429）、服务暂不可用
+  （5xx）与网络不可达（`Network Error` 不再泄漏给用户）；出错后焦点回到输入框并全选旧码
+  方便直接重输。`#pin-hint` 补充「连接码一次性使用，过期或被使用后需重新生成」。`?reason=revoked`
+  与 `?reason=expired` 改为页内 `role="alert"` 可关闭说明横幅（读 URL 参数经
+  `useSyncExternalStore`，关闭或提交时清理地址栏 query），去掉 WS `terminateSession` 与首页
+  重复的 `duration: Infinity` 永不过期 toast（默认无参数首屏不渲染横幅，保持视觉基线不变）。
+
 - **Web 连接状态分层展示与断线恢复不丢页面**：`NotConnected` 组件此前把所有非
   `connected` 状态一律渲染成「未连接到远程主机 / 前往连接」，而 `/` 检测到 `sessionId`
   又会立刻弹回 `/dashboard`，短暂断网或切换网络时用户被卡在「踢回首页 → 弹回仪表盘」
