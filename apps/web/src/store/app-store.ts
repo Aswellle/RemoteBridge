@@ -180,6 +180,12 @@ export interface AppState {
     fileSize?: number;
     mimeType?: string;
     uploadStatus?: 'uploading' | 'completed' | 'error' | 'skipped' | 'paused';
+    /**
+     * uploading 内部的阶段：hashing = 发送前计算 SHA-256（尚未开始传输），
+     * transferring = 已发出 UPLOAD_START / P2P 开始后按 Host 确认的进度推进。
+     * 传输中心据此区分「校验中」与「传输中」，避免长文件哈希期间一直显示 0%。
+     */
+    uploadPhase?: 'hashing' | 'transferring';
     uploadProgress?: number;
     /** Host 返回的失败/跳过原因，直接展示给用户 */
     uploadError?: string;
@@ -708,6 +714,7 @@ async function streamUploadP2p(
     : 0;
   useAppStore.getState().updateFileMessage(uploadId, {
     uploadStatus: 'uploading',
+    uploadPhase: 'transferring',
     uploadProgress: progress,
     uploadError: undefined,
   });
@@ -1001,6 +1008,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       fileSize: file.size,
       mimeType: file.type || 'application/octet-stream',
       uploadStatus: 'uploading',
+      uploadPhase: 'hashing',
       uploadProgress: 0,
     });
     setPendingUpload(uploadId, {
@@ -1057,6 +1065,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       deletePendingUpload(uploadId);
       return;
     }
+
+    // 哈希已完成，接下来才真正传输：切到传输阶段，UI 不再显示「校验中」
+    get().updateFileMessage(uploadId, { uploadPhase: 'transferring' });
 
     // V2: UPLOAD_START 元数据（Legacy WS 与 P2P 共用同一套校验/冲突/完整性语义）
     const uploadMeta: UploadStartPayload = {
@@ -1220,6 +1231,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             : 0;
           get().updateFileMessage(uploadId, {
             uploadStatus: 'uploading',
+            uploadPhase: 'transferring',
             uploadError: undefined,
             uploadProgress: progress,
             // 重连恢复一律走 Legacy WS；此前若为 P2P，记录回退原因

@@ -18,6 +18,7 @@ const { mockState } = vi.hoisted(() => {
       fileName?: string;
       fileSize?: number;
       uploadStatus?: 'uploading' | 'completed' | 'error' | 'skipped' | 'paused';
+      uploadPhase?: 'hashing' | 'transferring';
       uploadProgress?: number;
       uploadError?: string;
       savedPath?: string;

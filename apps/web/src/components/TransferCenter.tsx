@@ -9,6 +9,7 @@ import {
   X,
   Trash2,
   HardDrive,
+  Loader2,
   RotateCcw,
 } from 'lucide-react';
 import { WSMessageType, formatFileSize } from '@remotebridge/shared';
@@ -206,6 +207,22 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
   const isPaused = transfer.status === 'paused';
   // 下一步动作：只有存在重试入口时才提示，避免指向不存在的按钮
   const canRetry = isError && (transfer.kind === 'download' || hasRetryableUpload(transfer.id));
+  // 生命周期阶段：同一行内区分「等待主机响应 / 校验中 / 传输中 / 等待主机确认」。
+  // 上传在哈希阶段还没有可报的传输字节，不标出阶段会让长文件看起来卡在 0%。
+  const phaseText = isPaused
+    ? undefined
+    : transfer.kind === 'download'
+      ? transfer.status === 'pending'
+        ? '等待主机响应'
+        : undefined
+      : transfer.phase === 'hashing'
+        ? '校验中'
+        : transfer.phase === 'transferring'
+          ? transfer.progress >= 99
+            ? '等待主机确认'
+            : '传输中'
+          : undefined;
+  const phaseBusy = transfer.status === 'pending' || transfer.phase === 'hashing';
 
   return (
     <div className="px-4 py-3 hover:bg-secondary/30 transition-colors">
@@ -283,6 +300,17 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
               </div>
               <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
                 <span>
+                  {phaseText && (
+                    <span
+                      className="mr-2 inline-flex items-center gap-1 text-accent-text"
+                      data-transfer-phase={transfer.phase ?? transfer.status}
+                    >
+                      {phaseBusy && (
+                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                      )}
+                      {phaseText}
+                    </span>
+                  )}
                   <span className="tabular-nums">{formatFileSize(transfer.transferredBytes)} / {formatFileSize(transfer.fileSize)}</span>
                   {/* 续传起点是固定值（暂存里已有的字节），不会随进度增长 */}
                   {transfer.resumeFrom !== undefined && transfer.resumeFrom > 0 && (

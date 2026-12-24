@@ -375,6 +375,8 @@ interface MessageBubbleProps {
     fileName?: string;
     fileSize?: number;
     uploadStatus?: 'uploading' | 'completed' | 'error' | 'skipped' | 'paused';
+    /** uploading 内部的阶段：hashing = 校验中，transferring = 已开始传输 */
+    uploadPhase?: 'hashing' | 'transferring';
     uploadProgress?: number;
     uploadError?: string;
     savedPath?: string;
@@ -400,7 +402,7 @@ function MessageBubble({ message }: MessageBubbleProps) {
   }
 
   if (message.type === 'file') {
-    const { fileName, fileSize, uploadStatus, uploadProgress, uploadError, savedPath } = message;
+    const { fileName, fileSize, uploadStatus, uploadPhase, uploadProgress, uploadError, savedPath } = message;
     return (
       <div className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
         <div
@@ -421,12 +423,18 @@ function MessageBubble({ message }: MessageBubbleProps) {
                 <div className="mt-2">
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1">
                     <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                    发送中 {uploadProgress ?? 0}%
+                    {uploadPhase === 'hashing'
+                      ? '校验文件中…'
+                      : (uploadProgress ?? 0) >= 99
+                        ? `等待主机确认 ${uploadProgress ?? 0}%`
+                        : `发送中 ${uploadProgress ?? 0}%`}
                   </div>
                   <div className="h-1 bg-secondary rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-primary rounded-full transition-[width]"
-                      style={{ width: `${uploadProgress ?? 0}%` }}
+                      className={`h-full rounded-full transition-[width] ${
+                        uploadPhase === 'hashing' ? 'bg-primary/50 animate-pulse' : 'bg-primary'
+                      }`}
+                      style={{ width: `${uploadPhase === 'hashing' ? 100 : uploadProgress ?? 0}%` }}
                     />
                   </div>
                 </div>

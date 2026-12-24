@@ -231,6 +231,46 @@ describe('TransferCenter', () => {
     expect(scrollArea!.textContent).toContain('done.zip');
   });
 
+  it('按上传阶段显示校验中 / 传输中 / 等待主机确认', async () => {
+    mocks.state.activeDownloads = [
+      download({ id: 'd-pending', fileName: 'wait.bin', status: 'pending', progress: 0, startedAt: 400 }),
+    ];
+    mocks.state.messages = [
+      fileMessage({
+        id: 'm-hash', uploadId: 'u-hash', fileName: 'hash.zip', content: 'hash.zip',
+        uploadStatus: 'uploading', uploadPhase: 'hashing', uploadProgress: 0, timestamp: 300,
+      }),
+      fileMessage({
+        id: 'm-move', uploadId: 'u-move', fileName: 'move.zip', content: 'move.zip',
+        uploadStatus: 'uploading', uploadPhase: 'transferring', uploadProgress: 40, timestamp: 200,
+      }),
+      fileMessage({
+        id: 'm-ack', uploadId: 'u-ack', fileName: 'ack.zip', content: 'ack.zip',
+        uploadStatus: 'uploading', uploadPhase: 'transferring', uploadProgress: 99, timestamp: 100,
+      }),
+    ];
+    await renderCenter();
+
+    const phases = Array.from(document.querySelectorAll('[data-transfer-phase]'));
+    // 阶段标签在进度区里，与文件名不在同一个子树上：先用文件名的 title 找到
+    // 整行，再回到行内取阶段文案
+    const textOf = (name: string) => {
+      const nameEl = document.querySelector(`span[title="${name}"]`);
+      const row = nameEl?.closest('div.px-4');
+      return row?.querySelector('[data-transfer-phase]')?.textContent ?? undefined;
+    };
+
+    // 下载授权等待期不再是没有任何说明的空进度条
+    expect(textOf('wait.bin')).toContain('等待主机响应');
+    // 发送前的 SHA-256 校验与真实传输区分开，长文件不会看起来卡在 0%
+    expect(textOf('hash.zip')).toContain('校验中');
+    expect(textOf('move.zip')).toContain('传输中');
+    // 已发完但 Host 还没回 ACK 的最后区间
+    expect(textOf('ack.zip')).toContain('等待主机确认');
+    // 只有真正在等外部响应的阶段才转圈，传输中的行不额外显示 spinner
+    expect(phases.filter((el) => el.querySelector('.animate-spin'))).toHaveLength(2);
+  });
+
   it('使用语义令牌、提供完整文件名提示并以 h2 作为区域标题', async () => {
     mocks.state.activeDownloads = [
       download({

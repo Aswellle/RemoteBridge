@@ -29,6 +29,8 @@ export interface TransferRow {
   resumed?: boolean;
   /** 本次续传的起始字节 */
   resumeFrom?: number;
+  /** 上传生命周期阶段：hashing = 发送前完整性校验，transferring = 已开始传输 */
+  phase?: 'hashing' | 'transferring';
   startedAt: number;
 }
 
@@ -98,6 +100,7 @@ export function buildTransferRows(
         transferredBytes: fileSize > 0 ? Math.round((progress / 100) * fileSize) : 0,
         status,
         progress,
+        phase: message.uploadPhase,
         // 上传进度是 Host 已确认写入的字节；Host 不提供速度，这里不虚构速度/剩余时间
         speed: 0,
         eta: 0,
