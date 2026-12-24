@@ -230,7 +230,7 @@ export default function SecurityPage() {
 
       {/* 错误提示（带重试入口） */}
       {error && (
-        <div role="alert" className="bg-destructive/10 border border-destructive/30 rounded-lg p-4 mb-6 text-danger-text flex flex-wrap items-center justify-between gap-3">
+        <div role="alert" className="bg-destructive/10 border border-destructive/50 rounded-lg p-4 mb-6 text-danger-text flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{error}</span>
