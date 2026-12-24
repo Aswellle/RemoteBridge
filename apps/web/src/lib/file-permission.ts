@@ -9,7 +9,7 @@ import type { FileEntry } from '@remotebridge/shared';
  * 子目录列表响应（`CMD_LIST_DIR`）的 `FileEntry.permission` 为 undefined，
  * 若不依据根白名单推算，只读目录的子目录会被误判为可下载。
  */
-export type SharedRootEntry = Pick<FileEntry, 'path' | 'type' | 'permission'>;
+export type SharedRootEntry = Pick<FileEntry, 'path' | 'type' | 'permission'> & { name?: string };
 
 function normalizeForMatch(p: string): { value: string; windows: boolean } {
   const raw = p.trim();

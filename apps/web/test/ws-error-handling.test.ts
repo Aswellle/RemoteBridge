@@ -62,6 +62,8 @@ beforeEach(() => {
     sessionId: 'session-1',
     connectionStatus: 'connected',
     currentPath: null,
+    requestedPath: null,
+    dirError: null,
     dirEntries: [],
     isLoadingDir: true,
   });

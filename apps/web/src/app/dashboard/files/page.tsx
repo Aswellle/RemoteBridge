@@ -11,7 +11,7 @@ import {
   type RefObject,
 } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FolderOpen, Loader2, HardDrive, ChevronUp, UploadCloud, Eye, Download } from 'lucide-react';
+import { FolderOpen, HardDrive, ChevronUp, UploadCloud, Eye, Download, ArrowUp, AlertCircle, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import FilePreview from '@/components/previews/FilePreview';
 import TransferCenter from '@/components/TransferCenter';
@@ -30,6 +30,7 @@ import { pickUploadFiles } from '@/lib/upload/pick-files';
 import { logger } from '@/lib/logger';
 import { FileEntry } from '@remotebridge/shared';
 import { canDownloadFile, resolveBrowsePermission } from '@/lib/file-permission';
+import { buildBreadcrumbs, resolveParentPath } from '@/lib/file-navigation';
 
 /** 拖拽/投放事件只处理携带文件的拖拽，拖动选中的文本不应触发上传 */
 function carriesFiles(dataTransfer: DataTransfer | null): boolean {
@@ -37,7 +38,7 @@ function carriesFiles(dataTransfer: DataTransfer | null): boolean {
 }
 
 export default function FilesPage() {
-  const { connectionStatus, sessionId, hostId, currentPath, dirEntries, sharedRoots, isLoadingDir, listDir, listAllowed, requestDownload, sendFile } = useAppStore(
+  const { connectionStatus, sessionId, hostId, currentPath, dirEntries, sharedRoots, isLoadingDir, dirError, listDir, listAllowed, requestDownload, sendFile } = useAppStore(
     useShallow((s) => ({
       connectionStatus: s.connectionStatus,
       sessionId: s.sessionId,
@@ -46,6 +47,7 @@ export default function FilesPage() {
       dirEntries: s.dirEntries,
       sharedRoots: s.sharedRoots,
       isLoadingDir: s.isLoadingDir,
+      dirError: s.dirError,
       listDir: s.listDir,
       listAllowed: s.listAllowed,
       requestDownload: s.requestDownload,
@@ -103,6 +105,34 @@ export default function FilesPage() {
       }
     }
   }, [connectionStatus, sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 空间导航：在已确认的目录间建立浏览器历史条目（state-only，不走 Next 路由，
+  // 不丢会话/传输状态）；浏览器返回键可在已访问目录间后退
+  const lastCommittedPathRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (connectionStatus !== 'connected' || !sessionId || isLoadingDir || dirError) return;
+    const committed = currentPath;
+    if (lastCommittedPathRef.current === committed) return;
+    if (lastCommittedPathRef.current === null) {
+      // 首次进入文件页：把当前路径写入当前历史条目的 state
+      window.history.replaceState({ ...window.history.state, rbDirPath: committed }, '', window.location.href);
+    } else {
+      window.history.pushState({ ...window.history.state, rbDirPath: committed }, '', window.location.href);
+    }
+    lastCommittedPathRef.current = committed;
+  }, [currentPath, connectionStatus, sessionId, isLoadingDir, dirError]);
+
+  useEffect(() => {
+    const onPopState = (event: PopStateEvent) => {
+      const target = (event.state as { rbDirPath?: string | null } | null)?.rbDirPath;
+      if (target === undefined) return;
+      lastCommittedPathRef.current = target;
+      if (target === null) listAllowed();
+      else listDir(target);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [listAllowed, listDir]);
 
   // 点击目录
   const handleDirClick = (path: string) => {
@@ -245,12 +275,44 @@ export default function FilesPage() {
     }
   };
 
-  // 构建面包屑路径：第一级始终是“共享目录”入口，
-  // 因为盘符根（C:\ 等）通常不在白名单内，点击必然被拒绝
-  const breadcrumbs = [
-    { name: '共享目录', path: '__ALLOWED_ROOT__' },
-    ...buildBreadcrumbs(currentPath),
-  ];
+  // 构建面包屑路径：第一级是「共享目录」入口，其后只包含当前路径所属的白名单根内部层级，
+  // 不生成盘符根（D:\）或系统根（/），因为它们通常不在白名单内，点击必然被拒绝
+  const breadcrumbs = currentPath
+    ? [
+        { name: '共享目录', path: '__ALLOWED_ROOT__' },
+        ...buildBreadcrumbs(currentPath, sharedRoots),
+      ]
+    : [{ name: '共享目录', path: '__ALLOWED_ROOT__' }];
+
+  // 返回上级：已在白名单根时回到共享目录总列表；根本身没有更上级可去时禁用
+  const parentPath = resolveParentPath(currentPath, sharedRoots);
+  const canGoUp = Boolean(currentPath);
+  const goUp = useCallback(() => {
+    const up = resolveParentPath(useAppStore.getState().currentPath, useAppStore.getState().sharedRoots);
+    if (up !== null) listDir(up);
+    else listAllowed();
+  }, [listDir, listAllowed]);
+
+  // 键盘导航：Backspace 或 Alt+ArrowUp 返回上级（输入框/弹窗内不拦截）
+  useEffect(() => {
+    if (connectionStatus !== 'connected' || !currentPath) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.closest('input, textarea, select, [contenteditable="true"]') || target.closest('[role="dialog"]'))) {
+        return;
+      }
+      if (event.altKey && event.key === 'ArrowUp') {
+        event.preventDefault();
+        goUp();
+      } else if (!event.altKey && event.key === 'Backspace') {
+        event.preventDefault();
+        goUp();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [connectionStatus, currentPath, goUp]);
 
   if (connectionStatus !== 'connected') {
     return <NotConnected icon={FolderOpen} description="连接后可浏览远程主机的共享目录和文件" />;
@@ -301,7 +363,20 @@ export default function FilesPage() {
 
           {/* 面包屑与上传入口：拖拽之外保留键盘与触屏可达的入口 */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Breadcrumb items={breadcrumbs} onNavigate={handleBreadcrumbClick} />
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <button
+                type="button"
+                onClick={goUp}
+                disabled={!canGoUp}
+                title="返回上级目录（Backspace）"
+                aria-label="返回上级目录"
+                className="inline-flex min-h-[32px] min-w-[32px] shrink-0 items-center justify-center gap-1 rounded-lg border border-border px-2 text-sm text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">上级</span>
+              </button>
+              <Breadcrumb items={breadcrumbs} onNavigate={handleBreadcrumbClick} />
+            </div>
             <button
               type="button"
               onClick={handlePickFiles}
@@ -339,10 +414,47 @@ export default function FilesPage() {
           )}
 
           <div className="mt-4 overflow-hidden rounded-lg border border-border bg-card">
-            {isLoadingDir ? (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="animate-spin h-8 w-8 text-primary mr-3" aria-hidden="true" />
-                <span role="status" className="text-muted-foreground">加载中…</span>
+            {dirError ? (
+              <div role="alert" className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+                <AlertCircle className="h-8 w-8 text-danger-text" aria-hidden="true" />
+                <p className="text-base font-medium text-foreground">无法打开该目录</p>
+                <p className="max-w-md text-sm text-muted-foreground">{dirError.message}</p>
+                {dirEntries.length > 0 && (
+                  <p className="text-xs text-muted-foreground">下方仍保留当前目录内容，可继续浏览或重试。</p>
+                )}
+                <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (useAppStore.getState().requestedPath) listDir(useAppStore.getState().requestedPath!);
+                      else listAllowed();
+                    }}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md bg-accent-solid px-4 text-sm font-medium text-primary-foreground transition-colors hover:brightness-110 pointer-coarse:min-h-[44px]"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    重试打开
+                  </button>
+                  {dirError.path !== currentPath && (
+                    <button
+                      type="button"
+                      onClick={() => (currentPath ? listDir(currentPath) : listAllowed())}
+                      className="inline-flex min-h-[36px] items-center rounded-md border border-border px-4 text-sm text-foreground transition-colors hover:bg-secondary pointer-coarse:min-h-[44px]"
+                    >
+                      返回当前目录
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : isLoadingDir ? (
+              <div role="status" className="py-3">
+                <span className="sr-only">正在加载目录…</span>
+                <FileList
+                  loading
+                  entries={[]}
+                  onDirClick={handleDirClick}
+                  onFileClick={handleFileClick}
+                  isRootView={!currentPath}
+                />
               </div>
             ) : (
               <FileList
@@ -468,38 +580,4 @@ function MobileTransferSummary({
       <ChevronUp className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     </button>
   );
-}
-
-// ===== 面包屑路径构建 =====
-function buildBreadcrumbs(currentPath: string | null): Array<{ name: string; path: string }> {
-  if (!currentPath) return [];
-
-  const parts: Array<{ name: string; path: string }> = [];
-  const isWindows = currentPath.includes('\\') || /^[A-Z]:/i.test(currentPath);
-
-  if (isWindows) {
-    const drive = currentPath.match(/^([A-Z]:)/i)?.[1] || 'C:';
-    parts.push({ name: drive, path: `${drive}\\` });
-  } else {
-    // 根级片段用可读名称：仅一个 "/" 的按钮目标太小，也说不清目的地
-    parts.push({ name: '根目录', path: '/' });
-  }
-
-  const segments = currentPath
-    .replace(/^[A-Z]:\\?/i, '')
-    .replace(/^\//, '')
-    .split(/[/\\]/)
-    .filter(Boolean);
-
-  let accumulated = isWindows ? parts[0].path : '/';
-
-  for (const segment of segments) {
-    accumulated = isWindows
-      ? `${accumulated}${accumulated.endsWith('\\') ? '' : '\\'}${segment}`
-      : `${accumulated}${accumulated === '/' ? '' : '/'}${segment}`;
-
-    parts.push({ name: segment, path: accumulated });
-  }
-
-  return parts;
 }

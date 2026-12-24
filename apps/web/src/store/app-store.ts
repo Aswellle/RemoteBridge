@@ -164,6 +164,10 @@ export interface AppState {
 
   // 文件系统
   currentPath: string | null;
+  /** 最近一次请求的目录路径（仅在 RESP_DIR_LIST 成功返回后才提交给 currentPath） */
+  requestedPath: string | null;
+  /** 目录列表最近一次失败原因；成功加载目录后清空 */
+  dirError: { path: string | null; message: string } | null;
   dirEntries: FileEntry[];
   allowedDirs: AllowedDirectory[];
   /** 主机共享白名单根列表（由 CMD_LIST_ALLOWED 响应的 FileEntry 同步；用于子目录权限推算与面包屑边界） */
@@ -238,6 +242,7 @@ export interface AppState {
   clearSession: () => void;
   setWsInstance: (ws: WebSocket | null) => void;
   setCurrentPath: (path: string | null) => void;
+  setDirError: (error: { path: string | null; message: string } | null) => void;
   setDirEntries: (entries: FileEntry[]) => void;
   setAllowedDirs: (dirs: AllowedDirectory[]) => void;
   setSharedRoots: (roots: FileEntry[]) => void;
@@ -738,6 +743,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   wsInstance: null,
   pendingUploadIds: [],
   currentPath: null,
+  requestedPath: null,
+  dirError: null,
   dirEntries: [],
   allowedDirs: [],
   sharedRoots: [],
@@ -779,6 +786,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // 设置当前路径
   setCurrentPath: (path) => set({ currentPath: path }),
+
+  setDirError: (error) => set({ dirError: error }),
 
   // 设置目录条目
   setDirEntries: (entries) => set({ dirEntries: entries }),
@@ -1439,6 +1448,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       allowedDirs: [],
       sharedRoots: [],
       currentPath: null,
+      requestedPath: null,
+      dirError: null,
       messages: [],
       unreadCount: 0,
       activeDownloads: [],
@@ -1449,10 +1460,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // 列出共享目录白名单（文件浏览入口 —— Client 不知道 Host 上哪些目录被共享）
   listAllowed: () => {
-    const { wsInstance, sessionId } = get();
-    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return;
+    const { wsInstance, sessionId, isLoadingDir } = get();
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
+      set({ dirError: { path: null, message: '尚未连接到远程主机，请等待连接恢复后重试' } });
+      return;
+    }
 
-    set({ isLoadingDir: true, currentPath: null });
+    // 根白名单请求不再乐观清空 currentPath：请求失败时保留原目录内容与面包屑
+    set({ isLoadingDir: true, requestedPath: null, dirError: null });
+    void isLoadingDir;
 
     const message: WSMessage = {
       id: crypto.randomUUID(),
@@ -1470,9 +1486,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   // 列出目录
   listDir: (path) => {
     const { wsInstance, sessionId } = get();
-    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return;
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
+      set({ dirError: { path, message: '尚未连接到远程主机，请等待连接恢复后重试' } });
+      return;
+    }
 
-    set({ isLoadingDir: true, currentPath: path });
+    // 乐观只记录「想去的目录」，不提前改写 currentPath：
+    // 否则目录被拒（RESP_DIR_ERROR）后面包屑指向被拒绝路径、列表却仍是旧目录内容
+    set({ isLoadingDir: true, requestedPath: path, dirError: null });
 
     const message: WSMessage = {
       id: crypto.randomUUID(),

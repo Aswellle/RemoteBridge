@@ -296,7 +296,7 @@ export class WebSocketManager {
         break;
 
       case WSMessageType.RESP_DIR_LIST: {
-        // path 为 null 表示白名单根列表
+        // path 为 null 表示白名单根列表；只有成功返回才提交 currentPath
         const dirPayload = message.payload as { path?: string | null; entries?: unknown };
         this.store.getState().setCurrentPath(dirPayload.path ?? null);
         // 异常响应（entries 缺失/非数组）不得进 store——FileList .map 会白屏
@@ -307,16 +307,19 @@ export class WebSocketManager {
         if (dirPayload.path == null) {
           this.store.getState().setSharedRoots?.(entries);
         }
+        this.store.getState().setDirError?.(null);
         this.store.getState().setIsLoadingDir(false);
         break;
       }
 
       case WSMessageType.RESP_DIR_ERROR: {
         this.store.getState().setIsLoadingDir(false);
-        const errMsg = (message.payload as any).message || '目录访问被拒绝';
-        logger.error('目录访问错误:', errMsg);
-        // 之前只打 console，用户面对的是转完圈后凭空消失的加载态
-        toast.error('无法打开目录', { description: errMsg, id: 'dir-error' });
+        const rawMsg = (message.payload as any).message || '目录访问被拒绝';
+        const failedPath = this.store.getState().requestedPath ?? this.store.getState().currentPath;
+        this.store.getState().setDirError?.({ path: failedPath, message: rawMsg });
+        logger.error('目录访问错误:', rawMsg);
+        // currentPath 未被提前改写，面包屑与列表仍指向原目录，页内错误条提供重试
+        toast.error('无法打开目录', { description: rawMsg, id: 'dir-error' });
         break;
       }
 
@@ -546,6 +549,12 @@ export class WebSocketManager {
         // 之前这里没有分支，目录请求的 loading 态就永远清不掉，文件页停在“加载中…”。
         const p = message.payload as { code?: string; message?: string };
         this.store.getState().setIsLoadingDir(false);
+        if (this.store.getState().requestedPath !== undefined) {
+          this.store.getState().setDirError?.({
+            path: this.store.getState().requestedPath ?? this.store.getState().currentPath,
+            message: p?.message || (p?.code === 'PEER_OFFLINE' ? '远程主机未连接，暂时无法打开目录' : '目录请求失败，请稍后重试'),
+          });
+        }
         if (p?.code === 'PEER_OFFLINE') {
           toast.error('远程主机未连接', {
             description: '主机端需要保持在线，恢复后会自动刷新文件列表',

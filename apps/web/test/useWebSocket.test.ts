@@ -78,6 +78,9 @@ interface MockState {
   setHostInfo: ReturnType<typeof vi.fn>;
   setDirEntries: ReturnType<typeof vi.fn>;
   setCurrentPath: ReturnType<typeof vi.fn>;
+  setDirError?: ReturnType<typeof vi.fn>;
+  setSharedRoots?: ReturnType<typeof vi.fn>;
+  requestedPath?: string | null;
   listAllowed: ReturnType<typeof vi.fn>;
   listDir: ReturnType<typeof vi.fn>;
   /** HOST_ONLINE 的补拉条件要读它；缺了会让整条分支抛异常并被 onmessage 的 catch 吞掉 */
@@ -109,6 +112,9 @@ function createMockStore(sessionId: string | null = 'test-session') {
     setHostInfo: vi.fn(),
     setDirEntries: vi.fn(),
     setCurrentPath: vi.fn(),
+    setDirError: vi.fn(),
+    setSharedRoots: vi.fn(),
+    requestedPath: null,
     listAllowed: vi.fn(),
     listDir: vi.fn(),
     dirEntries: [],

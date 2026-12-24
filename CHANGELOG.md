@@ -94,6 +94,17 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **Web 文件目录空间导航与面包屑边界**：`listDir` 此前在发送请求时就把 `currentPath`
+  改成目标路径，一旦目录被 Host 拒绝（不在白名单/非递归/不存在），面包屑已经变成被拒
+  目录而文件列表还是上一个目录的内容。现在只乐观记录 `requestedPath`，收到
+  `RESP_DIR_LIST` 才提交 `currentPath`；失败原因写入 `dirError`，文件区显示内联错误卡
+  与「重试打开 / 返回当前目录」按钮（下方保留原目录内容继续可用）。面包屑不再生成不在
+  白名单内的盘符根 `D:\` 或系统根 `/`，而是从当前路径所属的最具体共享白名单根开始构建
+  （`lib/file-navigation.ts`），根节点显示共享目录标签名。新增「上级」按钮（已在共享根
+  时回到共享目录列表）与 `Backspace` / `Alt + ↑` 返回上级快捷键（输入框、弹窗内不拦截），
+  目录成功切换时写入 state-only 浏览器历史，`popstate` 支持浏览器返回键回到上一级目录。
+  加载态改用 `FileList` 骨架屏并提供 `sr-only` 状态播报。
+
 - **Web 共享目录权限透明与只读边界一致**：新增 `file-permission.ts` 按共享白名单根
   推算当前目录浏览权限（最长前缀匹配）与文件是否可下载（任一可下载根覆盖即可，与
   Host `CMD_REQUEST_DOWNLOAD` 判定一致）。此前子目录响应中的 `FileEntry.permission`
