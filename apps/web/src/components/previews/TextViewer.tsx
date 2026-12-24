@@ -2,7 +2,13 @@
 
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Loader2, Hash, WrapText, ZoomIn, ZoomOut } from 'lucide-react';
-import { computeLineWindow, splitLines, DEFAULT_OVERSCAN } from '@/lib/text-window';
+import {
+  computeLineWindow,
+  computeOffsetWindow,
+  buildLineOffsets,
+  splitLines,
+  DEFAULT_OVERSCAN,
+} from '@/lib/text-window';
 
 interface TextViewerProps {
   // 原始文件字节（BOM 未剥离），由 usePreview 直接传入，无需二次 fetch blob URL
@@ -38,12 +44,60 @@ function decodeBytes(bytes: Uint8Array, enc: string): string {
   }
 }
 
+// 代码区与行号列共用的等宽字体栈
+const MONO_FONT = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace';
+// 正文 span 的 px-4 左右内边距合计
+const CODE_HORIZONTAL_PADDING = 32;
+
+interface MonoMetrics {
+  /** 单个等宽字符的宽度（像素） */
+  cellWidth: number;
+  /** 宽字符（CJK 等）占的格数，按实测字体宽度折算 */
+  wideCells: number;
+  /** 行号列宽度（像素），不显示行号时为 0 */
+  gutterWidth: number;
+}
+
+/**
+ * 用与正文完全相同的字体样式探测等宽字体度量。
+ * 自动换行后的视觉行数依赖「一行能放多少格」，靠经验值估算会在不同字体 /
+ * 字号下产生偏差，进而让滚动位置与内容错开；没有布局环境（SSR、测试）时
+ * 退回按字号估算。
+ */
+function measureMonoMetrics(fontSize: number, digits: number, showLineNumbers: boolean): MonoMetrics {
+  const fallbackCell = fontSize * 0.6;
+  if (typeof document === 'undefined') {
+    return {
+      cellWidth: fallbackCell,
+      wideCells: 2,
+      gutterWidth: showLineNumbers ? digits * fallbackCell + 20 : 0,
+    };
+  }
+  const probe = document.createElement('span');
+  probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font-size:${fontSize}px;font-family:${MONO_FONT};`;
+  probe.textContent = '0'.repeat(50);
+  document.body.appendChild(probe);
+  const cellWidth = probe.getBoundingClientRect().width / 50;
+  probe.textContent = '汉'.repeat(20);
+  const wideWidth = probe.getBoundingClientRect().width / 20;
+  probe.style.cssText = `position:absolute;visibility:hidden;box-sizing:border-box;display:inline-block;width:calc(${digits}ch + 1.25rem);padding-left:0.25rem;padding-right:1rem;border-right:1px solid;font-size:${fontSize}px;line-height:1.6;font-family:${MONO_FONT};`;
+  const gutterWidth = probe.getBoundingClientRect().width;
+  probe.remove();
+
+  const cell = cellWidth > 0 ? cellWidth : fallbackCell;
+  return {
+    cellWidth: cell,
+    wideCells: wideWidth > 0 && cellWidth > 0 ? wideWidth / cellWidth : 2,
+    gutterWidth: showLineNumbers ? (gutterWidth > 0 ? gutterWidth : digits * cell + 20) : 0,
+  };
+}
+
 export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }: TextViewerProps) {
   const [content, setContent]             = useState('');
   // 行数组单独持有：窗口化渲染需要按行下标取内容
   const [lines, setLines]                   = useState<string[]>([]);
   const [scrollTop, setScrollTop]           = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(0);
+  const [viewport, setViewport]             = useState({ width: 0, height: 0 });
 
 
   const [encoding, setEncoding]           = useState<TextEncoding>('utf-8');
@@ -89,16 +143,42 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
   // 单行高度：字号 × 行高倍数（与下面 pre 的 lineHeight 一致）
   const lineHeight = fontSize * 1.6;
 
+  // 行号列宽与单字符宽按实测字体度量计算，自动换行时据此推算每条逻辑行的视觉行数
+  const lineDigits = String(Math.max(lines.length, 1)).length;
+  const monoMetrics = useMemo(
+    () => measureMonoMetrics(fontSize, lineDigits, showLineNumbers),
+    [fontSize, lineDigits, showLineNumbers],
+  );
+  const cellsPerLine = useMemo(() => {
+    if (!wordWrap || viewport.width <= 0 || monoMetrics.cellWidth <= 0) return 0;
+    const available = viewport.width - monoMetrics.gutterWidth - CODE_HORIZONTAL_PADDING;
+    return Math.max(1, Math.floor(available / monoMetrics.cellWidth));
+  }, [wordWrap, viewport.width, monoMetrics]);
+
+  // 折行后的累计高度表：滚动位置、窗口区间与上下占位都按真实行高取值，
+  // 避免固定行高估算与折行后的实际高度不一致导致滚动时内容抖动
+  const lineOffsets = useMemo(
+    () => buildLineOffsets(lines, cellsPerLine, lineHeight, monoMetrics.wideCells),
+    [lines, cellsPerLine, lineHeight, monoMetrics.wideCells],
+  );
+
   // 只渲染视口附近的行：DOM 节点数只与视口高度有关，与文件行数无关
   const lineWindow = useMemo(
-    () => computeLineWindow({
-      totalLines: lines.length,
-      lineHeight,
-      scrollTop,
-      viewportHeight,
-      overscan: DEFAULT_OVERSCAN,
-    }),
-    [lines.length, lineHeight, scrollTop, viewportHeight],
+    () => (cellsPerLine > 0
+      ? computeOffsetWindow({
+          offsets: lineOffsets,
+          scrollTop,
+          viewportHeight: viewport.height,
+          overscan: DEFAULT_OVERSCAN,
+        })
+      : computeLineWindow({
+          totalLines: lines.length,
+          lineHeight,
+          scrollTop,
+          viewportHeight: viewport.height,
+          overscan: DEFAULT_OVERSCAN,
+        })),
+    [cellsPerLine, lineOffsets, lineHeight, scrollTop, viewport.height, lines.length],
   );
 
   const visibleLines = useMemo(
@@ -111,14 +191,14 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
     setScrollTop(e.currentTarget.scrollTop);
   }, []);
 
-  // 视口高度变化（窗口缩放、工具栏折叠）需要重新计算窗口
+  // 视口尺寸变化（窗口缩放、工具栏折叠、横竖屏切换）需要重新计算窗口与折行格数
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    setViewportHeight(el.clientHeight);
+    setViewport({ width: el.clientWidth, height: el.clientHeight });
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => setViewportHeight(el.clientHeight));
+    const observer = new ResizeObserver(() => setViewport({ width: el.clientWidth, height: el.clientHeight }));
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -197,7 +277,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
           className={`m-0 ${wordWrap ? 'w-full' : 'w-max min-w-full'}`}
           style={{
             fontSize: `${fontSize}px`,
-            fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+            fontFamily: MONO_FONT,
             tabSize: 2,
             paddingTop: lineWindow.paddingTop + 16,
             paddingBottom: lineWindow.paddingBottom + 16,
@@ -213,10 +293,10 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
                       aria-hidden="true"
                       className="sticky left-0 z-10 shrink-0 select-none border-r border-border bg-background pl-1 pr-4 text-right text-muted-foreground"
                       style={{
-                        width: `calc(${String(Math.max(lines.length, 1)).length}ch + 1.25rem)`,
+                        width: `calc(${lineDigits}ch + 1.25rem)`,
                         fontSize: `${fontSize}px`,
                         lineHeight: 1.6,
-                        fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+                        fontFamily: MONO_FONT,
                       }}
                     >
                       {lineNo}
@@ -227,7 +307,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
                     style={{
                       fontSize: `${fontSize}px`,
                       lineHeight: 1.6,
-                      fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+                      fontFamily: MONO_FONT,
                       whiteSpace: wordWrap ? 'pre-wrap' : 'pre',
                       wordBreak: wordWrap ? 'break-all' : 'normal',
                       tabSize: 2,
