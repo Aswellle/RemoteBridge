@@ -11,6 +11,7 @@ import { usePreview } from '@/hooks/usePreview';
 import { useRangePreview } from '@/hooks/useRangePreview';
 import { useFileStream } from '@/hooks/useFileStream';
 import { useAppStore } from '@/store/app-store';
+import { canDownloadFile } from '@/lib/file-permission';
 import { canShareFile, mimeTypeForExtension, shareFileData } from '@/lib/share-file';
 import { logger } from '@/lib/logger';
 import { useDialogA11y } from '@/components/ui/Dialog';
@@ -27,9 +28,13 @@ interface FilePreviewPageProps {
   fileName: string;
   fileExtension: string;
   onClose: () => void;
+  /** 显式指定是否允许下载；不传时按 sharedRoots 自动推算 */
+  canDownload?: boolean;
 }
 
-export default function FilePreview({ filePath, fileName, fileExtension, onClose }: FilePreviewPageProps) {
+export default function FilePreview({ filePath, fileName, fileExtension, onClose, canDownload }: FilePreviewPageProps) {
+  const sharedRoots = useAppStore((s) => s.sharedRoots);
+  const downloadAllowed = canDownload ?? canDownloadFile({ path: filePath, type: 'file' }, sharedRoots);
   const { previewUrl, rawBytes, category, loading, error, isPartial, fileSize, requestPreview, clearPreview } = usePreview();
   const [sharing, setSharing] = useState(false);
 
@@ -203,6 +208,11 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
             <div className="flex items-center min-w-0">
               <CategoryIcon className="w-5 h-5 mr-2 sm:mr-3 text-muted-foreground shrink-0" aria-hidden="true" />
               <h2 id="file-preview-title" className="text-base sm:text-lg font-semibold text-foreground truncate">{fileName}</h2>
+              {!downloadAllowed && (
+                <span className="ml-2 hidden shrink-0 rounded-full bg-secondary px-2 py-0.5 text-xs font-normal text-muted-foreground sm:inline-flex">
+                  只读
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 ml-2 sm:ml-4">
               <button
@@ -226,14 +236,16 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                   <span className="hidden sm:inline">分享</span>
                 </button>
               )}
-              <button
-                onClick={handleDownload}
-                className="pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] flex items-center justify-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors"
-                aria-label="下载文件"
-              >
-                <Download className="w-4 h-4" aria-hidden="true" />
-                <span className="hidden sm:inline">下载</span>
-              </button>
+              {downloadAllowed && (
+                <button
+                  onClick={handleDownload}
+                  className="pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] flex items-center justify-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors"
+                  aria-label="下载文件"
+                >
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">下载</span>
+                </button>
+              )}
               <button
                 onClick={onClose}
                 className="pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] flex items-center justify-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
@@ -256,16 +268,18 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                   <AlertTriangle className="w-10 h-10 mx-auto mb-4 text-muted-foreground" aria-hidden="true" />
                   <p className="text-lg text-foreground mb-2">无法预览此文件类型</p>
                   <p className="text-sm text-muted-foreground mb-4">出于安全原因，HTML/SVG 等活跃内容文件不支持预览</p>
-                  <button
-                    onClick={handleDownload}
-                    className="px-6 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg transition-colors pointer-coarse:min-h-[44px]"
-                  >
-                    下载文件
-                  </button>
+                  {downloadAllowed && (
+                    <button
+                      onClick={handleDownload}
+                      className="px-6 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg transition-colors pointer-coarse:min-h-[44px]"
+                    >
+                      下载文件
+                    </button>
+                  )}
                 </div>
               </div>
             ) : localCategory === 'unknown' ? (
-              <UnsupportedViewer fileName={fileName} onDownload={handleDownload} />
+              <UnsupportedViewer fileName={fileName} onDownload={downloadAllowed ? handleDownload : undefined} />
             ) : isVideo ? (
               videoLoading ? (
                 <div className="flex flex-1 min-h-0 flex-col items-center justify-center gap-3 p-4">
@@ -290,15 +304,19 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                   )}
                 </div>
               ) : videoError ? (
-                <div className="flex flex-1 min-h-0 flex-col items-center justify-center p-4 text-center text-destructive">
+                <div className="flex flex-1 min-h-0 flex-col items-center justify-center p-4 text-center text-danger-text">
                   <AlertTriangle className="mb-4 h-10 w-10" aria-hidden="true" />
                   <p role="alert" className="text-lg">视频加载失败：{videoError}</p>
-                  <button
-                    onClick={handleDownload}
-                    className="mt-4 px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors pointer-coarse:min-h-[44px]"
-                  >
-                    直接下载文件
-                  </button>
+                  {downloadAllowed ? (
+                    <button
+                      onClick={handleDownload}
+                      className="mt-4 px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors pointer-coarse:min-h-[44px]"
+                    >
+                      直接下载文件
+                    </button>
+                  ) : (
+                    <p className="mt-4 text-sm text-muted-foreground">该文件所在的共享目录为只读权限，仅支持在线预览，无法下载。</p>
+                  )}
                 </div>
               ) : videoSourceUrl ? (
                 <VideoViewer url={videoSourceUrl} fileName={fileName} embedded />
@@ -312,21 +330,25 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
               </div>
             ) : error ? (
               <div className="flex items-center justify-center h-96">
-                <div className="text-center text-destructive">
+                <div className="text-center text-danger-text">
                   <AlertTriangle className="w-10 h-10 mx-auto mb-4" aria-hidden="true" />
                   <p role="alert" className="text-lg">{error}</p>
-                  <button
-                    onClick={handleDownload}
-                    className="mt-4 px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors pointer-coarse:min-h-[44px]"
-                  >
-                    直接下载文件
-                  </button>
+                  {downloadAllowed ? (
+                    <button
+                      onClick={handleDownload}
+                      className="mt-4 px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors pointer-coarse:min-h-[44px]"
+                    >
+                      直接下载文件
+                    </button>
+                  ) : (
+                    <p className="mt-4 text-sm text-muted-foreground">该文件所在的共享目录为只读权限，仅支持在线预览，无法下载。</p>
+                  )}
                 </div>
               </div>
             ) : (previewUrl || rawBytes) ? (
               <div className="flex-1 min-h-0 flex flex-col">
                 {effectiveCategory === 'image' && previewUrl && <ImageViewer url={previewUrl} fileName={fileName} />}
-                {effectiveCategory === 'text' && rawBytes && <TextViewer rawBytes={rawBytes} fileName={fileName} isPartial={isPartial} onDownload={handleDownload} />}
+                {effectiveCategory === 'text' && rawBytes && <TextViewer rawBytes={rawBytes} fileName={fileName} isPartial={isPartial} onDownload={downloadAllowed ? handleDownload : undefined} />}
                 {/* 表格/文档只在独立预览页渲染（分页查看器占用整页），
                     弹窗内不重复实现一份，给出明确的入口而不是留一块空白 */}
                 {requiresFullPagePreview(effectiveCategory) && effectiveCategory !== 'pdf' && (
@@ -344,12 +366,14 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                         >
                           在新标签页打开
                         </button>
-                        <button
-                          onClick={handleDownload}
-                          className="px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors pointer-coarse:min-h-[44px]"
-                        >
-                          下载文件
-                        </button>
+                        {downloadAllowed && (
+                          <button
+                            onClick={handleDownload}
+                            className="px-6 py-2 bg-secondary hover:bg-secondary/80 text-foreground rounded-lg transition-colors pointer-coarse:min-h-[44px]"
+                          >
+                            下载文件
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>

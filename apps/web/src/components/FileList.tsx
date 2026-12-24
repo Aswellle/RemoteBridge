@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Folder, File, FileText, FileCode, FileImage, FileVideo, FileAudio, FileArchive, FileSpreadsheet, FileKey, FileType, FolderOpen, Eye, Download, Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { canDownloadFile, type SharedRootEntry } from '@/lib/file-permission';
 import { FileEntry } from '@remotebridge/shared';
 import { formatFileSize, formatRelativeTime, getFileCategory } from '@remotebridge/shared';
 import {
@@ -35,6 +36,10 @@ interface FileListProps {
   loading?: boolean;
   /** 当前展示的是白名单根目录列表（无 currentPath），用于显示权限徽章 */
   isRootView?: boolean;
+  /** 共享白名单根目录：子目录条目 permission 为空时据此推算只读/可下载权限 */
+  sharedRoots?: SharedRootEntry[];
+  /** 根白名单为空时的「刷新列表」回调 */
+  onRefreshRoots?: () => void;
 }
 
 // 扩展名 → 图标组件。组件本身在模块作用域定义，渲染时只做引用查找，
@@ -58,7 +63,7 @@ const CATEGORY_ICON_MAP: Record<string, LucideIcon> = {
   text: FileText,
 };
 
-export default function FileList({ entries, onDirClick, onFileClick, onBulkDownload, onDownload, loading, isRootView }: FileListProps) {
+export default function FileList({ entries, onDirClick, onFileClick, onBulkDownload, onDownload, loading, isRootView, sharedRoots = [], onRefreshRoots }: FileListProps) {
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<FileTypeFilter>('all');
   const [sortKey, setSortKey] = useState<FileSortKey>('name');
@@ -89,13 +94,14 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
     pendingPageFocusRef.current = null;
     (pending === 'prev' ? prevPageRef.current : nextPageRef.current)?.focus();
   }, [paged.page]);
+  // 只读目录内的文件不提供勾选与批量下载，避免用户选了一堆文件却全部失败
   const selectableFiles = useMemo(
-    () => paged.items.filter((entry) => entry.type === 'file'),
-    [paged.items],
+    () => paged.items.filter((entry) => entry.type === 'file' && canDownloadFile(entry, sharedRoots)),
+    [paged.items, sharedRoots],
   );
   const selectedEntries = useMemo(
-    () => visibleEntries.filter((entry) => entry.type === 'file' && selectedPaths.has(entry.path)),
-    [visibleEntries, selectedPaths],
+    () => visibleEntries.filter((entry) => entry.type === 'file' && canDownloadFile(entry, sharedRoots) && selectedPaths.has(entry.path)),
+    [visibleEntries, selectedPaths, sharedRoots],
   );
 
   const toggleOne = useCallback((entry: FileEntry) => {
@@ -165,6 +171,26 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
   }
 
   if (entries.length === 0) {
+    if (isRootView) {
+      return (
+        <div className="px-6 py-12 text-center text-muted-foreground">
+          <FolderOpen className="w-10 h-10 mx-auto mb-2 text-muted-foreground" aria-hidden="true" />
+          <p className="font-medium text-foreground">主机尚未配置共享目录</p>
+          <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
+            远程桌面端尚未添加允许访问的文件夹，或当前连接无权查看。请在桌面端「共享目录」中添加目录后刷新。
+          </p>
+          {onRefreshRoots && (
+            <button
+              type="button"
+              onClick={onRefreshRoots}
+              className="mt-4 inline-flex min-h-[36px] items-center justify-center rounded-md border border-border px-4 text-sm text-foreground transition-colors hover:bg-secondary pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              刷新共享目录
+            </button>
+          )}
+        </div>
+      );
+    }
     return (
       <div className="text-center py-12 text-muted-foreground">
         <FolderOpen className="w-10 h-10 mx-auto mb-2 text-muted-foreground" aria-hidden="true" />
@@ -218,7 +244,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
         </select>
       </div>
 
-      {/* 批量下载：仅文件可勾选，最多 20 个，避免一次占用过多 Host 资源句柄 */}
+      {/* 批量下载：仅可下载文件可勾选（只读目录中的文件不可勾选），最多 20 个 */}
       {onBulkDownload && selectableFiles.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-2 border-t border-border bg-card/40 text-sm">
           <label className="flex items-center gap-2 text-muted-foreground">
@@ -255,7 +281,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
           <button
             type="button"
             onClick={() => { changeQuery(''); changeTypeFilter('all'); }}
-            className="mt-2 text-sm text-accent-text hover:underline"
+            className="mt-2 inline-flex min-h-[36px] items-center justify-center px-2 text-sm text-accent-text hover:underline pointer-coarse:min-h-[44px]"
           >
             清除筛选条件
           </button>
@@ -285,6 +311,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
                   onDirClick={onDirClick}
                   onFileClick={onFileClick}
                   onDownload={onDownload}
+                  sharedRoots={sharedRoots}
                   isRootView={isRootView}
                   selected={selectedPaths.has(entry.path)}
                   selectionDisabled={!selectedPaths.has(entry.path) && selectedPaths.size >= MAX_BULK_DOWNLOAD}
@@ -331,6 +358,7 @@ interface FileRowProps {
   onDirClick: (path: string) => void;
   onFileClick: (entry: FileEntry) => void;
   onDownload?: (entry: FileEntry) => void;
+  sharedRoots?: SharedRootEntry[];
   isRootView?: boolean;
   selected?: boolean;
   selectionDisabled?: boolean;
@@ -342,6 +370,7 @@ const FileRow = memo(function FileRow({
   onDirClick,
   onFileClick,
   onDownload,
+  sharedRoots = [],
   isRootView,
   selected = false,
   selectionDisabled = false,
@@ -368,8 +397,10 @@ const FileRow = memo(function FileRow({
     : 'text-muted-foreground';
 
   // 只读目录不提供下载入口：Host 必然拒绝，给出按钮反而是误导。
-  // 只有白名单根列表带 permission 字段，普通目录内为 undefined（沿用可下载）
-  const canDownload = Boolean(onDownload) && !isDir && entry.permission !== 'readonly';
+  // 子目录条目的 permission 为 undefined，需结合白名单根推算；根列表条目自带 permission
+  const downloadable = canDownloadFile(entry, sharedRoots);
+  const canDownload = Boolean(onDownload) && downloadable;
+  const canSelect = downloadable && Boolean(onToggleSelected);
 
   const handleClick = () => {
     if (isDir) {
@@ -387,14 +418,14 @@ const FileRow = memo(function FileRow({
     >
       {/* 名称 */}
       <div className={`${isRootView ? 'md:col-span-3' : 'md:col-span-5'} flex items-center min-w-0`}>
-        {!isDir && onToggleSelected ? (
+        {canSelect ? (
           <input
             type="checkbox"
             checked={selected}
             disabled={selectionDisabled}
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => event.stopPropagation()}
-            onChange={() => onToggleSelected(entry)}
+            onChange={() => onToggleSelected?.(entry)}
             aria-label={`选择 ${entry.name}`}
             className="w-4 h-4 mr-2 shrink-0 accent-primary cursor-pointer disabled:cursor-not-allowed pointer-coarse:h-6 pointer-coarse:w-6"
           />
@@ -415,6 +446,17 @@ const FileRow = memo(function FileRow({
         >
           {entry.name}
         </button>
+        {isRootView && entry.permission && (
+          <span
+            className={`ml-2 inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs md:hidden ${
+              entry.permission === 'download'
+                ? 'bg-success/15 text-success'
+                : 'bg-secondary text-muted-foreground'
+            }`}
+          >
+            {entry.permission === 'download' ? '可下载' : '只读'}
+          </span>
+        )}
       </div>
 
       {/* 权限徽章（仅白名单根列表）- 桌面端 */}
@@ -432,6 +474,13 @@ const FileRow = memo(function FileRow({
             </span>
           ) : null}
         </div>
+      )}
+
+      {/* 文件在非根目录中不可下载（只读）时给出明确文字说明，移动端同样可见 */}
+      {!isRootView && !isDir && !downloadable && (
+        <span className="col-span-3 -mt-2 ml-6 text-xs text-muted-foreground md:col-span-5 md:ml-0 md:hidden">
+          只读目录 · 仅支持在线预览
+        </span>
       )}
 
       {/* 大小 - 右对齐，移动端可见 */}

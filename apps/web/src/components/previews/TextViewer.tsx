@@ -219,7 +219,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
     <div className="flex flex-col flex-1 min-h-0">
       {/* 工具栏 */}
       {/* P1-08: 大文件分段预览提示 */}
-      {isPartial && (
+      {isPartial && onDownload && (
         <div className="px-4 py-2 bg-warning/10 border-b border-warning/30 text-xs text-warning">
           ⚠️ 文件过大，仅显示前 1MB 内容。完整内容请下载后查看。
         </div>

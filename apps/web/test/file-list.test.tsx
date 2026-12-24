@@ -292,4 +292,52 @@ describe('FileList', () => {
     });
     expect(onFileClick).toHaveBeenCalledWith(ENTRIES[1]);
   });
+
+  it('子目录权限按 sharedRoots 推算：只读目录隐藏下载和勾选，根白名单为空显示专属空态', async () => {
+    const roots = [
+      { path: '/docs', type: 'dir' as const, permission: 'readonly' as const },
+      { path: '/media', type: 'dir' as const, permission: 'download' as const },
+    ];
+    await renderList({ sharedRoots: roots, onDownload: vi.fn(), onBulkDownload: vi.fn() });
+
+    // docs 根目录下的文件均不可下载也不可勾选；只有文件类型为 file 才涉及
+    expect(document.querySelector('button[aria-label="下载 report.pdf"]')).toBeNull();
+    expect(document.querySelector('input[aria-label="选择 report.pdf"]')).toBeNull();
+    expect(document.body.textContent).toContain('只读目录 · 仅支持在线预览');
+    expect(document.body.textContent).not.toContain('下载选中');
+
+    // 切换到可下载根下的子目录：下载入口恢复
+    await act(async () => {
+      root?.unmount();
+    });
+    host?.remove();
+    await renderList({
+      entries: [
+        makeEntry({ name: 'clip.mp4', path: '/media/clip.mp4', type: 'file', extension: 'mp4' }),
+      ],
+      sharedRoots: roots,
+      onDownload: vi.fn(),
+      onBulkDownload: vi.fn(),
+    });
+    expect(document.querySelector('button[aria-label="下载 clip.mp4"]')).not.toBeNull();
+    expect(document.querySelector('input[aria-label="选择 clip.mp4"]')).not.toBeNull();
+
+    // 根列表白名单为空时不误导用户往共享目录里加文件，而是提示主机未配置共享目录
+    const onRefreshRoots = vi.fn();
+    await act(async () => { root?.unmount(); });
+    host?.remove();
+    await renderList({ entries: [], isRootView: true, onRefreshRoots });
+    expect(document.body.textContent).toContain('主机尚未配置共享目录');
+    expect(document.body.textContent).not.toContain('此目录为空');
+    await act(async () => {
+      Array.from(document.querySelectorAll('button')).find((b) => b.textContent === '刷新共享目录')!.click();
+    });
+    expect(onRefreshRoots).toHaveBeenCalledTimes(1);
+
+    // 普通目录空态保持原文案
+    await act(async () => { root?.unmount(); });
+    host?.remove();
+    await renderList({ entries: [], isRootView: false });
+    expect(document.body.textContent).toContain('此目录为空');
+  });
 });

@@ -11,7 +11,7 @@ import {
   type RefObject,
 } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FolderOpen, Loader2, HardDrive, ChevronUp, UploadCloud } from 'lucide-react';
+import { FolderOpen, Loader2, HardDrive, ChevronUp, UploadCloud, Eye, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import FilePreview from '@/components/previews/FilePreview';
 import TransferCenter from '@/components/TransferCenter';
@@ -29,6 +29,7 @@ import { filesFromDataTransfer } from '@/lib/upload/dropped-files';
 import { pickUploadFiles } from '@/lib/upload/pick-files';
 import { logger } from '@/lib/logger';
 import { FileEntry } from '@remotebridge/shared';
+import { canDownloadFile, resolveBrowsePermission } from '@/lib/file-permission';
 
 /** 拖拽/投放事件只处理携带文件的拖拽，拖动选中的文本不应触发上传 */
 function carriesFiles(dataTransfer: DataTransfer | null): boolean {
@@ -36,13 +37,14 @@ function carriesFiles(dataTransfer: DataTransfer | null): boolean {
 }
 
 export default function FilesPage() {
-  const { connectionStatus, sessionId, hostId, currentPath, dirEntries, isLoadingDir, listDir, listAllowed, requestDownload, sendFile } = useAppStore(
+  const { connectionStatus, sessionId, hostId, currentPath, dirEntries, sharedRoots, isLoadingDir, listDir, listAllowed, requestDownload, sendFile } = useAppStore(
     useShallow((s) => ({
       connectionStatus: s.connectionStatus,
       sessionId: s.sessionId,
       hostId: s.hostInfo?.hostId ?? '',
       currentPath: s.currentPath,
       dirEntries: s.dirEntries,
+      sharedRoots: s.sharedRoots,
       isLoadingDir: s.isLoadingDir,
       listDir: s.listDir,
       listAllowed: s.listAllowed,
@@ -121,10 +123,20 @@ export default function FilesPage() {
   // 不逐文件弹出保存位置对话框（连续弹窗会被浏览器拦截，也无法逐个确认）；
   // 数据先进 OPFS 暂存，完成时统一由浏览器保存。
   const handleBulkDownload = (entries: FileEntry[]) => {
-    for (const entry of entries) {
+    const allowed = entries.filter((entry) => canDownloadFile(entry, sharedRoots));
+    const skipped = entries.length - allowed.length;
+    for (const entry of allowed) {
       requestDownload(entry.path, { promptSaveTarget: false });
     }
-    toast.success('已加入下载队列', { description: `${entries.length} 个文件` });
+    if (allowed.length > 0) {
+      toast.success('已加入下载队列', {
+        description: skipped > 0
+          ? `${allowed.length} 个文件（已排除 ${skipped} 个只读目录内的文件）`
+          : `${allowed.length} 个文件`,
+      });
+    } else {
+      toast.warning('所选文件均不可下载', { description: '只读共享目录中的文件仅支持在线预览' });
+    }
   };
 
   // 行内下载：用户明确点了某一个文件，保留保存位置选择器；
@@ -301,6 +313,31 @@ export default function FilesPage() {
           </div>
 
           {/* 文件列表：用扁平边框建立边界，不再使用悬浮阴影卡片 */}
+          {/* 目录权限透明：进入子目录后 FileEntry.permission 为空，这里根据共享白名单根常显权限 */}
+          {currentPath && (
+            <div
+              className={`mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-3 py-2 text-xs ${
+                resolveBrowsePermission(currentPath, sharedRoots) === 'readonly'
+                  ? 'bg-secondary text-foreground'
+                  : 'bg-secondary/50 text-muted-foreground'
+              }`}
+            >
+              {resolveBrowsePermission(currentPath, sharedRoots) === 'readonly' ? (
+                <>
+                  <Eye className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="font-medium">只读目录</span>
+                  <span className="text-muted-foreground">可浏览与在线预览，不支持下载原文件</span>
+                </>
+              ) : resolveBrowsePermission(currentPath, sharedRoots) === 'download' ? (
+                <>
+                  <Download className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="font-medium text-foreground">可下载目录</span>
+                  <span className="text-muted-foreground">文件支持预览与下载</span>
+                </>
+              ) : null}
+            </div>
+          )}
+
           <div className="mt-4 overflow-hidden rounded-lg border border-border bg-card">
             {isLoadingDir ? (
               <div className="flex items-center justify-center py-12">
@@ -316,6 +353,8 @@ export default function FilesPage() {
                 onBulkDownload={handleBulkDownload}
                 onDownload={handleDownload}
                 isRootView={!currentPath}
+                sharedRoots={sharedRoots}
+                onRefreshRoots={listAllowed}
               />
             )}
           </div>
@@ -377,6 +416,7 @@ export default function FilesPage() {
           filePath={previewFile.path}
           fileName={previewFile.name}
           fileExtension={previewFile.extension}
+          canDownload={canDownloadFile({ path: previewFile.path, type: 'file' }, sharedRoots)}
           onClose={() => setPreviewFile(null)}
         />
       )}

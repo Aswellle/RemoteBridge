@@ -302,6 +302,11 @@ export class WebSocketManager {
         // 异常响应（entries 缺失/非数组）不得进 store——FileList .map 会白屏
         const entries = Array.isArray(dirPayload.entries) ? dirPayload.entries : [];
         this.store.getState().setDirEntries(entries);
+        // 根白名单（path === null）条目携带各共享目录的 permission，同步到 sharedRoots
+        // 供子目录（FileEntry.permission 为 undefined）推算只读/可下载权限
+        if (dirPayload.path == null) {
+          this.store.getState().setSharedRoots?.(entries);
+        }
         this.store.getState().setIsLoadingDir(false);
         break;
       }

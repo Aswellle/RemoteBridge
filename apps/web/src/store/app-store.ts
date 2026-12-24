@@ -19,6 +19,7 @@ import { logger } from '@/lib/logger';
 import { clearRuntimeCaches } from '@/lib/pwa';
 import { RelayWsTransferTransport } from '@/lib/transfer/relay-ws-transport';
 import { getUploadCategoryForFile } from '@/lib/upload-options';
+import { canDownloadFile } from '@/lib/file-permission';
 import { FileTooLargeError, hashFileSha256 } from '@/lib/file-hash';
 import { requestUploadResume } from '@/lib/upload-negotiation';
 import { getUploadAckTracker, releaseUploadAckTracker } from '@/lib/upload-ack';
@@ -165,6 +166,8 @@ export interface AppState {
   currentPath: string | null;
   dirEntries: FileEntry[];
   allowedDirs: AllowedDirectory[];
+  /** 主机共享白名单根列表（由 CMD_LIST_ALLOWED 响应的 FileEntry 同步；用于子目录权限推算与面包屑边界） */
+  sharedRoots: FileEntry[];
   isLoadingDir: boolean;
 
   // 消息
@@ -237,6 +240,7 @@ export interface AppState {
   setCurrentPath: (path: string | null) => void;
   setDirEntries: (entries: FileEntry[]) => void;
   setAllowedDirs: (dirs: AllowedDirectory[]) => void;
+  setSharedRoots: (roots: FileEntry[]) => void;
   setIsLoadingDir: (loading: boolean) => void;
   addMessage: (message: AppState['messages'][0]) => void;
   markMessagesRead: () => void;
@@ -736,6 +740,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   currentPath: null,
   dirEntries: [],
   allowedDirs: [],
+  sharedRoots: [],
   isLoadingDir: false,
   messages: [],
   unreadCount: 0,
@@ -765,6 +770,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       sessionId: null,
       hostInfo: null,
       connectionStatus: 'disconnected',
+      sharedRoots: [],
     });
   },
 
@@ -779,6 +785,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // 设置允许目录
   setAllowedDirs: (dirs) => set({ allowedDirs: dirs }),
+
+  setSharedRoots: (roots) => set({ sharedRoots: roots }),
 
   // 设置加载状态
   setIsLoadingDir: (loading) => set({ isLoadingDir: loading }),
@@ -1429,6 +1437,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       dirEntries: [],
       allowedDirs: [],
+      sharedRoots: [],
       currentPath: null,
       messages: [],
       unreadCount: 0,
@@ -1481,9 +1490,14 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // 请求下载（V2: P1-04 — relay 签发 opaque resourceId，URL 中不再出现 filePath）
   requestDownload: (filePath, options) => {
-    const { wsInstance, sessionId } = get();
+    const { wsInstance, sessionId, sharedRoots } = get();
     if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
       showErrorToast('下载失败', '未连接到远程主机');
+      return;
+    }
+    // 权限闸门：只读目录下的文件不发出注定被 Host 拒绝的请求（对任意入口统一兜底）
+    if (sharedRoots.length > 0 && !canDownloadFile({ path: filePath, type: 'file' }, sharedRoots)) {
+      showErrorToast('无法下载此文件', '该文件所在的共享目录为只读权限，仅支持在线预览');
       return;
     }
 
