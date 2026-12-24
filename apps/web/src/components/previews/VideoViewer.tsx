@@ -336,9 +336,22 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
     const onPlaying = () => {
       setIsLoading(false);
       setIsPlaying(true);
+      // 点播放按钮开始播放时 pointerdown 早于 playing 事件，那一刻 isPlayingRef
+      // 还是 false，自动隐藏计时不会被排上；这里补排一次，否则控制条会一直盖在
+      // 画面上直到用户再点一下
+      scheduleHide();
     };
-    const onPause = () => setIsPlaying(false);
-    const onEnded = () => setIsPlaying(false);
+    const onPause = () => {
+      setIsPlaying(false);
+      // 暂停或播放结束时控制条必须可见，不能停留在自动隐藏后的不可见状态
+      clearTimeout(hideTimerRef.current);
+      setShowControls(true);
+    };
+    const onEnded = () => {
+      setIsPlaying(false);
+      clearTimeout(hideTimerRef.current);
+      setShowControls(true);
+    };
     const onError = () => {
       setError(true);
       setIsLoading(false);
@@ -382,7 +395,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
       video.removeEventListener('error', onError);
       video.removeEventListener('volumechange', onVolume);
     };
-  }, [url]);
+  }, [url, scheduleHide]);
 
   // Sync playback speed to the element
   useEffect(() => {
