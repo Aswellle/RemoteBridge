@@ -98,7 +98,7 @@ function PreviewBody() {
   if (error) {
     return (
       <div className="flex items-center justify-center h-dvh bg-background">
-        <div className="text-center text-destructive">
+        <div className="text-center text-danger-text">
           <AlertTriangle className="w-12 h-12 mx-auto mb-3" aria-hidden="true" />
           <p role="alert" className="text-lg">{error}</p>
           <p className="text-sm text-muted-foreground mt-2 break-all">{fileName}</p>

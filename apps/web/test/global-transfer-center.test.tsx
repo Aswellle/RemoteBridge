@@ -134,7 +134,8 @@ describe('GlobalTransferCenter entries', () => {
     await render(<GlobalTransferChip onOpen={vi.fn()} />);
 
     const button = document.querySelector<HTMLButtonElement>('button');
-    expect(button!.getAttribute('aria-label')).toBe('打开传输中心（1 个进行中）');
+    expect(button!.getAttribute('aria-label')).toBe('打开传输中心：传输 1');
+    expect(button!.getAttribute('aria-label')).toContain(button!.textContent);
   });
 
   it('面板未打开时不渲染对话框节点', async () => {

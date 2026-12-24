@@ -96,7 +96,7 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
           <HardDrive className="h-5 w-5 shrink-0 text-accent-text" aria-hidden="true" />
           <h2 className="font-semibold text-foreground">传输中心</h2>
           {activeRows.length > 0 && (
-            <span className="shrink-0 whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-accent-surface/10 px-2 py-0.5 text-xs text-accent-text">
               {activeRows.length} 进行中
             </span>
           )}
@@ -243,7 +243,7 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
             <div className="flex items-center gap-1 shrink-0">
               {transfer.resumed && (
                 <span
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] bg-warning/15 text-warning"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs bg-warning/15 text-warning"
                   title="刷新后从上次中断处继续"
                 >
                   <RotateCcw className="w-3 h-3" aria-hidden="true" />
@@ -258,7 +258,7 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
               {isActive && (
                 <button
                   onClick={onCancel}
-                  className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-destructive transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-danger-text transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   title="取消"
                   aria-label={`取消 ${transfer.fileName} 的传输`}
                 >
@@ -269,7 +269,7 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
               {isError && (transfer.kind === 'download' || hasRetryableUpload(transfer.id)) && (
                 <button
                   onClick={onRetry}
-                  className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-primary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-accent-text transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   title="重试"
                   aria-label={`重试 ${transfer.fileName} 的传输`}
                 >

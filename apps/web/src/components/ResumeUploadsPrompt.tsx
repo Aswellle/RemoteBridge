@@ -145,7 +145,7 @@ export function ResumeUploadsPrompt() {
                         type="button"
                         onClick={() => void handleRestoreFromHandle(record)}
                         disabled={busy === record.uploadId}
-                        className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-primary/40 bg-primary/10 hover:bg-primary/20 text-primary disabled:opacity-50 transition-colors pointer-coarse:min-h-[44px]"
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-accent-border/40 bg-accent-surface/10 hover:bg-accent-surface/20 text-accent-text disabled:opacity-50 transition-colors pointer-coarse:min-h-[44px]"
                       >
                         <FileKey className="w-3.5 h-3.5" aria-hidden="true" />
                         {busy === record.uploadId ? '恢复中…' : '自动续传'}

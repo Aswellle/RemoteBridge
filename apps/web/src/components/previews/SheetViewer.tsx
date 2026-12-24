@@ -346,7 +346,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
                     <button
                       onClick={() => handleSort(idx)}
                       className={`inline-flex items-center gap-1 text-xs font-medium truncate max-w-[180px] ${
-                        isActive ? 'text-primary' : 'text-foreground hover:text-primary'
+                        isActive ? 'text-accent-text' : 'text-foreground hover:text-accent-text'
                       }`}
                       title={hdr}
                     >

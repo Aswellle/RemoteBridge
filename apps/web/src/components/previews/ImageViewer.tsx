@@ -351,7 +351,7 @@ export default function ImageViewer({ url, fileName, fullscreen = false }: Image
         {/* 加载失败 */}
         {imgError && (
           <div className="absolute inset-0 flex items-center justify-center bg-background z-10">
-            <div className="text-center text-destructive">
+            <div className="text-center text-danger-text">
               <AlertTriangle className="w-8 h-8 mx-auto mb-2" aria-hidden="true" />
               <p role="alert" className="text-sm">图片加载失败</p>
             </div>

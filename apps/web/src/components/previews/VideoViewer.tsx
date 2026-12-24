@@ -697,7 +697,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
                         setPlaybackRate(speed);
                         setShowSpeedMenu(false);
                       }}
-                      className={`block w-full px-4 py-1.5 text-left text-xs transition-colors hover:bg-secondary pointer-coarse:min-h-[44px] ${playbackRate === speed ? 'font-semibold text-primary' : 'text-foreground'}`}
+                      className={`block w-full px-4 py-1.5 text-left text-xs transition-colors hover:bg-secondary pointer-coarse:min-h-[44px] ${playbackRate === speed ? 'font-semibold text-accent-text' : 'text-foreground'}`}
                     >
                       {speed}x
                     </button>

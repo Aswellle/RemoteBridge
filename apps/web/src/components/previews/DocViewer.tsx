@@ -576,8 +576,8 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
                     e.preventDefault();
                     scrollToHeading(h.id);
                   }}
-                  className={`truncate px-3 py-1 text-sm transition-colors hover:text-primary hover:bg-secondary/60 ${
-                    activeToc === h.id ? 'text-primary bg-secondary/60 border-l-2 border-primary' : 'text-foreground/70 border-l-2 border-transparent'
+                  className={`truncate px-3 py-1 text-sm transition-colors hover:text-accent-text hover:bg-secondary/60 ${
+                    activeToc === h.id ? 'text-accent-text bg-secondary/60 border-l-2 border-primary' : 'text-foreground/70 border-l-2 border-transparent'
                   }`}
                   style={{ paddingLeft: `${(h.level - 1) * 12 + 12}px` }}
                   title={h.text}
@@ -599,7 +599,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
           ) : error ? (
             <div className="flex flex-col items-center justify-center h-full gap-3 p-6 text-center">
               <X className="w-10 h-10 text-destructive" aria-hidden="true" />
-              <p role="alert" className="text-sm text-destructive">{error}</p>
+              <p role="alert" className="text-sm text-danger-text">{error}</p>
               <p className="text-xs text-muted-foreground">{fileName}</p>
             </div>
           ) : mode === 'markdown' ? (

@@ -188,7 +188,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
           ? '将覆盖'
           : `将重命名为 ${result.suggestedName ?? '新名称'}`;
       return (
-        <span className={`text-xs ${policy === 'rename' ? 'text-accent-text' : 'text-destructive'}`}>
+        <span className={`text-xs ${policy === 'rename' ? 'text-accent-text' : 'text-danger-text'}`}>
           {label}
         </span>
       );
@@ -274,7 +274,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
                 </p>
               )}
               {targetsError && (
-                <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
+                <p role="alert" className="flex items-start gap-1.5 text-xs text-danger-text">
                   <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
                   无法获取 Host 的上传位置：{targetsError}
                 </p>

@@ -94,6 +94,15 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **Web 文字对比度与图标按钮悬停色修正**：此前多处把填充用途的 `primary`（深色主题
+  在 card 上仅 3.38:1、叠 `bg-primary/10` 更低）或 `destructive` 直接当文字色用，导致
+  「N 进行中」徽标、恢复上传按钮、附件/行内操作图标悬停色、上传冲突与错误提示在深色
+  模式下读不清。统一改为面向文本的语义令牌 `text-accent-text` / `text-danger-text`；
+  危险按钮悬停底色由 `hover:bg-destructive/40` 降到 `hover:bg-destructive/25`（`danger-text`
+  在其上对比度约 4.9:1，满足 AA）；侧栏与全局传输入口的「N 进行中」标签字号从 `11px`
+  提升为 `text-xs`。侧栏断开连接、传输中心、恢复上传提示、上传确认框、设置页连接操作、
+  文档/表格/视频倍速选中态、图片预览与独立预览错误提示一并覆盖。
+
 - **Web 桌面级文件列表交互与移动端元数据层级**：多选支持按住 Shift 连续选择（`selectRange`），
   全选框在部分选中时显示半选（`indeterminate`），工具栏显示「已选择 N 项」与「取消选择」。
   列表键盘支持 `↑` / `↓` 在文件名主按钮之间移动焦点、`Escape` 清空选择。每行末尾新增
