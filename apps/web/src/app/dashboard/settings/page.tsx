@@ -183,11 +183,11 @@ export default function SettingsPage() {
               onChange={(e) => setClientLabel(e.target.value)}
               placeholder="我的设备"
               aria-label="设备标签"
-              className="flex-1 min-w-0 px-3 py-2 bg-secondary border border-border rounded-lg text-foreground text-base sm:text-sm focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
+              className="flex-1 min-w-0 px-3 py-2 bg-secondary border border-border rounded-lg text-foreground text-base sm:text-sm focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent pointer-coarse:min-h-[44px]"
             />
             <button
               onClick={handleSaveLabel}
-              className="shrink-0 flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              className="shrink-0 flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-[44px]"
             >
               <Save className="w-4 h-4" aria-hidden="true" />
               保存
@@ -385,7 +385,7 @@ export default function SettingsPage() {
             <button
               ref={disconnectTriggerRef}
               onClick={() => setConfirmDisconnect(true)}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm font-medium rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm font-medium rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-[44px]"
             >
               <Unlink className="w-4 h-4" aria-hidden="true" />
               断开连接
