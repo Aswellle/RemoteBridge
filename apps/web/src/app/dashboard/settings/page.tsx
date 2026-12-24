@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { formatFileSize } from '@remotebridge/shared';
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
+import { useHydrated } from '@/hooks/useHydrated';
 import { applyTheme, getSavedTheme } from '@/lib/theme';
 import { clearDownloadStaging, getDownloadStagingUsage } from '@/lib/download-manager';
 import { getStorageEstimate, STAGING_TTL_MS, type StagingUsage } from '@/lib/download/opfs-staging';
@@ -42,6 +43,9 @@ export default function SettingsPage() {
     })),
   );
   const { disconnect: wsDisconnect } = useWebSocket();
+  // 会话与主机信息来自 localStorage，服务端预渲染时为 null；水合前先按占位值
+  // 渲染，避免首帧直接渲染持久化值导致水合不匹配
+  const hydrated = useHydrated();
 
   const [clientLabel, setClientLabel] = useState('');
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
@@ -221,9 +225,9 @@ export default function SettingsPage() {
             </div>
             <div className="flex items-start justify-between gap-4">
               <span className="text-sm text-muted-foreground shrink-0">会话 ID</span>
-              <span className="text-sm text-foreground font-mono min-w-0 break-all text-right">{sessionId || '-'}</span>
+              <span className="text-sm text-foreground font-mono min-w-0 break-all text-right">{hydrated ? sessionId || '-' : '-'}</span>
             </div>
-            {hostInfo && (
+            {hydrated && hostInfo && (
               <>
                 <div className="flex items-start justify-between gap-4">
                   <span className="text-sm text-muted-foreground shrink-0">主机名</span>

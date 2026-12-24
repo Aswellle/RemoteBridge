@@ -7,6 +7,7 @@ import { motion } from 'framer-motion';
 import { Wifi, WifiOff, Loader2, Monitor, MessageSquare, Download, FolderOpen, ShieldCheck, ArrowUp, ArrowDown, Info } from 'lucide-react';
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
+import { useHydrated } from '@/hooks/useHydrated';
 import { formatRelativeTime, MESSAGE_STATUS_HINTS, MESSAGE_STATUS_LABELS } from '@remotebridge/shared';
 
 const statCardVariants = {
@@ -51,6 +52,9 @@ export default function DashboardPage() {
     })),
   );
   const { connect } = useWebSocket();
+  // sessionId 由 store 从 localStorage 同步恢复，服务端预渲染时为 null；
+  // 水合前按无会话渲染，避免首帧与预渲染 HTML 不一致
+  const hydrated = useHydrated();
 
   // 建立 WebSocket 连接
   useEffect(() => {
@@ -72,7 +76,7 @@ export default function DashboardPage() {
   // 未连接时展示明确的状态与恢复入口（此前无论连接中、断线还是出错都渲染无限骨架屏，
   // 用户只能盯着加载占位，既不知道发生了什么也没有可操作的出口）
   if (connectionStatus !== 'connected') {
-    const hasSession = Boolean(sessionId);
+    const hasSession = hydrated && Boolean(sessionId);
     const reconnecting = connectionStatus === 'connecting' || connectionStatus === 'disconnected';
     const isError = connectionStatus === 'error';
     const title = !hasSession
