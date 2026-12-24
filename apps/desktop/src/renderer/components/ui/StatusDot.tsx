@@ -33,18 +33,19 @@ const STATUS_LABELS: Record<string, string> = {
 
 
 export function StatusDot({ status, label, className = '' }: StatusDotProps) {
+  // 不设 role="status"：列表中多个状态点若都是 live region，每次刷新会被逐个重复播报。
+  // 状态由可见 label 文本（无 label 时由 sr-only 文本）表达，圆点本身对读屏隐藏。
   return (
-    <span
-      className={'inline-flex items-center gap-1.5 ' + (className || '')}
-      role="status"
-      aria-label={label || STATUS_LABELS[status]}
-    >
+    <span className={'inline-flex items-center gap-1.5 ' + (className || '')}>
       <span
+        aria-hidden="true"
         className={
           'inline-block size-1.5 shrink-0 rounded-full ' + statusClasses[status]
         }
       />
-      {label && <span className="text-xs text-muted-foreground">{label}</span>}
+      {label
+        ? <span className="text-xs text-muted-foreground">{label}</span>
+        : <span className="sr-only">{STATUS_LABELS[status]}</span>}
     </span>
   );
 }

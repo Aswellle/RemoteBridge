@@ -483,7 +483,7 @@ export default function MessagesPage({
           )}
         </div>
         {/* 输入框 */}
-        <div className="px-6 py-3 border-t border-[color-mix(in_srgb,currentColor_8%,transparent)] bg-surface-canvas">
+        <div className="px-6 py-3 border-t border-border/60 bg-surface-canvas">
           {sendError && (
             <div
               role="alert"

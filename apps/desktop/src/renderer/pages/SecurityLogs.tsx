@@ -155,14 +155,30 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
     }
   };
 
-  // 解析 detail JSON
+  // 把 detail JSON 里的字段名与常见原因码翻成可读中文，避免普通用户面对英文枚举
   const parseDetail = (detail: string | null): string => {
     if (!detail) return '-';
+    const KEY_LABELS: Record<string, string> = {
+      path: '路径', reason: '原因', action: '操作', clientLabel: '设备',
+      sessionId: '会话', status: '状态', category: '类别', code: '错误码',
+    };
+    const REASON_LABELS: Record<string, string> = {
+      'system dir': '系统保护目录',
+      'not in whitelist': '不在共享白名单内',
+      'outside whitelist': '超出共享目录范围',
+      'symlink': '符号链接指向共享范围外',
+      'readonly': '只读目录禁止下载',
+    };
     try {
       const obj = JSON.parse(detail);
+      if (!obj || typeof obj !== 'object') return detail;
       return Object.entries(obj)
-        .map(([k, v]) => `${k}: ${v}`)
-        .join(', ');
+        .map(([k, v]) => {
+          const label = KEY_LABELS[k] || k;
+          const text = k === 'reason' && typeof v === 'string' && REASON_LABELS[v] ? REASON_LABELS[v] : String(v);
+          return `${label}：${text}`;
+        })
+        .join('，');
     } catch {
       return detail;
     }
@@ -235,7 +251,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
             <AlertCircle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
             <div className="min-w-0">
               <p className="text-sm text-foreground">{error}</p>
-              {error.includes('无法连接到 Relay') && (
+              {(error.includes('无法连接到 Relay') || error.includes('中继服务器') || error.includes('无法连接到中继')) && (
                 <p className="mt-1 text-xs text-muted-foreground">
                   请先启动本地 Relay 服务器，或在设置中配置远程服务器地址
                 </p>
@@ -243,7 +259,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {error.includes('无法连接到 Relay') && onConfigureRelay && (
+            {(error.includes('无法连接到 Relay') || error.includes('中继服务器') || error.includes('无法连接到中继')) && onConfigureRelay && (
               <Button variant="ghost" onClick={onConfigureRelay}>
                 配置中继
               </Button>
@@ -259,21 +275,29 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
       {/* 日志表格 */}
       <div className="bg-surface-raised rounded-lg overflow-hidden">
         {loading ? (
-          <div className="flex items-center justify-center py-12">
+          <div role="status" className="flex items-center justify-center py-12">
             <Loader2 className="mr-3 size-6 animate-spin text-accent-solid" aria-hidden="true" />
             <span className="text-muted-foreground">加载中…</span>
           </div>
         ) : logs.length === 0 ? (
-          <EmptyState
-            icon={<ClipboardList aria-hidden="true" />}
-            title="暂无安全日志"
-            description="安全事件发生后会自动记录到此处"
-          />
+          error ? (
+            <EmptyState
+              icon={<AlertCircle aria-hidden="true" />}
+              title="未能加载安全日志"
+              description="点击上方「重试」重新查询；筛选条件已保留"
+            />
+          ) : (
+            <EmptyState
+              icon={<ClipboardList aria-hidden="true" />}
+              title="暂无安全日志"
+              description="安全事件发生后会自动记录到此处"
+            />
+          )
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm" aria-label="安全日志">
               <thead>
-                <tr className="border-b border-[color-mix(in_srgb,currentColor_8%,transparent)] text-muted-foreground text-left">
+                <tr className="border-b border-border/60 text-muted-foreground text-left">
                   <th className="px-4 py-3 font-medium">时间</th>
                   <th className="px-4 py-3 font-medium">事件类型</th>
                   <th className="px-4 py-3 font-medium">客户端 ID</th>
@@ -283,7 +307,7 @@ export default function SecurityLogs({ onConfigureRelay }: SecurityLogsProps) {
               </thead>
               <tbody>
                 {logs.map((log) => (
-                  <tr key={log.id} className="border-b border-[color-mix(in_srgb,currentColor_8%,transparent)] hover:bg-surface-hover transition-colors">
+                  <tr key={log.id} className="border-b border-border/60 hover:bg-surface-hover transition-colors">
                     <td className="px-4 py-3 text-foreground whitespace-nowrap tabular-nums">
                       {formatTimestamp(log.createdAt)}
                     </td>

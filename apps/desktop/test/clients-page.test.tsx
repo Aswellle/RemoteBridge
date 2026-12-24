@@ -108,7 +108,7 @@ describe('ClientsPage', () => {
 
     expect(container.querySelector('[role="alert"]')).toBeNull();
     await act(async () => {
-      buttonByText(container, '取消信任').click();
+      buttonByText(container, '取消标记').click();
     });
     await settle();
 
