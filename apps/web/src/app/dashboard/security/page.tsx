@@ -209,7 +209,7 @@ export default function SecurityPage() {
         </div>
         <button
           onClick={refreshWithCurrentFilters}
-          className="px-4 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="px-4 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           刷新
         </button>

@@ -207,7 +207,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 ml-2 sm:ml-4">
               <button
                 onClick={handleOpenNewTab}
-                className="flex items-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
+                className="pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] flex items-center justify-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
                 title="在新标签页全屏打开"
                 aria-label="新标签页打开"
               >
@@ -218,7 +218,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
                 <button
                   onClick={handleShare}
                   disabled={sharing}
-                  className="flex items-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-secondary hover:bg-secondary/80 disabled:opacity-60 text-foreground text-sm rounded-lg transition-colors"
+                  className="pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] flex items-center justify-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-secondary hover:bg-secondary/80 disabled:opacity-60 text-foreground text-sm rounded-lg transition-colors"
                   title="分享文件"
                   aria-label="分享文件"
                 >
@@ -228,7 +228,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
               )}
               <button
                 onClick={handleDownload}
-                className="flex items-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors"
+                className="pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] flex items-center justify-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors"
                 aria-label="下载文件"
               >
                 <Download className="w-4 h-4" aria-hidden="true" />
@@ -236,7 +236,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
               </button>
               <button
                 onClick={onClose}
-                className="flex items-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
+                className="pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] flex items-center justify-center gap-1.5 p-2 sm:px-4 sm:py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
                 aria-label="关闭预览"
               >
                 <X className="w-4 h-4" aria-hidden="true" />

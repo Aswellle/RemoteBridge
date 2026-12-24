@@ -227,7 +227,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
               checked={selectableFiles.length > 0 && selectableFiles.every((entry) => selectedPaths.has(entry.path))}
               onChange={toggleAll}
               aria-label="全选本页文件"
-              className="h-4 w-4 accent-primary"
+              className="h-4 w-4 accent-primary pointer-coarse:h-6 pointer-coarse:w-6"
             />
             全选本页文件
           </label>
@@ -239,7 +239,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
               type="button"
               onClick={downloadSelected}
               disabled={selectedEntries.length === 0}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-primary-foreground text-xs font-medium rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-primary-foreground text-xs font-medium rounded-lg transition-colors pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               下载选中 ({selectedEntries.length})
@@ -302,7 +302,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
                   ref={prevPageRef}
                   onClick={goToPrevPage}
                   disabled={paged.page === 0}
-                  className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] rounded border border-border hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] rounded border border-border hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
                   aria-label="上一页"
                 >
                   <ChevronLeft className="w-4 h-4" aria-hidden="true" />
@@ -311,7 +311,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
                   ref={nextPageRef}
                   onClick={goToNextPage}
                   disabled={paged.page >= paged.totalPages - 1}
-                  className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] rounded border border-border hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] rounded border border-border hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
                   aria-label="下一页"
                 >
                   <ChevronRight className="w-4 h-4" aria-hidden="true" />
@@ -382,7 +382,7 @@ const FileRow = memo(function FileRow({
     <div
       // 移动端两列（名称自适应 + 大小按内容宽度），避免 12 列网格把大小列压到几像素；
       // md 起恢复 12 列布局
-      className="grid grid-cols-[minmax(0,1fr)_auto_auto] md:grid-cols-12 gap-4 px-4 md:px-6 py-3 md:py-4 hover:bg-secondary/50 transition-colors items-center min-h-[44px]"
+      className="grid grid-cols-[minmax(0,1fr)_auto_auto] md:grid-cols-12 gap-4 px-4 md:px-6 py-3 md:py-4 hover:bg-secondary/50 active:bg-secondary/60 transition-colors items-center min-h-[44px]"
       onClick={handleClick}
     >
       {/* 名称 */}
@@ -396,7 +396,7 @@ const FileRow = memo(function FileRow({
             onKeyDown={(event) => event.stopPropagation()}
             onChange={() => onToggleSelected(entry)}
             aria-label={`选择 ${entry.name}`}
-            className="w-4 h-4 mr-2 shrink-0 accent-primary cursor-pointer disabled:cursor-not-allowed"
+            className="w-4 h-4 mr-2 shrink-0 accent-primary cursor-pointer disabled:cursor-not-allowed pointer-coarse:h-6 pointer-coarse:w-6"
           />
         ) : (
           <span className="w-4 mr-2 shrink-0" aria-hidden="true" />
@@ -461,7 +461,7 @@ const FileRow = memo(function FileRow({
             }}
             aria-label={`下载 ${entry.name}`}
             title={`下载 ${entry.name}`}
-            className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-primary pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
           </button>

@@ -107,7 +107,7 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
               <button
                 type="button"
                 onClick={clearCompletedDownloads}
-                className="flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-secondary rounded transition-colors"
+                className="flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-secondary rounded transition-colors pointer-coarse:min-h-[44px]"
                 title="仅清除状态为已完成的下载记录，不影响上传与失败/取消的任务"
               >
                 <Trash2 className="w-3 h-3" aria-hidden="true" />
@@ -119,7 +119,7 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
                 type="button"
                 onClick={onClose}
                 aria-label="关闭传输中心"
-                className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+                className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -141,7 +141,7 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
             type="button"
             onClick={() => setActiveTab(tab.key)}
             aria-pressed={activeTab === tab.key}
-            className={`flex min-w-0 items-center justify-center whitespace-nowrap rounded-full px-1 py-1 text-xs transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`flex min-w-0 items-center justify-center whitespace-nowrap rounded-full px-1 py-1 text-xs transition-colors pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
               activeTab === tab.key
                 ? 'bg-primary text-primary-foreground'
                 : 'bg-secondary text-muted-foreground hover:text-foreground'

@@ -68,7 +68,7 @@ function SidebarContent({
           type="button"
           onClick={onClose}
           aria-label="关闭导航菜单"
-          className="lg:hidden p-1 rounded hover:bg-secondary text-muted-foreground"
+          className="rounded p-1 text-muted-foreground hover:bg-secondary pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] lg:hidden"
         >
           <X className="w-5 h-5" aria-hidden="true" />
         </button>
@@ -310,7 +310,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           aria-label="打开导航菜单"
           aria-expanded={sidebarOpen}
           aria-controls="mobile-nav-drawer"
-          className="p-2 rounded-lg bg-card border border-border text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+          className="rounded-lg border border-border bg-card p-2 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
         >
           <Menu className="w-5 h-5" aria-hidden="true" />
         </button>

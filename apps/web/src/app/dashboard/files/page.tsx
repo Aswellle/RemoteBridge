@@ -332,7 +332,7 @@ export default function FilesPage() {
 
       {/* 移动端: 传输摘要条（固定底部，不占用文件浏览首屏） */}
       <div
-        className="xl:hidden fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card px-4 py-2 shadow-lg"
+        className="xl:hidden fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card px-4 pt-2 pb-[calc(0.5rem_+_env(safe-area-inset-bottom))] shadow-lg"
         inert={transferOpen}
       >
         <MobileTransferSummary
@@ -356,7 +356,7 @@ export default function FilesPage() {
           aria-modal="true"
           aria-label="传输中心"
           tabIndex={-1}
-          className="absolute inset-x-0 bottom-0 flex h-[min(75dvh,560px)] flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card shadow-2xl focus:outline-hidden"
+          className="absolute inset-x-0 bottom-0 flex h-[min(75dvh,560px)] flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card pb-[env(safe-area-inset-bottom)] shadow-2xl focus:outline-hidden"
         >
           <TransferCenter onClose={closeTransferSheet} />
         </div>
@@ -413,7 +413,7 @@ function MobileTransferSummary({
       onClick={onOpen}
       aria-expanded={open}
       aria-controls="mobile-transfer-sheet"
-      className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-foreground transition-colors hover:bg-secondary/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-foreground transition-colors hover:bg-secondary/60 pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
     >
       <HardDrive className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
       <span className="shrink-0 font-medium">传输中心</span>

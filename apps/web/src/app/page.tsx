@@ -133,7 +133,7 @@ export default function HomePage() {
     new Date(ts).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
   return (
-    <div className="min-h-screen flex bg-linear-to-br/srgb from-background to-[hsl(var(--secondary)/0.4)]">
+    <div className="flex min-h-dvh bg-linear-to-br/srgb from-background to-[hsl(var(--secondary)/0.4)]">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg"

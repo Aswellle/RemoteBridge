@@ -151,14 +151,14 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
           <div className="w-px h-4 bg-secondary" />
           <button
             onClick={() => setShowLineNumbers(v => !v)}
-            className={`flex items-center gap-1 px-2 py-1 text-xs rounded ${showLineNumbers ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground'}`}
+            className={`flex items-center gap-1 px-2 py-1 text-xs rounded pointer-coarse:min-h-[44px] ${showLineNumbers ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground'}`}
           >
             <Hash className="w-3 h-3" aria-hidden="true" />
             行号
           </button>
           <button
             onClick={() => setWordWrap(v => !v)}
-            className={`flex items-center gap-1 px-2 py-1 text-xs rounded ${wordWrap ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground'}`}
+            className={`flex items-center gap-1 px-2 py-1 text-xs rounded pointer-coarse:min-h-[44px] ${wordWrap ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground'}`}
           >
             <WrapText className="w-3 h-3" aria-hidden="true" />
             自动换行
@@ -167,7 +167,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
           <select
             value={encoding}
             onChange={e => setEncoding(e.target.value as TextEncoding)}
-            className="text-xs px-2 py-1 bg-secondary text-foreground rounded cursor-pointer border-0 focus:outline-hidden focus:ring-2 focus:ring-ring"
+            className="cursor-pointer rounded border-0 bg-secondary px-2 py-1 text-xs text-foreground focus:outline-hidden focus:ring-2 focus:ring-ring pointer-coarse:min-h-[44px] pointer-coarse:text-base"
             title="切换文件编码"
             aria-label="文件编码"
           >
@@ -177,11 +177,11 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
           </select>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={handleZoomOut} className="p-1 hover:bg-secondary rounded" title="缩小字体" aria-label="缩小字体">
+          <button onClick={handleZoomOut} className="inline-flex items-center justify-center rounded p-1 hover:bg-secondary pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]" title="缩小字体" aria-label="缩小字体">
             <ZoomOut className="w-4 h-4" aria-hidden="true" />
           </button>
           <span className="text-xs text-muted-foreground">{fontSize}px</span>
-          <button onClick={handleZoomIn} className="p-1 hover:bg-secondary rounded" title="放大字体" aria-label="放大字体">
+          <button onClick={handleZoomIn} className="inline-flex items-center justify-center rounded p-1 hover:bg-secondary pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]" title="放大字体" aria-label="放大字体">
             <ZoomIn className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>

@@ -37,7 +37,7 @@ export default function Breadcrumb({ items, onNavigate }: BreadcrumbProps) {
             // 可点击的上级目录（使用 accent-text 文字令牌：深色主题下 primary 仅 3.80:1）
             <button
               onClick={() => onNavigate(item.path)}
-              className="inline-flex min-h-[24px] items-center text-accent-text hover:underline"
+              className="inline-flex min-h-[24px] items-center text-accent-text hover:underline pointer-coarse:min-h-[44px]"
             >
               {item.name}
             </button>

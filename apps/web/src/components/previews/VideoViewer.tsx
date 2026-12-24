@@ -509,7 +509,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
       {/* Bottom controls bar：视频画面始终是深色背景，控件统一使用固定的浅色，
           不随明/暗主题取 text-foreground（浅色主题下会变成深色而看不清） */}
       <div
-        className={`absolute bottom-0 left-0 right-0 z-20 bg-linear-to-t/srgb from-black/90 via-black/65 to-transparent pt-10 px-3 pb-3 sm:px-4 transition-opacity duration-300 ${showControls ? 'opacity-100' : 'invisible opacity-0'}`}
+        className={`absolute bottom-0 left-0 right-0 z-20 bg-linear-to-t/srgb from-black/90 via-black/65 to-transparent pt-10 px-3 pb-[calc(0.75rem_+_env(safe-area-inset-bottom))] sm:px-4 transition-opacity duration-300 ${showControls ? 'opacity-100' : 'invisible opacity-0'}`}
         onMouseMove={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
@@ -525,7 +525,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
           aria-valuenow={Math.round(currentTime)}
           aria-valuetext={`${formatTime(currentTime)} / ${formatTime(duration)}`}
           aria-orientation="horizontal"
-          className="group relative h-2 mb-3 cursor-pointer rounded-full bg-white/30 hover:h-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white transition-[height]"
+          className="group relative mb-3 h-2 cursor-pointer rounded-full bg-white/30 transition-[height] hover:h-3 pointer-coarse:h-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           onPointerDown={handleProgressPointerDown}
           onKeyDown={handleProgressKeyDown}
         >
@@ -553,7 +553,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
             {/* Play / Pause */}
             <button
               onClick={togglePlay}
-              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               aria-label={isPlaying ? '暂停' : '播放'}
               title={isPlaying ? '暂停 (Space)' : '播放 (Space)'}
             >
@@ -564,7 +564,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
             <div className="flex items-center gap-1 sm:gap-1.5">
               <button
                 onClick={toggleMute}
-                className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 aria-label={isMuted ? '取消静音' : '静音'}
                 title={isMuted ? '取消静音 (M)' : '静音 (M)'}
               >
@@ -630,7 +630,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
                         setPlaybackRate(speed);
                         setShowSpeedMenu(false);
                       }}
-                      className={`block w-full px-4 py-1.5 text-xs text-left transition-colors hover:bg-secondary ${playbackRate === speed ? 'text-primary font-semibold' : 'text-foreground'}`}
+                      className={`block w-full px-4 py-1.5 text-left text-xs transition-colors hover:bg-secondary pointer-coarse:min-h-[44px] ${playbackRate === speed ? 'font-semibold text-primary' : 'text-foreground'}`}
                     >
                       {speed}x
                     </button>
@@ -642,7 +642,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
             {/* Picture-in-Picture */}
             <button
               onClick={togglePip}
-              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               aria-label="画中画"
               title="画中画"
             >
@@ -652,7 +652,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
             {/* Fullscreen */}
             <button
               onClick={toggleFullscreen}
-              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               aria-label={document.fullscreenElement ? '退出全屏' : '全屏'}
               title={document.fullscreenElement ? '退出全屏 (F)' : '全屏 (F)'}
             >

@@ -174,6 +174,35 @@
     outline: 2px solid hsl(var(--ring));
     outline-offset: 2px;
   }
+
+  /* ===== 触屏基线 ===== */
+  html {
+    /* iOS 横屏会自动放大正文；锁回 100% 让字号只由设计决定 */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  html,
+  body {
+    /* 点击时闪出的半透明高亮方块是浏览器 chrome，会让应用看起来像网页 */
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    /* 下拉刷新会整页重载：进行中的传输、会话与滚动位置会一起丢失 */
+    overscroll-behavior-y: contain;
+  }
+
+  /* 触屏点击不再等 300ms 判断双击缩放；双指缩放仍保留（不锁 user-scalable） */
+  button,
+  a,
+  [role='button'],
+  input[type='checkbox'],
+  input[type='radio'],
+  select,
+  label {
+    touch-action: manipulation;
+  }
 }
 
 body {

@@ -434,7 +434,8 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
   const zoomOut = () => setFontSize((s) => Math.max(s - 2, 10));
 
   return (
-    <div className="flex flex-col h-screen bg-background text-foreground">
+    // h-dvh 而非 h-screen：iOS 地址栏伸缩时 100vh 比可视区域高，底部工具栏会被裁掉
+    <div className="flex h-dvh flex-col bg-background pb-[env(safe-area-inset-bottom)] text-foreground">
       {/* —— 顶部工具栏 —— */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 bg-card border-b border-border flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
@@ -536,7 +537,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
               }}
               placeholder="搜索…（回车下一个，Shift+回车上一个）"
               aria-label="搜索文档内容"
-              className="flex-1 bg-transparent text-sm px-2 py-1.5 focus:outline-hidden focus:ring-2 focus:ring-ring rounded-md placeholder:text-muted-foreground"
+              className="flex-1 bg-transparent text-base sm:text-sm px-2 py-1.5 focus:outline-hidden focus:ring-2 focus:ring-ring rounded-md placeholder:text-muted-foreground"
             />
             {query && (
               <span className="text-xs text-muted-foreground whitespace-nowrap">

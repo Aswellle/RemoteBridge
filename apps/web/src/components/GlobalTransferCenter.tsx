@@ -67,7 +67,7 @@ export function GlobalTransferChip({ onOpen }: { onOpen: OpenHandler }) {
         onClick={onOpen}
         aria-haspopup="dialog"
         aria-label={activeCount > 0 ? `打开传输中心（${activeCount} 个进行中）` : '打开传输中心'}
-        className="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-2 text-xs font-medium text-foreground shadow-sm transition-colors hover:bg-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-2 text-xs font-medium text-foreground shadow-sm transition-colors hover:bg-secondary pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
       >
         <HardDrive className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
         <span>传输</span>
