@@ -12,6 +12,7 @@ import { initTheme } from '@/lib/theme';
 import { ResumeUploadsPrompt } from '@/components/ResumeUploadsPrompt';
 import { GlobalTransferChip, GlobalTransferDialog, SidebarTransferEntry } from '@/components/GlobalTransferCenter';
 import { useDialogA11y } from '@/components/ui/Dialog';
+import { deriveWebConnectionView } from '@remotebridge/shared';
 
 const NAV_ITEMS = [
   { href: '/dashboard', label: '概览', icon: LayoutDashboard, exact: true },
@@ -29,6 +30,9 @@ type ConnectionStatus = ReturnType<typeof useAppStore.getState>['connectionStatu
 function SidebarContent({
   pathname,
   connectionStatus,
+  sessionId,
+  hostName,
+  hostOnline,
   unreadCount,
   transferEntry,
   onNavClick,
@@ -38,6 +42,9 @@ function SidebarContent({
 }: {
   pathname: string;
   connectionStatus: ConnectionStatus;
+  sessionId: string | null;
+  hostName?: string | null;
+  hostOnline?: boolean | null;
   unreadCount: number;
   transferEntry?: React.ReactNode;
   onNavClick: () => void;
@@ -76,7 +83,7 @@ function SidebarContent({
 
       {/* 导航（始终可见 —— 不依赖连接状态，重连期间也能正常切换页面）。
           悬停/选中只用颜色与背景的平稳过渡，不做位移和滑动动画 */}
-      <nav className="flex-1 mt-2">
+      <nav aria-label="主导航" className="mt-2 flex-1">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = isActive(item);
@@ -115,36 +122,48 @@ function SidebarContent({
 
       {transferEntry}
 
-      {/* 底部: 连接状态 + 断开 */}
+      {/* 底部: 连接状态 + 断开（区分「WS 已连但 Host 离线」「自动重连中」「无会话」，不再一概显示绿色已连接） */}
       <div className="p-4 border-t border-border">
-        <div className="flex items-center mb-3" aria-live="polite">
-          <div
-            aria-hidden="true"
-            className={`w-2 h-2 rounded-full mr-2 ${
-              connectionStatus === 'connected'
-                ? 'bg-success animate-pulse'
-                : connectionStatus === 'connecting'
-                ? 'bg-warning animate-pulse'
-                : connectionStatus === 'error'
-                ? 'bg-destructive'
-                : 'bg-muted-foreground'
-            }`}
-          />
-          <span className="text-xs text-muted-foreground">
-            {connectionStatus === 'connected'
-              ? '已连接'
-              : connectionStatus === 'connecting'
-              ? '连接中…'
-              : connectionStatus === 'error'
-              ? '连接错误'
-              : '未连接'}
-          </span>
+        <div className="mb-3" aria-live="polite">
+          {(() => {
+            const view = deriveWebConnectionView({
+              connectionStatus,
+              sessionId,
+              hostOnline,
+            });
+            const dotClass =
+              view.tone === 'online'
+                ? 'bg-success'
+                : view.tone === 'danger'
+                  ? 'bg-destructive'
+                  : view.tone === 'warning' || view.tone === 'connecting'
+                    ? 'bg-warning'
+                    : 'bg-muted-foreground';
+            return (
+              <>
+                <div className="flex items-center">
+                  <span aria-hidden="true" className={`mr-2 h-2 w-2 shrink-0 rounded-full ${dotClass} ${view.tone === 'connecting' ? 'animate-pulse' : ''}`} />
+                  <span className="text-xs font-medium text-foreground">{view.statusLabel}</span>
+                </div>
+                {sessionId && view.key !== 'connected' && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {view.key === 'host_offline' ? '中继在线，等待桌面端上线' : '会话已保留，恢复后自动更新'}
+                  </p>
+                )}
+                {hostName && (
+                  <p className="mt-1 truncate text-xs text-muted-foreground" title={hostName}>
+                    目标：{hostName}
+                  </p>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         {connectionStatus === 'connected' && !confirmingReturn && (
           <button
             onClick={onDisconnect}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm rounded-lg transition-colors pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-destructive/20 hover:bg-destructive/25 text-danger-text text-sm rounded-lg transition-colors pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Unlink className="w-4 h-4" aria-hidden="true" />
             断开连接
@@ -187,10 +206,12 @@ function SidebarContent({
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { connectionStatus, sessionId, disconnect, unreadCount } = useAppStore(
+  const { connectionStatus, sessionId, hostName, hostOnline, disconnect, unreadCount } = useAppStore(
     useShallow((s) => ({
       connectionStatus: s.connectionStatus,
       sessionId: s.sessionId,
+      hostName: s.hostInfo?.name ?? null,
+      hostOnline: s.hostInfo?.online ?? null,
       disconnect: s.disconnect,
       unreadCount: s.unreadCount,
     })),
@@ -293,6 +314,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <SidebarContent
           pathname={pathname}
           connectionStatus={connectionStatus}
+          sessionId={sessionId}
+          hostName={hostName}
+          hostOnline={hostOnline}
           unreadCount={unreadCount}
           transferEntry={transferEntry}
           onNavClick={handleNavClick}
@@ -345,6 +369,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <SidebarContent
                 pathname={pathname}
                 connectionStatus={connectionStatus}
+                sessionId={sessionId}
+                hostName={hostName}
+                hostOnline={hostOnline}
                 unreadCount={unreadCount}
                 onNavClick={handleNavClick}
                 onDisconnect={handleDisconnect}

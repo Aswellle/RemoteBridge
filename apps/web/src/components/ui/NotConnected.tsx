@@ -1,7 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { WifiOff, type LucideIcon } from 'lucide-react';
+import { WifiOff, RefreshCw, Loader2, AlertTriangle, MonitorOff, type LucideIcon } from 'lucide-react';
+import { deriveWebConnectionView } from '@remotebridge/shared';
+import { useAppStore } from '@/store/app-store';
+import { useWebSocket } from '@/hooks/useWebSocket';
 
 interface NotConnectedProps {
   icon?: LucideIcon;
@@ -9,28 +12,117 @@ interface NotConnectedProps {
   description?: string;
 }
 
+/**
+ * 连接不可用状态面板（按真实状态分层，不再把所有非 connected 状态合并成「前往连接」）。
+ *
+ * 设计依据：指南 H（System States）——
+ * - 已有会话时断线/连接中：显示自动重连与「立即重试」，明确会话已保留、无需重输连接码；
+ *   绝不把用户引导到 `/`（`/` 检测到 sessionId 会立刻弹回 `/dashboard`，形成死循环）。
+ * - 只有真正没有会话（或用户主动断开清除会话）时，才提供「前往连接」入口。
+ */
 export default function NotConnected({
   icon: Icon = WifiOff,
-  title = '未连接到远程主机',
-  description = '请先在连接页面输入连接码，建立与远程主机的连接',
+  title,
+  description,
 }: NotConnectedProps) {
-  return (
-    <div className="flex items-center justify-center h-full p-8">
-      <div className="text-center max-w-xs">
-        <div
-          className="w-16 h-16 rounded-2xl bg-muted/50 flex items-center justify-center mx-auto mb-5"
-          aria-hidden="true"
-        >
-          <Icon className="w-8 h-8 text-muted-foreground" aria-hidden="true" />
+  const connectionStatus = useAppStore((s) => s.connectionStatus);
+  const sessionId = useAppStore((s) => s.sessionId);
+  const hostInfo = useAppStore((s) => s.hostInfo);
+  const setConnectionStatus = useAppStore((s) => s.setConnectionStatus);
+  const { connect } = useWebSocket();
+
+  const view = deriveWebConnectionView({
+    connectionStatus,
+    sessionId,
+    hostOnline: hostInfo?.online,
+  });
+
+  // 无会话：保留原有引导外观与文案（兼容既有测试与首次使用心智）
+  if (view.key === 'no_session') {
+    return (
+      <div className="flex h-full items-center justify-center p-6 sm:p-8">
+        <div className="max-w-xs text-center">
+          <div
+            className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-muted/50"
+            aria-hidden="true"
+          >
+            <Icon className="h-8 w-8 text-muted-foreground" />
+          </div>
+          <p className="mb-2 text-base font-semibold text-foreground">{title || '未连接到远程主机'}</p>
+          <p className="mb-6 text-sm leading-relaxed text-muted-foreground">
+            {description || '请先在连接页面输入连接码，建立与远程主机的连接'}
+          </p>
+          <Link
+            href="/"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          >
+            前往连接
+          </Link>
         </div>
-        <p className="text-base font-semibold text-foreground mb-2">{title}</p>
-        <p className="text-sm text-muted-foreground mb-6 leading-relaxed">{description}</p>
-        <Link
-          href="/"
-          className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium rounded-lg transition-colors"
-        >
-          前往连接
-        </Link>
+      </div>
+    );
+  }
+
+  const isConnecting = view.key === 'connecting';
+  const isOfflineHost = view.key === 'host_offline';
+  const StatusIcon = isConnecting ? Loader2 : isOfflineHost ? MonitorOff : view.key === 'error' ? AlertTriangle : WifiOff;
+
+  const handleRetry = () => {
+    setConnectionStatus('connecting');
+    connect();
+  };
+
+  return (
+    <div className="flex h-full items-center justify-center p-6 sm:p-8" role="status" aria-live="polite">
+      <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 text-left">
+        <div className="flex items-start gap-4">
+          <div
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
+              view.tone === 'danger'
+                ? 'bg-destructive/10 text-danger-text'
+                : isConnecting
+                  ? 'bg-accent-surface/10 text-accent-text'
+                  : 'bg-warning/10 text-warning'
+            }`}
+            aria-hidden="true"
+          >
+            <StatusIcon className={`h-5 w-5 ${isConnecting ? 'animate-spin' : ''}`} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-base font-semibold text-foreground">{view.title}</p>
+            {hostInfo?.name && (
+              <p className="mt-0.5 text-xs text-muted-foreground">目标主机：{hostInfo.name}</p>
+            )}
+            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{view.description}</p>
+            <p className="mt-2 text-xs text-muted-foreground">
+              会话仍然保留，恢复后本页会自动更新，无需重新输入连接码。
+            </p>
+
+            <div className="mt-5 flex flex-wrap items-center gap-2">
+              {(view.canRetry || isOfflineHost) && (
+                <button
+                  type="button"
+                  onClick={handleRetry}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-accent-solid px-4 text-sm font-medium text-primary-foreground transition-colors hover:brightness-110 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                  立即重试连接
+                </button>
+              )}
+              {isConnecting && (
+                <span className="inline-flex min-h-[44px] items-center text-xs text-muted-foreground">
+                  自动重连进行中…
+                </span>
+              )}
+              <Link
+                href="/"
+                className="inline-flex min-h-[44px] items-center rounded-lg border border-border px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                重新输入连接码
+              </Link>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

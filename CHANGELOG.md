@@ -94,6 +94,20 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **Web 连接状态分层展示与断线恢复不丢页面**：`NotConnected` 组件此前把所有非
+  `connected` 状态一律渲染成「未连接到远程主机 / 前往连接」，而 `/` 检测到 `sessionId`
+  又会立刻弹回 `/dashboard`，短暂断网或切换网络时用户被卡在「踢回首页 → 弹回仪表盘」
+  死循环，且没有任何重试入口。现在按共享的 `deriveWebConnectionView` 分层：有会话但
+  断线时显示「连接中断，正在自动重连…」与「立即重试连接」，明确提示会话已保留、无需
+  重新输入连接码；只有无会话时才显示「前往连接」。侧栏底部状态区分「已连接」「重连中」
+  「主机离线」（WS 在线但 `hostInfo.online === false`，或收到 Relay `PEER_OFFLINE`），
+  不再一概绿灯「已连接」，并显示目标主机名。WS 断线重连成功后自动刷新当前目录（含非根
+  子目录），主机从离线恢复上线（`HOST_ONLINE`）时也刷新当前目录。消息页历史加载失败
+  不再伪装成「暂无消息」，提供内联错误与「重试加载」（`loadMessageHistory` 失败向上
+  抛出并由调用方兜底）；安全日志页查询失败时不显示「暂无安全日志」假空态，错误信息
+  中文化（403/401/网络不可达）并提供「重试加载」按钮，loading 加 `role="status"`。
+  侧栏主导航补 `aria-label="主导航"`。
+
 - **Web 文件目录空间导航与面包屑边界**：`listDir` 此前在发送请求时就把 `currentPath`
   改成目标路径，一旦目录被 Host 拒绝（不在白名单/非递归/不存在），面包屑已经变成被拒
   目录而文件列表还是上一个目录的内容。现在只乐观记录 `requestedPath`，收到

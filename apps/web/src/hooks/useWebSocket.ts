@@ -53,6 +53,7 @@ export class WebSocketManager {
    * 回退原因关联起来；重连后旧样本不会被误认为同一条连接。
    */
   private connectionId: string | null = null;
+  private hasOpenedOnce = false;
 
   constructor(
     private url: string,
@@ -133,11 +134,20 @@ export class WebSocketManager {
 
     this.ws.onopen = () => {
       logger.info('WebSocket 连接成功');
+      const isReconnect = this.hasOpenedOnce;
+      this.hasOpenedOnce = true;
       this.reconnectAttempts = 0;
       this.reconnectDelay = 1000;
       this.connectionId = crypto.randomUUID();
       this.store.getState().setConnectionStatus('connected');
       this.store.getState().setWsInstance(this.ws);
+      // 断线重连成功后主动刷新当前目录（含非根子目录）：
+      // 此前只在收到 HOST_ONLINE 且目录为空时才补拉，WS 单独抖动重连后列表会长期停留在过期内容
+      if (isReconnect) {
+        const { currentPath, listDir: reloadDir, listAllowed: reloadAllowed } = this.store.getState();
+        if (currentPath) reloadDir(currentPath);
+        else reloadAllowed();
+      }
       // 刷新前未完成、且有持久化源句柄的上传：权限仍在时自动恢复
       void this.store.getState().restoreUploadSources();
       // 断线前未完成的可续传上传：连接就绪后立即向 Host 查询已写入位置
@@ -556,6 +566,10 @@ export class WebSocketManager {
           });
         }
         if (p?.code === 'PEER_OFFLINE') {
+          const currentHost = this.store.getState().hostInfo;
+          if (currentHost && currentHost.online !== false) {
+            this.store.getState().setHostInfo({ ...currentHost, online: false });
+          }
           toast.error('远程主机未连接', {
             description: '主机端需要保持在线，恢复后会自动刷新文件列表',
             id: 'peer-offline',

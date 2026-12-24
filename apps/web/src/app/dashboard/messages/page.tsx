@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { MessageSquare, ArrowUp, ArrowDown, Paperclip, File, CheckCircle2, XCircle, Loader2, MinusCircle } from 'lucide-react';
 import { toast } from 'sonner';
@@ -32,9 +32,10 @@ const ACCEPTED_FILE_TYPES = [
 
 
 export default function MessagesPage() {
-  const { connectionStatus, messages, sendMessage, sendFile, markMessagesRead, sessionId, loadMessageHistory } = useAppStore(
+  const { connectionStatus, hostOnline, messages, sendMessage, sendFile, markMessagesRead, sessionId, loadMessageHistory } = useAppStore(
     useShallow((s) => ({
       connectionStatus: s.connectionStatus,
+      hostOnline: s.hostInfo?.online ?? null,
       messages: s.messages,
       sendMessage: s.sendMessage,
       sendFile: s.sendFile,
@@ -47,6 +48,7 @@ export default function MessagesPage() {
   const [sendError, setSendError] = useState('');
   const [keyboardInset, setKeyboardInset] = useState(0);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<File[] | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -198,21 +200,24 @@ export default function MessagesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages]);
 
-  // 加载历史消息
-  useEffect(() => {
-    async function loadHistory() {
-      if (!sessionId || connectionStatus !== 'connected') return;
-      try {
-        setIsLoadingHistory(true);
-        await loadMessageHistory(sessionId);
-      } catch (err) {
-        logger.error('加载消息历史失败:', err);
-      } finally {
-        setIsLoadingHistory(false);
-      }
+  // 加载历史消息（可重试）
+  const retryHistory = useCallback(async () => {
+    if (!sessionId || connectionStatus !== 'connected') return;
+    setIsLoadingHistory(true);
+    setHistoryError(false);
+    try {
+      await loadMessageHistory(sessionId);
+    } catch (err) {
+      logger.error('加载消息历史失败:', err);
+      setHistoryError(true);
+    } finally {
+      setIsLoadingHistory(false);
     }
-    loadHistory();
   }, [sessionId, connectionStatus, loadMessageHistory]);
+
+  useEffect(() => {
+    void retryHistory();
+  }, [retryHistory]);
 
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
@@ -232,7 +237,7 @@ export default function MessagesPage() {
     setPendingNewCount(0);
   };
 
-  if (connectionStatus !== 'connected') {
+  if (connectionStatus !== 'connected' || hostOnline === false) {
     return <NotConnected icon={MessageSquare} description="连接后可与远程主机实时发送消息和传输文件" />;
   }
 
@@ -259,7 +264,7 @@ export default function MessagesPage() {
           tabIndex={0}
         >
           {isLoadingHistory && (
-            <div className="space-y-4">
+            <div role="status" aria-label="正在加载历史消息" className="space-y-4">
               {[0, 1, 2, 3, 4].map((i) => (
                 <div key={i} className={`flex ${i % 2 === 0 ? 'justify-start' : 'justify-end'}`}>
                   <div className={`max-w-[70%] px-4 py-3 rounded-2xl ${i % 2 === 0 ? 'rounded-bl-md' : 'rounded-br-md'}`}>
@@ -270,7 +275,20 @@ export default function MessagesPage() {
               ))}
             </div>
           )}
-          {messages.length === 0 && !isLoadingHistory ? (
+          {messages.length === 0 && !isLoadingHistory && historyError ? (
+            <div className="text-center text-muted-foreground py-12" role="alert">
+              <MessageSquare className="w-10 h-10 mx-auto mb-2 text-muted-foreground" aria-hidden="true" />
+              <p className="font-medium text-foreground">历史消息加载失败</p>
+              <p className="text-sm mt-1">请检查网络连接后重试；历史加载成功前不代表当前没有消息。</p>
+              <button
+                type="button"
+                onClick={() => void retryHistory()}
+                className="mt-4 inline-flex min-h-[36px] items-center justify-center rounded-md border border-border bg-secondary px-4 text-sm text-foreground transition-colors hover:bg-secondary/80 pointer-coarse:min-h-[44px]"
+              >
+                重试加载
+              </button>
+            </div>
+          ) : messages.length === 0 && !isLoadingHistory ? (
             <div className="text-center text-muted-foreground py-12">
               <MessageSquare className="w-10 h-10 mx-auto mb-2 text-muted-foreground" aria-hidden="true" />
               <p>暂无消息</p>

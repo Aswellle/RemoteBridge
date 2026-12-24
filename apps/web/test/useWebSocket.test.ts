@@ -398,6 +398,23 @@ describe('WebSocketManager', () => {
       return { manager, store, ws };
     }
 
+    it('refreshes the current non-root directory when the WebSocket reconnects', async () => {
+      mockTicketSuccess('t1');
+      const { manager, store } = createManager();
+      store.state.currentPath = '/share/sub';
+      await manager.connect();
+      MockWebSocket.instances[0].readyState = MockWebSocket.CLOSED;
+      store.state.listDir.mockClear();
+      store.state.listAllowed.mockClear();
+
+      // 首次建连已在上面完成（hasOpenedOnce=true）；模拟重连后的第二次 onopen
+      mockTicketSuccess('t2');
+      await manager.connect();
+      const ws2 = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      ws2.onopen?.();
+      expect(store.state.listDir).toHaveBeenCalledWith('/share/sub');
+    });
+
     it('routes an inbound host text message to addMessage with host_to_client direction', async () => {
       const { store, ws } = await openConnectedSocket();
 

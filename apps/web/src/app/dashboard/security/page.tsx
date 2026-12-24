@@ -33,6 +33,7 @@ interface PagedResult {
 
 export default function SecurityPage() {
   const connectionStatus = useAppStore((s) => s.connectionStatus);
+  const hostOnline = useAppStore((s) => s.hostInfo?.online ?? null);
   const [logs, setLogs] = useState<SecurityLogEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
@@ -99,7 +100,15 @@ export default function SecurityPage() {
       }
     } catch (err: any) {
       if (requestId !== requestIdRef.current) return;
-      const msg = err.response?.data?.error?.message || err.message || '查询失败';
+      const raw = err.response?.data?.error?.message || err.message || '';
+      const status = err.response?.status;
+      const msg = status === 403
+        ? '当前会话无权查看安全日志或会话已被撤销，请重新连接'
+        : status === 401
+          ? '登录凭证已过期，正在尝试刷新，请稍后重试'
+          : !err.response || err.code === 'ERR_NETWORK' || raw === 'Network Error'
+            ? '无法连接到服务器，请检查网络连接后重试'
+            : (raw && !/^[\x00-\x7F]+$/.test(raw) ? raw : '查询安全日志失败，请稍后重试');
       setError(msg);
       logger.error('获取安全日志失败:', err);
     } finally {
@@ -171,7 +180,7 @@ export default function SecurityPage() {
     }
   };
 
-  if (connectionStatus !== 'connected') {
+  if (connectionStatus !== 'connected' || hostOnline === false) {
     return <NotConnected icon={ShieldCheck} description="连接后可查看远程主机的安全审计日志" />;
   }
 
@@ -219,20 +228,35 @@ export default function SecurityPage() {
         </span>
       </div>
 
-      {/* 错误提示 */}
+      {/* 错误提示（带重试入口） */}
       {error && (
-        <div role="alert" className="bg-destructive/20 border border-destructive/50 rounded-lg p-4 mb-6 text-danger-text flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
-          {error}
+        <div role="alert" className="bg-destructive/10 border border-destructive/30 rounded-lg p-4 mb-6 text-danger-text flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => fetchLogs(page)}
+            className="inline-flex min-h-[36px] items-center justify-center rounded-md border border-border bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary pointer-coarse:min-h-[44px]"
+          >
+            重试加载
+          </button>
         </div>
       )}
 
       {/* 日志表格 */}
-      <div className="bg-card rounded-lg shadow-lg overflow-hidden">
+      <div className="bg-card rounded-lg border border-border overflow-hidden">
         {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="animate-spin h-8 w-8 text-primary mr-3" aria-hidden="true" />
+          <div role="status" className="flex items-center justify-center py-12">
+            <Loader2 className="animate-spin h-8 w-8 text-accent-text mr-3" aria-hidden="true" />
             <span className="text-muted-foreground">加载中…</span>
+          </div>
+        ) : error && logs.length === 0 ? (
+          <div className="py-12 text-center text-muted-foreground">
+            <AlertTriangle className="w-10 h-10 mx-auto mb-2 text-muted-foreground" aria-hidden="true" />
+            <p className="text-foreground font-medium">未能加载安全日志</p>
+            <p className="text-sm mt-1">点击上方「重试加载」重新获取，网络恢复后数据会正常显示。</p>
           </div>
         ) : logs.length === 0 ? (
           <div className="text-center text-muted-foreground py-12">

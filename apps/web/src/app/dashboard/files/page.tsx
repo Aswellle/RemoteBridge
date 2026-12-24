@@ -38,11 +38,12 @@ function carriesFiles(dataTransfer: DataTransfer | null): boolean {
 }
 
 export default function FilesPage() {
-  const { connectionStatus, sessionId, hostId, currentPath, dirEntries, sharedRoots, isLoadingDir, dirError, listDir, listAllowed, requestDownload, sendFile } = useAppStore(
+  const { connectionStatus, sessionId, hostId, hostOnline, currentPath, dirEntries, sharedRoots, isLoadingDir, dirError, listDir, listAllowed, requestDownload, sendFile } = useAppStore(
     useShallow((s) => ({
       connectionStatus: s.connectionStatus,
       sessionId: s.sessionId,
       hostId: s.hostInfo?.hostId ?? '',
+      hostOnline: s.hostInfo?.online ?? null,
       currentPath: s.currentPath,
       dirEntries: s.dirEntries,
       sharedRoots: s.sharedRoots,
@@ -314,7 +315,18 @@ export default function FilesPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [connectionStatus, currentPath, goUp]);
 
-  if (connectionStatus !== 'connected') {
+  // Host 重新上线（false → true）：刷新当前目录或根白名单，让离线期间的变化同步到列表
+  const prevHostOnlineRef = useRef<boolean | null>(hostOnline);
+  useEffect(() => {
+    const prev = prevHostOnlineRef.current;
+    prevHostOnlineRef.current = hostOnline;
+    if (connectionStatus === 'connected' && prev === false && hostOnline === true) {
+      if (useAppStore.getState().currentPath) listDir(useAppStore.getState().currentPath!);
+      else listAllowed();
+    }
+  }, [hostOnline, connectionStatus, listDir, listAllowed]);
+
+  if (connectionStatus !== 'connected' || hostOnline === false) {
     return <NotConnected icon={FolderOpen} description="连接后可浏览远程主机的共享目录和文件" />;
   }
 

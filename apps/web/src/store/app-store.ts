@@ -1675,7 +1675,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     } catch (err) {
       logger.error('加载消息历史失败:', err);
-      showErrorToast('加载消息历史失败');
+      showErrorToast('加载消息历史失败', '请检查网络连接后重试');
+      // 向上抛出：调用方（消息页）据此显示内联错误与重试入口，而不是误显示「暂无消息」
+      throw err;
     }
   },
 
@@ -1689,7 +1691,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
     if (maxSeq === 0) {
       // 没有任何序号锚点：只能按时间拉一页，后续靠实时消息推进
-      await get().loadMessageHistory(sessionId);
+      await get().loadMessageHistory(sessionId).catch(() => {});
       return 0;
     }
 
