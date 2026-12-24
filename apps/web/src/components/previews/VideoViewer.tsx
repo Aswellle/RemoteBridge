@@ -514,7 +514,8 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
       >
-        {/* Progress bar */}
+        {/* Progress bar：触屏下轨道只有 12px 高，用伪元素把命中区上下各扩 12px
+            （共 36px），既不加粗轨道也不压到下方控制按钮 */}
         <div
           ref={progressBarRef}
           role="slider"
@@ -525,7 +526,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
           aria-valuenow={Math.round(currentTime)}
           aria-valuetext={`${formatTime(currentTime)} / ${formatTime(duration)}`}
           aria-orientation="horizontal"
-          className="group relative mb-3 h-2 cursor-pointer rounded-full bg-white/30 transition-[height] hover:h-3 pointer-coarse:h-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          className="group relative mb-3 h-2 cursor-pointer rounded-full bg-white/30 transition-[height] hover:h-3 pointer-coarse:h-3 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:h-9 pointer-coarse:before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           onPointerDown={handleProgressPointerDown}
           onKeyDown={handleProgressKeyDown}
         >
@@ -614,7 +615,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
             <div className="relative">
               <button
                 onClick={() => setShowSpeedMenu((v) => !v)}
-                className="rounded px-2 py-1 text-xs font-medium text-white hover:bg-white/20 transition-colors min-w-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                className="rounded px-2 py-1 text-xs font-medium text-white hover:bg-white/20 transition-colors min-w-[40px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 aria-label="播放速度"
                 title="播放速度"
                 aria-expanded={showSpeedMenu}
