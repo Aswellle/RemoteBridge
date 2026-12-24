@@ -10,6 +10,15 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Added
 
+- **桌面端托盘与后台生命周期增强**：系统托盘右键菜单按实时连接状态显示状态摘要
+  与在线设备数，仅在已连接 Relay 时启用「生成连接码」，未连接时禁用避免点击后无反应；
+  托盘点击恢复最小化并聚焦窗口。单实例锁防止重复启动多个 Host 争抢数据库与文件服务
+  端口；macOS 点击 Dock 图标时若窗口只是隐藏到托盘（`BrowserWindow` 仍存在）会重新
+  `show()` + `focus()`，此前该场景下点击 Dock 无反应。区分「用户主动断开」与「网络
+  异常断开」：后者向渲染端发送 `reconnecting` 状态并触发自动重连，身份恢复发送
+  `auth_recovering`，不再闪现「未连接，请重新注册」。原生系统通知改为仅在主窗口未
+  聚焦时弹出、正文不暴露完整本地路径，点击通知恢复并前置主窗口。Preload 新增
+  `getHostTokenExpiryDays()` 与 `onTrayGeneratePin()` 通道供界面层订阅。
 - **跨端连接状态共享词汇**：`packages/shared/src/connection-status-ui.ts` 新增
   `describeHostRelayState`（区分桌面 Host 已连接、连接中、自动重连中、身份恢复中、
   连接异常与未连接）与 `deriveWebConnectionView`（区分 Web 端无会话、连接中、
