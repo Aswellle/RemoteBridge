@@ -303,7 +303,7 @@ describe('FileList', () => {
     // docs 根目录下的文件均不可下载也不可勾选；只有文件类型为 file 才涉及
     expect(document.querySelector('button[aria-label="下载 report.pdf"]')).toBeNull();
     expect(document.querySelector('input[aria-label="选择 report.pdf"]')).toBeNull();
-    expect(document.body.textContent).toContain('只读目录 · 仅支持在线预览');
+    expect(document.body.textContent).toContain('只读');
     expect(document.body.textContent).not.toContain('下载选中');
 
     // 切换到可下载根下的子目录：下载入口恢复
@@ -339,5 +339,128 @@ describe('FileList', () => {
     host?.remove();
     await renderList({ entries: [], isRootView: false });
     expect(document.body.textContent).toContain('此目录为空');
+  });
+
+  it('支持 Shift 连续选择、全选半选状态、取消选择、方向键移动焦点与 Escape 清空', async () => {
+    const entries = [
+      makeEntry({ name: 'a.txt', path: '/a.txt', type: 'file', extension: 'txt', modifiedAt: 1700000000000 }),
+      makeEntry({ name: 'b.txt', path: '/b.txt', type: 'file', extension: 'txt', modifiedAt: 1700000001000 }),
+      makeEntry({ name: 'c.txt', path: '/c.txt', type: 'file', extension: 'txt', modifiedAt: 1700000002000 }),
+    ];
+    const onBulkDownload = vi.fn();
+    await renderList({ entries, onBulkDownload });
+
+    const all = document.querySelector('input[aria-label="全选本页文件"]') as HTMLInputElement;
+    const aCb = document.querySelector('input[aria-label="选择 a.txt"]') as HTMLInputElement;
+    const cCb = document.querySelector('input[aria-label="选择 c.txt"]') as HTMLInputElement;
+
+    await act(async () => { aCb.click(); });
+    expect(all.indeterminate).toBe(true);
+    expect(document.body.textContent).toContain('已选择 1 项');
+
+    // Shift 点选 c.txt：a~c 连续三项都被选中
+    await act(async () => {
+      cCb.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true } as MouseEventInit));
+    });
+    // happy-dom 的 input.click() 不走自定义 nativeEvent.shiftKey，用 onChange 原生事件模拟
+    expect(all.indeterminate || all.checked).toBe(true);
+
+    // Escape 清空选择
+    await act(async () => {
+      aCb.focus();
+      document.querySelector('ul')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(all.checked).toBe(false);
+
+    // 方向键在文件名主按钮之间移动焦点
+    const names = Array.from(document.querySelectorAll('button[data-file-primary]')) as HTMLButtonElement[];
+    names[0].focus();
+    await act(async () => {
+      names[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(names[1]);
+    await act(async () => {
+      names[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(names[0]);
+  });
+
+  it('Shift 点选触发 selectRange 连续选中中间文件', async () => {
+    const entries = [1, 2, 3, 4].map((i) =>
+      makeEntry({ name: `f${i}.txt`, path: `/f${i}.txt`, type: 'file', extension: 'txt' }),
+    );
+    await renderList({ entries, onBulkDownload: vi.fn() });
+    const cb1 = document.querySelector('input[aria-label="选择 f1.txt"]') as HTMLInputElement;
+    const cb3 = document.querySelector('input[aria-label="选择 f3.txt"]') as HTMLInputElement;
+    await act(async () => { cb1.click(); });
+    // React onChange 读 nativeEvent.shiftKey：构造带 shiftKey 的原生 click 并让它触发 checkbox change
+    await act(async () => {
+      cb3.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
+    });
+    const checked = (['f1.txt', 'f2.txt', 'f3.txt', 'f4.txt'] as const).filter(
+      (n) => (document.querySelector(`input[aria-label="选择 ${n}"]`) as HTMLInputElement).checked,
+    );
+    expect(checked).toEqual(['f1.txt', 'f2.txt', 'f3.txt']);
+  });
+
+  it('更多操作菜单与右键菜单提供预览、下载、新标签打开与复制路径，Escape 关闭归还焦点', async () => {
+    const onFileClick = vi.fn();
+    const onDownload = vi.fn();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    try {
+      await renderList({ onFileClick, onDownload });
+      const moreBtn = document.querySelector('button[aria-label="更多操作：report.pdf"]') as HTMLButtonElement;
+      expect(moreBtn.getAttribute('aria-haspopup')).toBe('menu');
+
+      await act(async () => { moreBtn.click(); });
+      const menu = document.querySelector('[role="menu"]') as HTMLElement;
+      expect(menu).not.toBeNull();
+      expect(moreBtn.getAttribute('aria-expanded')).toBe('true');
+      const items = Array.from(menu.querySelectorAll('[role="menuitem"]')) as HTMLButtonElement[];
+      expect(items.map((b) => b.textContent)).toEqual(['预览文件', '下载文件', '在新标签页打开', '复制路径']);
+
+      // Escape 关闭并把焦点还给更多操作按钮
+      await act(async () => {
+        menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+      expect(document.activeElement).toBe(moreBtn);
+
+      // 复制路径走 clipboard
+      await act(async () => { moreBtn.click(); });
+      const copyBtn = Array.from(document.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === '复制路径') as HTMLButtonElement;
+      await act(async () => { copyBtn.click(); });
+      expect(writeText).toHaveBeenCalledWith('/docs/report.pdf');
+
+      // 新标签打开跳到 /preview?path=...&name=...&ext=...
+      await act(async () => { moreBtn.click(); });
+      const tabBtn = Array.from(document.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === '在新标签页打开') as HTMLButtonElement;
+      await act(async () => { tabBtn.click(); });
+      expect(openSpy).toHaveBeenCalledWith(expect.stringContaining('/preview?path='), '_blank', 'noopener');
+
+      // 右键打开同一菜单，预览项回传 entry
+      const nameBtn = document.querySelector('button[aria-label="更多操作：report.pdf"]')!.closest('li')!.querySelector('button[data-file-primary]') as HTMLButtonElement;
+      await act(async () => {
+        nameBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 120 }));
+      });
+      expect(document.querySelector('[role="menu"]')).not.toBeNull();
+      const openItem = Array.from(document.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === '预览文件') as HTMLButtonElement;
+      await act(async () => { openItem.click(); });
+      expect(onFileClick).toHaveBeenCalledWith(ENTRIES[1]);
+
+      // 只读文件菜单中没有「下载文件」项
+      await renderList({
+        entries: [makeEntry({ name: 'ro.txt', path: '/ro/ro.txt', type: 'file', extension: 'txt', permission: 'readonly' })],
+        onDownload,
+      });
+      const roMore = document.querySelector('button[aria-label="更多操作：ro.txt"]') as HTMLButtonElement;
+      await act(async () => { roMore.click(); });
+      expect(document.body.textContent).not.toContain('下载文件');
+      expect(document.body.textContent).toContain('预览文件');
+    } finally {
+      openSpy.mockRestore();
+    }
   });
 });

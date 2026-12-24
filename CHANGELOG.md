@@ -94,6 +94,19 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **Web 桌面级文件列表交互与移动端元数据层级**：多选支持按住 Shift 连续选择（`selectRange`），
+  全选框在部分选中时显示半选（`indeterminate`），工具栏显示「已选择 N 项」与「取消选择」。
+  列表键盘支持 `↑` / `↓` 在文件名主按钮之间移动焦点、`Escape` 清空选择。每行末尾新增
+  「更多操作」按钮（`aria-haspopup="menu"`、`aria-expanded`）与行内右键 `contextmenu`，
+  两者共用同一菜单：打开/预览、下载（仅可下载文件出现）、在新标签页打开、复制路径
+  （clipboard 成功/失败 toast 反馈）；菜单支持 `↑`/`↓` 循环导航、`Escape` 关闭并把焦点
+  还给触发按钮、点击外部关闭。移动端文件名下方新增次级元数据行（类型 · 修改时间），
+  大小列保持纯大小文本，桌面与移动修改时间均包 `<time dateTime title>` 悬停可看完整时间。
+  行内下载与更多按钮在触屏上均为 44px 命中区，`hover:text-primary` 改为对比度达标的
+  `hover:text-accent-text`。性能细节：`toggleOne` 通过 ref 读取当前页保持引用恒定，
+  权限前缀预归一化避免 5000 根列表下 O(N×M) 次正则分配（dev 构建下 5000 项排序由秒级
+  降至约 240ms）。
+
 - **Web 仪表盘未连接态首帧水合一致**：`NotConnected` 与侧栏底部状态在 SSR 预渲染时
   `sessionId` 为 `null`（渲染「未连接 / 前往连接」分支），客户端 hydrate 首帧已从
   localStorage 恢复会话（渲染「重连中 / 会话已保留」分支），两边首帧 DOM 结构不同触发

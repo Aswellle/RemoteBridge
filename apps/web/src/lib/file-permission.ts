@@ -23,14 +23,44 @@ function normalizeForMatch(p: string): { value: string; windows: boolean } {
   return { value: v, windows };
 }
 
-export function isPathWithinRoot(targetPath: string, rootPath: string): boolean {
-  if (!targetPath || !rootPath) return false;
-  const target = normalizeForMatch(targetPath);
-  const root = normalizeForMatch(rootPath);
+interface NormalizedPath {
+  value: string;
+  windows: boolean;
+}
+
+function isWithinNormalized(target: NormalizedPath, root: NormalizedPath): boolean {
   if (target.windows !== root.windows) return false;
   if (target.value === root.value) return true;
   const prefix = root.value.endsWith('/') ? root.value : `${root.value}/`;
   return target.value.startsWith(prefix);
+}
+
+export function isPathWithinRoot(targetPath: string, rootPath: string): boolean {
+  if (!targetPath || !rootPath) return false;
+  return isWithinNormalized(normalizeForMatch(targetPath), normalizeForMatch(rootPath));
+}
+
+/** 预归一化可下载根列表，避免批量判定退化为 O(N*M) 次正则分配 */
+export function buildDownloadRootPrefixes(sharedRoots: readonly SharedRootEntry[]): NormalizedPath[] {
+  return sharedRoots
+    .filter((root) => root.path && root.permission === 'download')
+    .map((root) => normalizeForMatch(root.path));
+}
+
+export function canDownloadFileWithPrefixes(
+  entry: Pick<FileEntry, 'path' | 'type' | 'permission'>,
+  downloadPrefixes: readonly NormalizedPath[],
+  hasAnyRoots: boolean,
+): boolean {
+  if (entry.type !== 'file') return false;
+  if (entry.permission === 'readonly') return false;
+  if (!hasAnyRoots) return true;
+  if (downloadPrefixes.length === 0) return false;
+  const target = normalizeForMatch(entry.path);
+  for (const root of downloadPrefixes) {
+    if (isWithinNormalized(target, root)) return true;
+  }
+  return false;
 }
 
 /** 当前目录的浏览权限（最长前缀根匹配）；无法从已知白名单判定时返回 undefined */

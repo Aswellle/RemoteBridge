@@ -37,3 +37,25 @@ export function toggleAllSelected(
   }
   return next;
 }
+
+/**
+ * Shift 连续选择：把 orderedPaths 中 fromIndex..toIndex 区间内的项并入已选集合，
+ * 保留区间外原有选择，受上限约束（超出上限的部分忽略，不覆盖已选项）。
+ */
+export function selectRange(
+  selected: Set<string>,
+  orderedPaths: string[],
+  fromIndex: number,
+  toIndex: number,
+  limit: number = MAX_BULK_DOWNLOAD,
+): Set<string> {
+  const next = new Set(selected);
+  if (orderedPaths.length === 0 || fromIndex < 0 || toIndex < 0) return next;
+  const start = Math.max(0, Math.min(fromIndex, toIndex));
+  const end = Math.min(orderedPaths.length - 1, Math.max(fromIndex, toIndex));
+  for (let i = start; i <= end; i++) {
+    if (next.size >= limit) break;
+    next.add(orderedPaths[i]);
+  }
+  return next;
+}
