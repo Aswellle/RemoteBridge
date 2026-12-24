@@ -39,9 +39,9 @@ export function SidebarTransferEntry({ onOpen }: { onOpen: OpenHandler }) {
         type="button"
         onClick={onOpen}
         aria-haspopup="dialog"
-        aria-label={`打开传输中心，传输中心 ${activeCount > 0 ? `${activeCount} 进行中` : '空闲'}`}
         className="flex w-full items-center px-4 py-3 text-muted-foreground transition-colors duration-150 hover:bg-secondary/50 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
       >
+        <span className="sr-only">打开传输中心</span>
         <HardDrive className="mr-3 h-5 w-5 shrink-0" aria-hidden="true" />
         <span className="text-sm font-medium">传输中心</span>
         {activeCount > 0 ? (
@@ -66,9 +66,9 @@ export function GlobalTransferChip({ onOpen }: { onOpen: OpenHandler }) {
         type="button"
         onClick={onOpen}
         aria-haspopup="dialog"
-        aria-label={`打开传输中心：传输${activeCount > 0 ? ` ${activeCount}` : ''}`}
         className="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-2 text-xs font-medium text-foreground shadow-sm transition-colors hover:bg-secondary pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
       >
+        <span className="sr-only">打开传输中心</span>
         <HardDrive className="h-4 w-4 shrink-0 text-accent-text" aria-hidden="true" />
         <span>传输</span>
         {activeCount > 0 && (

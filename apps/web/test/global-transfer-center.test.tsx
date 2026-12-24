@@ -134,8 +134,10 @@ describe('GlobalTransferCenter entries', () => {
     await render(<GlobalTransferChip onOpen={vi.fn()} />);
 
     const button = document.querySelector<HTMLButtonElement>('button');
-    expect(button!.getAttribute('aria-label')).toBe('打开传输中心：传输 1');
-    expect(button!.getAttribute('aria-label')).toContain(button!.textContent);
+    // 不使用 aria-label 覆盖可见文本：可访问名由 DOM 内文本按序拼接（sr-only「打开」+ 可见计数），
+    // 天然满足 WCAG 2.5.3 Label in Name（axe label-content-name-mismatch）
+    expect(button!.getAttribute('aria-label')).toBeNull();
+    expect(button!.textContent).toContain('1');
   });
 
   it('面板未打开时不渲染对话框节点', async () => {

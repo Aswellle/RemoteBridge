@@ -1461,7 +1461,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // 列出共享目录白名单（文件浏览入口 —— Client 不知道 Host 上哪些目录被共享）
   listAllowed: () => {
-    const { wsInstance, sessionId, isLoadingDir } = get();
+    const { wsInstance, sessionId } = get();
     if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
       set({ dirError: { path: null, message: '尚未连接到远程主机，请等待连接恢复后重试' } });
       return;
@@ -1469,7 +1469,6 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // 根白名单请求不再乐观清空 currentPath：请求失败时保留原目录内容与面包屑
     set({ isLoadingDir: true, requestedPath: null, dirError: null });
-    void isLoadingDir;
 
     const message: WSMessage = {
       id: crypto.randomUUID(),

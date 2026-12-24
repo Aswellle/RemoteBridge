@@ -286,7 +286,6 @@ export default function FilesPage() {
     : [{ name: '共享目录', path: '__ALLOWED_ROOT__' }];
 
   // 返回上级：已在白名单根时回到共享目录总列表；根本身没有更上级可去时禁用
-  const parentPath = resolveParentPath(currentPath, sharedRoots);
   const canGoUp = Boolean(currentPath);
   const goUp = useCallback(() => {
     const up = resolveParentPath(useAppStore.getState().currentPath, useAppStore.getState().sharedRoots);

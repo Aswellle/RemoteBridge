@@ -96,8 +96,8 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 - **Web 无障碍名称包含可见文本与语义地标**：全局传输入口（侧栏与移动端顶部胶囊）
   此前 `aria-label` 为「打开传输中心」而可见文字为「传输中心 空闲」，触发 axe
-  `label-content-name-mismatch`（语音控制用户按可见文字找不到按钮），现改为包含全部
-  可见文本的可访问名称。`Breadcrumb` 补 `aria-label="面包屑导航"`、装饰性图标与分隔符
+  `label-content-name-mismatch`（语音控制用户按可见文字找不到按钮），现改为在 DOM 内可见文字前加
+  `sr-only`「打开传输中心」前缀，由可访问名计算规则自然拼接出同时满足两者且语音控制可用的名称。`Breadcrumb` 补 `aria-label="面包屑导航"`、装饰性图标与分隔符
   `aria-hidden="true"`、当前项 `aria-current="location"`，上级按钮显式 `type="button"`。
   `Dialog` 的 `DialogProps` 改为联合类型，从 TypeScript 编译期强制 `labelledBy` 或
   `ariaLabel` 至少传其一。文件右键/更多菜单容器改用已定义的 `bg-surface-overlay`

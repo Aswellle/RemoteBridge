@@ -1,7 +1,7 @@
 'use client';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Folder, File, FileText, FileCode, FileImage, FileVideo, FileAudio, FileArchive, FileSpreadsheet, FileKey, FileType, FolderOpen, Eye, Download, Search, ChevronLeft, ChevronRight, MoreHorizontal, ExternalLink, Copy, Lock, X } from 'lucide-react';
+import { Folder, File, FileText, FileCode, FileImage, FileVideo, FileAudio, FileArchive, FileSpreadsheet, FileKey, FileType, FolderOpen, Download, Search, ChevronLeft, ChevronRight, MoreHorizontal, ExternalLink, Copy, Lock, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { LucideIcon } from 'lucide-react';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -128,9 +128,13 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
 
   // 用 ref 读取当前页条目，让 toggleOne 引用保持恒定（不击穿 100 个 memo FileRow）
   const pageFilesRef = useRef<string[]>([]);
-  pageFilesRef.current = paged.items
-    .filter(canDownloadCached)
-    .map((item) => item.path);
+  const currentPageFiles = useMemo(
+    () => paged.items.filter(canDownloadCached).map((item) => item.path),
+    [paged.items, canDownloadCached],
+  );
+  useEffect(() => {
+    pageFilesRef.current = currentPageFiles;
+  }, [currentPageFiles]);
 
   const toggleOne = useCallback((entry: FileEntry, shiftKey = false) => {
     const pagePaths = pageFilesRef.current;
@@ -530,12 +534,14 @@ const FileRow = memo(function FileRow({
   };
 
   const closeMenuRef = useRef<(restoreFocus?: boolean) => void>(() => {});
-  closeMenuRef.current = (restoreFocus = true) => {
-    setMenu(null);
-    if (restoreFocus) {
-      menu?.returnFocusEl?.focus?.();
-    }
-  };
+  useEffect(() => {
+    closeMenuRef.current = (restoreFocus = true) => {
+      setMenu(null);
+      if (restoreFocus) {
+        menu?.returnFocusEl?.focus?.();
+      }
+    };
+  }, [menu]);
   const closeMenu = useCallback((restoreFocus = true) => {
     closeMenuRef.current(restoreFocus);
   }, []);
