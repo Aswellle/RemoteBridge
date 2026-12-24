@@ -293,7 +293,7 @@ export default function FilesPage() {
             <button
               type="button"
               onClick={handlePickFiles}
-              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-border px-3 text-sm text-foreground transition-colors hover:bg-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-border px-3 text-sm text-foreground transition-colors hover:bg-secondary pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >
               <UploadCloud className="h-4 w-4" aria-hidden="true" />
               上传文件

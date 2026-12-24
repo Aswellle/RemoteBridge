@@ -60,7 +60,7 @@ export default function FileShortcuts({ hostId, currentPath, onNavigate }: FileS
           type="button"
           onClick={handleToggleFavorite}
           aria-pressed={favorite}
-          className={`inline-flex min-h-[28px] items-center gap-1 rounded-full border px-3 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
+          className={`inline-flex min-h-[28px] items-center gap-1 rounded-full border px-3 transition-colors pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
             favorite
               ? 'border-accent-border/40 bg-accent-surface/10 text-accent-text'
               : 'border-border text-muted-foreground hover:text-foreground'
@@ -80,7 +80,7 @@ export default function FileShortcuts({ hostId, currentPath, onNavigate }: FileS
               type="button"
               onClick={() => onNavigate(item.path)}
               title={item.path}
-              className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-muted px-3 text-foreground hover:bg-muted/70"
+              className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-muted px-3 text-foreground hover:bg-muted/70 pointer-coarse:min-h-[44px]"
             >
               <Folder className="h-3 w-3" aria-hidden="true" />
               {item.name}
@@ -98,7 +98,7 @@ export default function FileShortcuts({ hostId, currentPath, onNavigate }: FileS
               type="button"
               onClick={() => onNavigate(item.path)}
               title={item.path}
-              className="inline-flex min-h-[28px] items-center gap-1 rounded-full px-2 text-muted-foreground hover:text-foreground"
+              className="inline-flex min-h-[28px] items-center gap-1 rounded-full px-2 text-muted-foreground hover:text-foreground pointer-coarse:min-h-[44px]"
             >
               {item.name}
             </button>
