@@ -68,6 +68,11 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **移动端文本预览工具栏被压成竖排**：窄屏弹窗宽度不足时，工具栏的 flex 子项
+  默认可收缩、文字可按字符折行，「自动换行」按钮被压成一行一个字，整条工具栏
+  失去可读性。工具栏改为允许换行、每个控件 `shrink-0` 且文字不折行，窄屏下
+  折成两行而不是挤压单个控件；底栏补底部安全区内边距，文件名过长时截断并保留
+  完整名称提示，「下载查看全部」在粗指针设备上放大到 44px 命中区。
 - **上传在约 11 MB 处被 Relay 断开**：客户端限制未确认在途字节的窗口与 Relay 的
   Host 出站缓冲上限**完全相等**（都是 8 MiB），窗口填满的同一刻缓冲也顶到上限，
   此后每一帧都判越界，Relay 只能以 `4009: Upload backpressure limit exceeded` 断连，

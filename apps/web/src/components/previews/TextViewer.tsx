@@ -145,20 +145,22 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
         </div>
       )}
 
-      <div className="flex items-center justify-between px-4 py-2 bg-card border-b border-border">
-        <div className="flex items-center gap-3">
-          <span className="text-sm text-muted-foreground">{lineCount} 行</span>
-          <div className="w-px h-4 bg-secondary" />
+      {/* 工具栏：允许换行，每个控件禁止折字——窄屏下宁可折成两行，
+          也不要把「自动换行」压成竖排 */}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 bg-card border-b border-border sm:px-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 sm:gap-x-3">
+          <span className="shrink-0 whitespace-nowrap text-sm text-muted-foreground">{lineCount} 行</span>
+          <div className="hidden h-4 w-px shrink-0 bg-secondary sm:block" />
           <button
             onClick={() => setShowLineNumbers(v => !v)}
-            className={`flex items-center gap-1 px-2 py-1 text-xs rounded pointer-coarse:min-h-[44px] ${showLineNumbers ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground'}`}
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-xs pointer-coarse:min-h-[44px] ${showLineNumbers ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground'}`}
           >
             <Hash className="w-3 h-3" aria-hidden="true" />
             行号
           </button>
           <button
             onClick={() => setWordWrap(v => !v)}
-            className={`flex items-center gap-1 px-2 py-1 text-xs rounded pointer-coarse:min-h-[44px] ${wordWrap ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground'}`}
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-xs pointer-coarse:min-h-[44px] ${wordWrap ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground'}`}
           >
             <WrapText className="w-3 h-3" aria-hidden="true" />
             自动换行
@@ -167,7 +169,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
           <select
             value={encoding}
             onChange={e => setEncoding(e.target.value as TextEncoding)}
-            className="cursor-pointer rounded border-0 bg-secondary px-2 py-1 text-xs text-foreground focus:outline-hidden focus:ring-2 focus:ring-ring pointer-coarse:min-h-[44px] pointer-coarse:text-base"
+            className="shrink-0 cursor-pointer whitespace-nowrap rounded border-0 bg-secondary px-2 py-1 text-xs text-foreground focus:outline-hidden focus:ring-2 focus:ring-ring pointer-coarse:min-h-[44px] pointer-coarse:text-base"
             title="切换文件编码"
             aria-label="文件编码"
           >
@@ -176,11 +178,11 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
             ))}
           </select>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <button onClick={handleZoomOut} className="inline-flex items-center justify-center rounded p-1 hover:bg-secondary pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]" title="缩小字体" aria-label="缩小字体">
             <ZoomOut className="w-4 h-4" aria-hidden="true" />
           </button>
-          <span className="text-xs text-muted-foreground">{fontSize}px</span>
+          <span className="whitespace-nowrap text-xs text-muted-foreground">{fontSize}px</span>
           <button onClick={handleZoomIn} className="inline-flex items-center justify-center rounded p-1 hover:bg-secondary pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]" title="放大字体" aria-label="放大字体">
             <ZoomIn className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -233,14 +235,14 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
         </div>
       </div>
       {/* 底部信息栏 */}
-      <div className="px-4 py-2 bg-card border-t border-border flex items-center justify-between text-xs text-muted-foreground">
-        <span>{fileName} · {ext.toUpperCase()}</span>
-        <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-2 border-t border-border bg-card px-4 pb-[calc(0.5rem_+_env(safe-area-inset-bottom))] pt-2 text-xs text-muted-foreground sm:pb-2">
+        <span className="min-w-0 truncate" title={fileName}>{fileName} · {ext.toUpperCase()}</span>
+        <div className="flex shrink-0 items-center gap-2">
           <span>{content.length.toLocaleString()} 字符</span>
           {isPartial && (
             <button
               onClick={onDownload}
-              className="px-2 py-0.5 text-xs bg-secondary hover:bg-primary hover:text-primary-foreground rounded transition-colors"
+              className="rounded bg-secondary px-2 py-0.5 text-xs transition-colors hover:bg-primary hover:text-primary-foreground pointer-coarse:min-h-[44px] pointer-coarse:px-3"
               title="加载更多内容（下载完整文件）"
             >
               下载查看全部
