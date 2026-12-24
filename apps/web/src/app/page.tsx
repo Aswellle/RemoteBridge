@@ -1,14 +1,15 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
-import { Shield, Monitor, Loader2, Clock, ChevronRight, History, Copy, Check, X } from 'lucide-react';
+import { Shield, Monitor, Loader2, Clock, ChevronRight, History, Copy, Check, X, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, HostHistoryEntry } from '@/store/app-store';
 import { initTheme } from '@/lib/theme';
+import { describeConnectError } from '@/lib/connect-error';
 
 const PIN_LENGTH = 8;
 
@@ -29,6 +30,28 @@ export default function HomePage() {
   );
   const [pin, setPin] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
+  const searchQuery = useSyncExternalStore(
+    (onStoreChange) => {
+      window.addEventListener('popstate', onStoreChange);
+      return () => window.removeEventListener('popstate', onStoreChange);
+    },
+    () => window.location.search,
+    () => '',
+  );
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
+  const reason = new URLSearchParams(searchQuery).get('reason');
+  const sessionNotice = noticeDismissed ? null
+    : reason === 'revoked'
+      ? {
+          title: '当前连接已被主机端撤销',
+          detail: '桌面端主动断开或撤销了此会话，为保护数据安全已结束本次访问。如需继续访问，请在桌面端重新生成连接码后输入。',
+        }
+      : reason === 'expired'
+        ? {
+            title: '登录状态已过期',
+            detail: '为保护你的数据，长时间未续期的登录凭证已失效。请在下方输入桌面端新生成的 8 位连接码重新连接。',
+          }
+        : null;
   const [clientLabel, setClientLabel] = useState('我的设备');
   const [hostHistory, setHostHistory] = useState<HostHistoryEntry[]>([]);
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
@@ -52,15 +75,6 @@ export default function HomePage() {
     };
   }, []);
 
-  // 被动回到连接页时说明原因
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const reason = new URLSearchParams(window.location.search).get('reason');
-    if (reason === 'revoked') toast.error('会话已被主机吊销', { description: '请在主机端重新生成连接码', duration: Infinity });
-    else if (reason === 'expired') toast.error('会话已过期', { description: '请重新输入连接码', duration: Infinity });
-    if (reason) window.history.replaceState(null, '', '/');
-  }, []);
-
   // 已有 session → 直接跳转
   useEffect(() => {
     if (sessionId) router.push('/dashboard');
@@ -79,11 +93,20 @@ export default function HomePage() {
       return;
     }
     setPinError(null);
+    setNoticeDismissed(true);
+    if (typeof window !== 'undefined' && window.location.search) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
     try {
       if (typeof window !== 'undefined' && clientLabel.trim())
         localStorage.setItem('clientLabel', clientLabel.trim());
       await connect(pin, clientLabel);
-    } catch {}
+    } catch (err) {
+      // 内联错误与 aria-invalid / aria-describedby 绑定，焦点回到输入框方便直接改码
+      setPinError(describeConnectError(err));
+      pinInputRef.current?.focus();
+      pinInputRef.current?.select?.();
+    }
   };
 
   const handlePinChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -133,7 +156,7 @@ export default function HomePage() {
     new Date(ts).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
   return (
-    <div className="min-h-screen flex bg-linear-to-br/srgb from-background to-[hsl(var(--secondary)/0.4)]">
+    <div className="flex min-h-dvh bg-linear-to-br/srgb from-background to-[hsl(var(--secondary)/0.4)]">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg"
@@ -291,6 +314,31 @@ export default function HomePage() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4 }}
           >
+            {sessionNotice && (
+              <div
+                role="alert"
+                className="mb-6 flex items-start gap-3 rounded-xl border border-destructive/30 bg-surface-danger/10 p-4 text-left"
+              >
+                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger-text" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-foreground">{sessionNotice.title}</p>
+                  <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{sessionNotice.detail}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNoticeDismissed(true);
+                    if (typeof window !== 'undefined') {
+                      window.history.replaceState(null, '', window.location.pathname);
+                    }
+                  }}
+                  aria-label="关闭提示"
+                  className="inline-flex min-h-[32px] min-w-[32px] shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
             <h1 className="text-2xl font-bold text-foreground">连接到远程电脑</h1>
             <p className="text-sm text-muted-foreground mt-2">在桌面端 RemoteBridge 生成连接码后输入</p>
           </motion.div>
@@ -323,9 +371,9 @@ export default function HomePage() {
                   aria-invalid={pinError ? true : undefined}
                   aria-describedby={pinError ? 'pin-hint pin-error' : 'pin-hint'}
                 />
-                <p id="pin-hint" className="mt-1.5 text-xs text-muted-foreground">8 位字母+数字，在桌面应用中获取</p>
+                <p id="pin-hint" className="mt-1.5 text-xs text-muted-foreground">8 位字母+数字，在桌面应用中获取；连接码一次性使用，过期或被使用后需重新生成</p>
                 {pinError && (
-                  <p id="pin-error" role="alert" className="mt-1.5 text-xs text-destructive">{pinError}</p>
+                  <p id="pin-error" role="alert" className="mt-1.5 text-sm text-danger-text">{pinError}</p>
                 )}
               </div>
 

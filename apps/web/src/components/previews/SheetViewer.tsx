@@ -295,7 +295,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索…"
             aria-label="搜索表格内容"
-            className="pl-8 pr-3 py-1.5 text-sm rounded-md border border-border bg-background text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-primary w-48"
+            className="w-48 rounded-md border border-border bg-background py-1.5 pl-8 pr-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-primary sm:text-sm"
           />
         </div>
 
@@ -346,7 +346,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
                     <button
                       onClick={() => handleSort(idx)}
                       className={`inline-flex items-center gap-1 text-xs font-medium truncate max-w-[180px] ${
-                        isActive ? 'text-primary' : 'text-foreground hover:text-primary'
+                        isActive ? 'text-accent-text' : 'text-foreground hover:text-accent-text'
                       }`}
                       title={hdr}
                     >
@@ -403,7 +403,7 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
 
       {/* ============ Pagination Footer ============ */}
       {pageSize !== 0 && totalPages > 1 && (
-        <div className="flex items-center gap-3 px-4 py-2 border-t border-border bg-card text-sm text-muted-foreground shrink-0">
+        <div className="flex items-center gap-3 px-4 pt-2 pb-[calc(0.5rem_+_env(safe-area-inset-bottom))] border-t border-border bg-card text-sm text-muted-foreground shrink-0">
           <span>
             第 {page} / {totalPages} 页
           </span>

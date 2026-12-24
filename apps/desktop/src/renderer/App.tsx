@@ -30,6 +30,7 @@ import { getPlatformName } from './format';
 import {
   Badge,
   Button,
+  ConfirmDialog,
   Dialog,
   DataList,
   DataRow,
@@ -63,10 +64,13 @@ function UpdateBanner({
 }: {
   status: UpdateStatus;
   dismissedVersion: string | null;
-  onDownload: () => void;
+  onDownload: () => Promise<unknown> | void;
   onInstall: () => void;
   onDismiss: (version: string) => void;
 }) {
+  const [downloadPending, setDownloadPending] = useState(false);
+  const downloadPendingRef = useRef(false);
+  const [confirmInstall, setConfirmInstall] = useState(false);
   const closeButton = (version: string) => (
     <button
       onClick={() => onDismiss(version)}
@@ -78,6 +82,22 @@ function UpdateBanner({
     </button>
   );
 
+  useEffect(() => {
+    if (status.state !== 'available') {
+      downloadPendingRef.current = false;
+      setDownloadPending(false);
+    }
+  }, [status.state]);
+
+  useEffect(() => {
+    if (!downloadPending) return;
+    const timer = setTimeout(() => {
+      downloadPendingRef.current = false;
+      setDownloadPending(false);
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [downloadPending]);
+
   if (status.state === 'available' && status.version !== dismissedVersion) {
     return (
       <div className="flex items-center gap-3 border-b border-accent-border/20 bg-accent-surface/10 px-4 py-2 text-sm">
@@ -86,11 +106,20 @@ function UpdateBanner({
           发现新版本 <span className="font-semibold">v{status.version}</span>
         </span>
         <button
-          onClick={onDownload}
-          className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-sm bg-accent-solid px-3 text-xs font-medium text-primary-foreground transition-colors hover:brightness-110 active:scale-[0.96]"
+          disabled={downloadPending}
+          onClick={() => {
+            if (downloadPendingRef.current) return;
+            downloadPendingRef.current = true;
+            setDownloadPending(true);
+            Promise.resolve(onDownload()).catch(() => {
+              downloadPendingRef.current = false;
+              setDownloadPending(false);
+            });
+          }}
+          className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-sm bg-accent-solid px-3 text-xs font-medium text-primary-foreground transition-colors hover:brightness-110 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-60"
         >
           <Download className="size-3.5" aria-hidden="true" />
-          下载更新
+          {downloadPending ? '正在准备下载…' : '下载更新'}
         </button>
         {closeButton(status.version)}
       </div>
@@ -125,19 +154,33 @@ function UpdateBanner({
 
   if (status.state === 'downloaded' && status.version !== dismissedVersion) {
     return (
-      <div className="flex items-center gap-3 border-b border-success/20 bg-success/10 px-4 py-2 text-sm">
-        <Check className="size-4 shrink-0 text-success" aria-hidden="true" />
-        <span className="text-foreground">
-          v<span className="font-semibold">{status.version}</span> 已下载完毕，重启即可完成升级
-        </span>
-        <button
-          onClick={onInstall}
-          className="ml-auto inline-flex h-8 items-center rounded-sm bg-success px-3 text-xs font-medium text-success-foreground transition-colors hover:brightness-110 active:scale-[0.96]"
-        >
-          立即安装
-        </button>
-        {closeButton(status.version)}
-      </div>
+      <>
+        <div className="flex items-center gap-3 border-b border-success/20 bg-success/10 px-4 py-2 text-sm">
+          <Check className="size-4 shrink-0 text-success" aria-hidden="true" />
+          <span className="text-foreground">
+            v<span className="font-semibold">{status.version}</span> 已下载完毕，重启即可完成升级
+          </span>
+          <button
+            onClick={() => setConfirmInstall(true)}
+            className="ml-auto inline-flex h-8 items-center rounded-sm bg-success px-3 text-xs font-medium text-success-foreground transition-colors hover:brightness-110 active:scale-[0.96]"
+          >
+            立即安装
+          </button>
+          {closeButton(status.version)}
+        </div>
+        {confirmInstall && (
+          <ConfirmDialog
+            title={`重启并安装 v${status.version}？`}
+            description="安装期间应用会短暂退出并重启，当前未发送的输入请先确认已处理。后台共享与连接将在重启后自动恢复。"
+            confirmLabel="退出并安装"
+            onConfirm={() => {
+              setConfirmInstall(false);
+              onInstall();
+            }}
+            onCancel={() => setConfirmInstall(false)}
+          />
+        )}
+      </>
     );
   }
 
@@ -229,6 +272,15 @@ export default function App() {
   const [isGeneratingPin, setIsGeneratingPin] = useState(false);
   const pinDisplayRef = useRef<HTMLDivElement>(null);
   const [latency, setLatency] = useState(0);
+  const [lastPongAt, setLastPongAt] = useState<number | null>(null);
+  const [relayUrl, setRelayUrl] = useState('');
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  // 用户主动点「断开连接」时为 true：此时收到 disconnected 是预期结果，回到 idle 而非自动重连
+  const userDisconnectRef = useRef(false);
+  const connectionStatusRef = useRef<HostConnectionStatus>('idle');
+  connectionStatusRef.current = connectionStatus;
+  const mainContentRef = useRef<HTMLElement>(null);
+  const prevActiveTabRef = useRef(activeTab);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ state: 'idle' });
   // 用户手动关闭过的更新版本号：同一版本不再弹横幅，出现更新的版本时重新提示
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
@@ -294,12 +346,23 @@ export default function App() {
     load();
   }, []);
 
-  // 应用持久化的主题（设置页保存时也会即时切换）
+  // 应用持久化的主题与中继地址（设置页保存时也会即时切换）
   useEffect(() => {
     window.electronAPI.getSettings?.()
-      .then((s: SettingsData) => applyTheme(s.theme))
+      .then((s: SettingsData) => {
+        applyTheme(s.theme);
+        if (s?.relayUrl) setRelayUrl(s.relayUrl);
+      })
       .catch(() => {});
   }, []);
+
+  // 页面切换后把焦点移到主内容区并滚回顶部（首次挂载不动焦点，保证「跳到主要内容」是首个 Tab 落点）
+  useEffect(() => {
+    if (prevActiveTabRef.current === activeTab) return;
+    prevActiveTabRef.current = activeTab;
+    mainContentRef.current?.scrollTo?.({ top: 0 });
+    mainContentRef.current?.focus?.({ preventScroll: true });
+  }, [activeTab]);
 
   // 已连接客户端实时列表（relay 实时数据；事件触发 + 10s 轮询双保险）
   const refreshClients = useCallback(async () => {
@@ -319,12 +382,15 @@ export default function App() {
     return () => clearInterval(timer);
   }, [connectionStatus, refreshClients]);
 
-  // 初始化时查询当前连接状态（主进程启动时会自动连接 Relay）
+  // 初始化时查询当前连接状态（主进程启动时会自动连接 Relay；仍在建连时展示「连接中」而非「未连接」）
   useEffect(() => {
     window.electronAPI.getRelayStatus?.()
-      .then((status: { connected: boolean }) => {
+      .then((status: { connected: boolean; connecting?: boolean; lastPongAt?: number | null }) => {
         if (status?.connected) {
           setConnectionStatus('connected');
+          if (status.lastPongAt) setLastPongAt(status.lastPongAt);
+        } else if (status?.connecting) {
+          setConnectionStatus('connecting');
         }
       })
       .catch(() => {});
@@ -333,15 +399,26 @@ export default function App() {
   // 监听连接状态
   useEffect(() => {
     window.electronAPI.onConnectionStatus((data: any) => {
-      const next = data.status === 'connected' ? 'connected' :
-        data.status === 'error' ? 'error' : 'idle';
+      const raw: string = data?.status ?? 'disconnected';
+      let next: HostConnectionStatus;
+      if (raw === 'connected') next = 'connected';
+      else if (raw === 'connecting') next = 'connecting';
+      else if (raw === 'reconnecting' || raw === 'auth_recovering') next = raw;
+      else if (raw === 'error') next = 'error';
+      else next = userDisconnectRef.current ? 'idle' : 'reconnecting';
+
+      if (next === 'idle' || raw === 'disconnected') userDisconnectRef.current = false;
       setConnectionStatus(next);
+      setConnectionError(next === 'error' && typeof data?.error === 'string' ? data.error : null);
+
       if (next === 'connected') {
+        userDisconnectRef.current = false;
         // 连接（或重连）成功后立即刷新客户端列表，不等下一次 10s 轮询
         refreshClients();
         setPinExpired(false);
-      } else {
-        // 断开或出错时清除旧 PIN，重连后不显示已过期的连接码
+      } else if (next === 'idle' || next === 'error') {
+        // 彻底断开或失败时清除旧 PIN，避免用户拿到失效连接码；
+        // 短暂的 reconnecting / connecting 保留原 PIN 与页面上下文，重连成功即可继续用
         setGeneratedPin('');
         setPinError('');
         setPinCopyError('');
@@ -395,18 +472,24 @@ export default function App() {
     void refreshRelayInfo();
   }, [connectionStatus, refreshRelayInfo]);
 
-  // 轮询延迟
+  // 轮询延迟与最后心跳时间
   useEffect(() => {
     if (connectionStatus !== 'connected') {
       setLatency(0);
       return;
     }
-    const interval = setInterval(async () => {
+    const sample = async () => {
       try {
         const rtt = await window.electronAPI.getRelayLatency();
         setLatency(rtt);
       } catch {}
-    }, 3000);
+      try {
+        const status = await window.electronAPI.getRelayStatus?.();
+        if (status?.lastPongAt) setLastPongAt(status.lastPongAt);
+      } catch {}
+    };
+    void sample();
+    const interval = setInterval(sample, 3000);
     return () => clearInterval(interval);
   }, [connectionStatus]);
 
@@ -422,7 +505,9 @@ export default function App() {
 
   // 注册 Host
   const handleRegister = async () => {
+    userDisconnectRef.current = false;
     setConnectionStatus('connecting');
+    setConnectionError(null);
     try {
       const result = await window.electronAPI.registerHost();
       if (result.success) {
@@ -455,11 +540,13 @@ export default function App() {
 
   // 断开连接（真正断开 Relay WS，而不只是重置 UI）
   const handleDisconnect = async () => {
+    userDisconnectRef.current = true;
     try {
       await window.electronAPI.disconnectRelay?.();
     } catch (err) {
       console.error('断开连接失败:', err);
     }
+    userDisconnectRef.current = false;
     setConnectionStatus('idle');
     setGeneratedPin('');
     setPinError('');
@@ -477,10 +564,11 @@ export default function App() {
     if (copiedPinTimerRef.current) clearTimeout(copiedPinTimerRef.current);
   }, []);
 
-  // PIN 生成后滚动到展示区域完全可见
+  // PIN 生成后滚动到展示区域完全可见（尊重系统减少动态效果偏好）
   useEffect(() => {
     if (generatedPin && pinDisplayRef.current) {
-      pinDisplayRef.current.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      pinDisplayRef.current.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
     }
   }, [generatedPin]);
 
@@ -546,6 +634,43 @@ export default function App() {
     }
   };
 
+  // 托盘「生成连接码」动作：切回连接状态页；仅在已连接 Relay 时生成（菜单本身也已禁用未连接项）
+  useEffect(() => {
+    const unsub = window.electronAPI.onTrayGeneratePin?.(() => {
+      setActiveTab('home');
+      if (connectionStatusRef.current === 'connected') {
+        void handleGeneratePinRef.current();
+      }
+    });
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleGeneratePinRef = useRef(handleGeneratePin);
+  handleGeneratePinRef.current = handleGeneratePin;
+
+  // 桌面快捷键：Ctrl/Cmd + 1..6 切换主导航，Ctrl/Cmd + , 打开设置（macOS/Windows 通用惯例）
+  useEffect(() => {
+    const tabs = ['home', 'dirs', 'clients', 'messages', 'security', 'settings'] as const;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      if (event.key === ',') {
+        event.preventDefault();
+        setActiveTab('settings');
+        return;
+      }
+      const digit = Number(event.key);
+      if (Number.isInteger(digit) && digit >= 1 && digit <= tabs.length) {
+        event.preventDefault();
+        setActiveTab(tabs[digit - 1]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   // 在线客户端与 Web 端版本：版本由客户端握手时上报，仅在线期间可知
   const onlineClients = clients.filter((c: any) => c.online);
   const onlineClientCount = onlineClients.length;
@@ -569,8 +694,10 @@ export default function App() {
       </a>
       <div className="sr-only" aria-live="polite" aria-atomic="true" role="status">
         {connectionStatus === 'connected' && '已连接到 Relay 服务器'}
-        {connectionStatus === 'connecting' && '正在连接'}
-        {connectionStatus === 'error' && '连接失败'}
+        {connectionStatus === 'connecting' && '正在连接 Relay'}
+        {connectionStatus === 'reconnecting' && '连接中断，正在自动重连'}
+        {connectionStatus === 'auth_recovering' && '正在恢复主机身份凭证'}
+        {connectionStatus === 'error' && `连接失败${connectionError ? `：${connectionError}` : ''}`}
       </div>
       <UpdateBanner
         status={updateStatus}
@@ -643,6 +770,54 @@ export default function App() {
           )}
         </nav>
 
+        {/* 底部常驻主机存在感（Persistent Host Presence）：离开「连接状态」页后仍能
+            一眼确认本机服务在运行、Relay 连接状态与活跃会话数；不在主导航 nav 内，避免污染导航 Tab 顺序 */}
+        <div className="px-4 pb-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('home')}
+            title="查看主机连接详情"
+            className="w-full rounded-sm bg-surface-raised/60 px-3 py-2.5 text-left transition-colors hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
+          >
+            <div className="flex items-center gap-2 text-xs">
+              <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />
+              <span className="text-muted-foreground">本机服务</span>
+              <span className="ml-auto text-foreground">运行中</span>
+            </div>
+            <div className="mt-1.5 flex items-center gap-2 text-xs">
+              <span
+                className={`size-1.5 shrink-0 rounded-full ${
+                  connectionStatus === 'connected' ? 'bg-success'
+                    : connectionStatus === 'idle' ? 'bg-muted-foreground/40'
+                      : connectionStatus === 'error' ? 'bg-destructive' : 'bg-warning'
+                }`}
+                aria-hidden="true"
+              />
+              <span className="text-muted-foreground">中继</span>
+              <span className={`ml-auto ${
+                connectionStatus === 'connected' ? 'text-foreground'
+                  : connectionStatus === 'error' ? 'text-danger-text' : 'text-warning'
+              }`}>
+                {connectionStatus === 'connected' ? '已连接'
+                  : connectionStatus === 'connecting' ? '连接中'
+                    : connectionStatus === 'reconnecting' ? '重连中'
+                      : connectionStatus === 'auth_recovering' ? '恢复中'
+                        : connectionStatus === 'error' ? '异常' : '未连接'}
+              </span>
+            </div>
+            <div className="mt-1.5 flex items-center gap-2 text-xs">
+              <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" aria-hidden="true" />
+              <span className="text-muted-foreground">活跃会话</span>
+              <span className="ml-auto tabular-nums text-foreground">{onlineClientCount}</span>
+            </div>
+            {connectionStatus === 'connected' && generatedPin && pinTimeLeft !== null && (
+              <p className="mt-1.5 text-[11px] tabular-nums text-accent-text">
+                连接码有效中 · 剩 {Math.floor(pinTimeLeft / 60)}:{String(pinTimeLeft % 60).padStart(2, '0')}
+              </p>
+            )}
+          </button>
+        </div>
+
         {/* 底部系统信息：以浅面板与导航区分离（背景形状优先于分割线），
             两行分别为「本机 + 主机名」与「系统」，长主机名截断并保留完整值可达 */}
         <div className="p-4 pt-3">
@@ -685,7 +860,7 @@ export default function App() {
 
       </aside>
 
-      <main id="main-content" tabIndex={-1} className="flex-1 overflow-auto bg-surface-canvas focus:outline-hidden">
+      <main ref={mainContentRef} id="main-content" tabIndex={-1} className="flex-1 overflow-auto bg-surface-canvas focus:outline-hidden">
         {/* === 连接状态页 === */}
         {activeTab === 'home' && (
           <HostStatusPage
@@ -700,6 +875,8 @@ export default function App() {
               checkedAt: relayCheckedAt,
               latency,
               localRelayStatus: lrStatus,
+              relayUrl,
+              lastPongAt,
               onRefresh: refreshRelayInfo,
             }}
             pin={{
@@ -724,7 +901,7 @@ export default function App() {
         {activeTab === 'dirs' && <DirectoriesPage isLoading={isLoading} />}
 
         {/* === 客户端列表页 === */}
-        {activeTab === 'clients' && <ClientsPage />}
+        {activeTab === 'clients' && <ClientsPage onViewSecurityAudit={() => setActiveTab('security')} />}
 
         {/* === 消息页 === */}
         {activeTab === 'messages' && (
@@ -766,18 +943,21 @@ export default function App() {
 
           {/* 按钮区 */}
           <div className="flex gap-3">
-            <button
+            <Button
+              variant="primary"
+              size="lg"
+              className="flex-1"
               onClick={() => handleCloseFirstLaunchModal(true)}
-              className="flex-1 py-2.5 bg-primary hover:bg-primary/90 rounded-lg text-sm font-medium transition-colors"
             >
               去设置配置连接
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="secondary"
+              size="lg"
               onClick={() => handleCloseFirstLaunchModal(false)}
-              className="px-5 py-2.5 bg-secondary hover:bg-secondary/80 rounded-lg text-sm text-muted-foreground transition-colors"
             >
               稍后
-            </button>
+            </Button>
           </div>
         </Dialog>
       )}

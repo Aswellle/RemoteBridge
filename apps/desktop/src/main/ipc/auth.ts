@@ -16,6 +16,9 @@ import log from '../logger';
 // "校验身份 → 失效则重新注册 → 连接" 流程。固定间隔重试，防止打爆服务端。
 const AUTH_RECOVERY_DELAY_MS = 10000;
 let authRecoveryTimer: NodeJS.Timeout | null = null;
+// 区分「用户在界面点断开」与「网络/服务器导致的非预期断开」：
+// RelayClient.close() 不区分原因都会回调 onDisconnect，需要这个标志判定是否自动重连
+let manualDisconnectInProgress = false;
 
 // 取消排队中的身份恢复（用户主动断开 / 设置变更触发重连时调用，
 // 避免旧恢复流程在 10s 后用旧 URL 抢回连接）
@@ -33,8 +36,8 @@ function scheduleAuthRecovery(
 ): void {
   if (authRecoveryTimer) return; // 已有恢复在排队
   log.info(`Host 认证失败，${AUTH_RECOVERY_DELAY_MS / 1000}s 后重新校验/注册身份`);
-  getMainWindow()?.webContents.send('event:connection-status', { status: 'connecting' });
-  updateTrayStatus('disconnected');
+  getMainWindow()?.webContents.send('event:connection-status', { status: 'auth_recovering' });
+  updateTrayStatus('auth_recovering');
 
   authRecoveryTimer = setTimeout(async () => {
     authRecoveryTimer = null;
@@ -64,8 +67,13 @@ function connectRelay(
       updateTrayStatus('connected');
     },
     onDisconnect: () => {
-      getMainWindow()?.webContents.send('event:connection-status', { status: 'disconnected' });
-      updateTrayStatus('disconnected');
+      // 非用户主动断开的 socket 关闭会自动重连：先告知渲染端「重连中」，避免闪现成「未连接」引导重新注册
+      const manual = manualDisconnectInProgress;
+      getMainWindow()?.webContents.send('event:connection-status', {
+        status: manual ? 'disconnected' : 'reconnecting',
+      });
+      updateTrayStatus(manual ? 'disconnected' : 'reconnecting');
+      manualDisconnectInProgress = false;
     },
     onError: (error) => {
       getMainWindow()?.webContents.send('event:connection-status', { status: 'error', error: error.message });
@@ -159,6 +167,9 @@ export async function ensureHostRegisteredAndConnected(
     }
 
     // 3. 连接 Relay
+    manualDisconnectInProgress = false;
+    getMainWindow()?.webContents.send('event:connection-status', { status: 'connecting' });
+    updateTrayStatus('connecting');
     await connectRelay(getMainWindow, getRelayApi, getRelayUrl, hostId, hostToken);
 
     return { success: true, data: { hostId } };
@@ -180,6 +191,7 @@ export function registerAuthHandlers(
   ipcMain.handle('auth:disconnect', async () => {
     // 用户主动断开：取消排队中的身份恢复，避免 10s 后违背用户意愿自动重连
     cancelAuthRecovery();
+    manualDisconnectInProgress = true;
     const client = getRelayClient();
     if (client) {
       client.disconnect();
@@ -191,7 +203,12 @@ export function registerAuthHandlers(
 
   ipcMain.handle('relay:get-status', () => {
     const client = getRelayClient();
-    return { connected: !!client?.isConnected() };
+    return {
+      connected: !!client?.isConnected(),
+      connecting: client?.isConnectingNow() ?? false,
+      reconnectAttempts: client?.getReconnectAttempts() ?? 0,
+      lastPongAt: client?.getLastPongAt() ?? null,
+    };
   });
 
   // 等待 WS 连接就绪（轮询），启动后立即操作时避免失败

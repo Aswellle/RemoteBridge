@@ -11,7 +11,7 @@
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { applyTheme } from '../theme';
-import { Button, showToast } from '../components/ui';
+import { Button, Skeleton, showToast } from '../components/ui';
 import { SettingsSidebar } from './SettingsSidebar';
 import type {
   SettingsData,
@@ -27,6 +27,12 @@ import { FileHandlingSettings } from './FileHandlingSettings';
 import { AboutSettings } from './AboutSettings';
 import type { SettingsSectionId } from './types';
 import type { InstantFeedbackState } from './SaveModelHint';
+import {
+  validateRelayPort,
+  validateRelayUrlForMode,
+  validateRelayApiForMode,
+  validateAbsoluteDirectoryPath,
+} from './validation';
 
 type ImmediateKey = 'theme' | 'autoStart' | 'minimizeToTray';
 type ImmediateFeedback = InstantFeedbackState & { key: ImmediateKey };
@@ -137,7 +143,7 @@ export default function SettingsShell() {
   useEffect(() => {
     Promise.all([
       window.electronAPI.localRelayGetState(),
-      window.electronAPI.localRelayGetConfig(),
+      window.electronAPI.localRelayGetConfig?.() ?? Promise.resolve({ port: 3002, autoStart: false }),
     ]).then(([state, cfg]) => {
       setLrStatus(state.status as LocalRelayState);
       setLrAvailable(!!state.available);
@@ -150,20 +156,20 @@ export default function SettingsShell() {
 
   // ── 本地 Relay 事件订阅 ──
   useEffect(() => {
-    window.electronAPI.onLocalRelayStatus(({ status, error }) => {
+    const unsubStatus = window.electronAPI.onLocalRelayStatus?.(({ status, error }) => {
       setLrStatus(status as LocalRelayState);
       setLrError(error || '');
       setLrLoading(false);
     });
-    window.electronAPI.onLocalRelayLog((line) => {
+    const unsubLog = window.electronAPI.onLocalRelayLog?.((line) => {
       setLrLogs((prev) => {
         const next = [...prev, line];
         return next.length > 200 ? next.slice(next.length - 200) : next;
       });
     });
     return () => {
-      window.electronAPI.removeAllListeners('event:local-relay-status');
-      window.electronAPI.removeAllListeners('event:local-relay-log');
+      if (typeof unsubStatus === 'function') unsubStatus();
+      if (typeof unsubLog === 'function') unsubLog();
     };
   }, []);
 
@@ -359,6 +365,15 @@ export default function SettingsShell() {
           if (!normalized[cat]?.trim()) normalized[cat] = uploadPathDefaults[cat];
         });
       }
+      const invalidCategory = (Object.keys(normalized) as (keyof UploadPaths)[]).find(
+        (cat) => !validateAbsoluteDirectoryPath(normalized[cat]).valid,
+      );
+      if (invalidCategory) {
+        setPathsSaveStatus('error');
+        setPathsSaveError('请填写合法的绝对目录路径（不能位于系统目录）');
+        setIsSavingPaths(false);
+        return;
+      }
       const result = await window.electronAPI.setUploadPaths(normalized);
       if (result.success) {
         setUploadPaths(normalized);
@@ -381,23 +396,45 @@ export default function SettingsShell() {
   // ── 本地 Relay 操作 ──
   const handleLrStart = useCallback(async () => {
     setLrLoading(true);
-    const res = await window.electronAPI.localRelayStart(lrPort);
-    if (!res.success) { setLrError(res.error || ''); setLrLoading(false); }
+    setLrError('');
+    try {
+      const res = await window.electronAPI.localRelayStart(lrPort);
+      if (!res.success) { setLrError(res.error || '本地 Relay 启动失败'); setLrLoading(false); }
+    } catch (err: any) {
+      setLrError(err?.message || '本地 Relay 启动失败');
+      setLrLoading(false);
+    }
   }, [lrPort]);
 
   const handleLrStop = useCallback(async () => {
     setLrLoading(true);
-    await window.electronAPI.localRelayStop();
-    setLrLoading(false);
+    setLrError('');
+    try {
+      await window.electronAPI.localRelayStop();
+    } catch (err: any) {
+      setLrError(err?.message || '停止本地 Relay 失败');
+    } finally {
+      setLrLoading(false);
+    }
   }, []);
 
   const handleLrAutoStart = useCallback(async (val: boolean) => {
     setLrAutoStart(val);
-    await window.electronAPI.localRelaySetConfig({ autoStart: val });
+    try {
+      await window.electronAPI.localRelaySetConfig({ autoStart: val });
+    } catch (err: any) {
+      setLrAutoStart(!val);
+      setLrError(err?.message || '保存自启动设置失败');
+    }
   }, []);
 
   const handleLrPortSave = useCallback(async () => {
-    await window.electronAPI.localRelaySetConfig({ port: lrPort });
+    if (!validateRelayPort(lrPort).valid) return;
+    try {
+      await window.electronAPI.localRelaySetConfig({ port: lrPort });
+    } catch (err: any) {
+      setLrError(err?.message || '保存端口失败');
+    }
   }, [lrPort]);
 
   const handleFillLocalRelayUrls = useCallback(() => {
@@ -425,15 +462,15 @@ export default function SettingsShell() {
         <aside className="w-56 shrink-0 p-4">
           <div className="space-y-2">
             {[...Array(6)].map((_, i) => (
-              <div key={i} className="h-10 animate-pulse rounded-sm bg-surface-subtle" />
+              <Skeleton key={i} className="h-10 w-full bg-surface-subtle" />
             ))}
           </div>
         </aside>
         <div className="flex-1 p-6">
-          <div className="mb-4 h-7 w-40 animate-pulse rounded bg-surface-subtle" />
+          <Skeleton className="mb-4 h-7 w-40 bg-surface-subtle" />
           <div className="space-y-3">
             {[...Array(4)].map((_, i) => (
-              <div key={i} className="h-14 animate-pulse rounded-sm bg-surface-subtle" />
+              <Skeleton key={i} className="h-14 w-full bg-surface-subtle" />
             ))}
           </div>
         </div>
@@ -441,6 +478,9 @@ export default function SettingsShell() {
     );
   }
 
+  const connectionUrlError = draftMode !== 'connect'
+    ? validateRelayUrlForMode(draftRelayUrl, draftMode).error ?? validateRelayApiForMode(draftRelayApiUrl, draftMode).error ?? null
+    : null;
   const connectionFooterVisible = activeSection === 'connection' && hasConnectionDraft;
 
   return (
@@ -455,6 +495,7 @@ export default function SettingsShell() {
               minimizeToTray={settings.minimizeToTray}
               onAutoStartChange={(v) => handleImmediateToggle('autoStart', v)}
               onMinimizeChange={(v) => handleImmediateToggle('minimizeToTray', v)}
+              platform={sysInfo?.platform}
               feedback={instantFeedback && instantFeedback.key !== 'theme' ? instantFeedback : null}
             />
           )}
@@ -475,8 +516,8 @@ export default function SettingsShell() {
               transferPolicy={draftPolicy}
               cloudAvailable={settings.cloudAvailable}
               cloudApiUrl={settings.cloudApiUrl}
-              onRelayUrlChange={setDraftRelayUrl}
-              onRelayApiUrlChange={setDraftRelayApiUrl}
+              onRelayUrlChange={(v) => { setDraftRelayUrl(v); if (saveStatus !== 'idle') { setSaveStatus('idle'); setStatusMessage(''); } }}
+              onRelayApiUrlChange={(v) => { setDraftRelayApiUrl(v); if (saveStatus !== 'idle') { setSaveStatus('idle'); setStatusMessage(''); } }}
               onModeChange={handleModeChange}
               onPolicyChange={setDraftPolicy}
               onOpenPrivacy={() => {
@@ -505,7 +546,7 @@ export default function SettingsShell() {
               logs={lrLogs}
               logRef={logContainerRef}
               loading={lrLoading}
-              onPortChange={setLrPort}
+              onPortChange={(p) => { setLrPort(p); setLrError(''); }}
               onPortSave={handleLrPortSave}
               onAutoStart={handleLrAutoStart}
               onStart={handleLrStart}
@@ -536,19 +577,19 @@ export default function SettingsShell() {
 
         {/* ── 未保存变更 sticky footer ── */}
         {connectionFooterVisible && (
-          <div className="sticky bottom-0 flex items-center justify-between gap-4 border-t border-[color-mix(in_srgb,currentColor_8%,transparent)] bg-surface-canvas/95 px-6 py-3 backdrop-blur">
+          <div className="sticky bottom-0 flex items-center justify-between gap-4 border-t border-border/60 bg-surface-canvas/95 px-6 py-3 backdrop-blur">
             {saveStatus === 'error' ? (
               <p role="alert" className="min-w-0 text-sm text-danger-text">
                 保存失败，修改仍保留在草稿中：{statusMessage || '请稍后重试'}
               </p>
             ) : (
-              <span className="text-sm text-muted-foreground">
-                {isSaving ? '正在保存…' : '有未保存的更改'}
+              <span className={`text-sm ${connectionUrlError ? 'text-danger-text' : 'text-muted-foreground'}`} role={connectionUrlError ? 'alert' : undefined}>
+                {connectionUrlError || (isSaving ? '正在保存…' : '有未保存的更改')}
               </span>
             )}
             <div className="flex shrink-0 items-center gap-2">
               <Button variant="ghost" onClick={handleDiscardConnection} disabled={isSaving}>丢弃</Button>
-              <Button variant="primary" onClick={handleSaveConnection} disabled={isSaving}>
+              <Button variant="primary" onClick={handleSaveConnection} disabled={isSaving || Boolean(connectionUrlError)}>
                 {isSaving ? '保存中…' : '保存'}
               </Button>
             </div>

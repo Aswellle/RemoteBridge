@@ -5,7 +5,7 @@ import './styles/globals.css';
 
 // ===== 错误边界 =====
 // 渲染期未捕获异常若无边界兜底，整个窗口就是永久白屏且用户无法自救
-// （Electron 窗口没有地址栏/刷新键）。这里给出错误信息和重新加载按钮。
+// （Electron 窗口没有地址栏/刷新键）。这里给出友好的恢复指引和重新加载按钮。
 interface ErrorBoundaryState {
   error: Error | null;
 }
@@ -24,26 +24,21 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, Error
   render() {
     if (this.state.error) {
       return (
-        <div style={{
-          height: '100vh', display: 'flex', flexDirection: 'column',
-          alignItems: 'center', justifyContent: 'center', gap: 16,
-          background: 'hsl(222 47% 7%)', color: 'hsl(210 40% 96%)',
-          fontFamily: 'system-ui, sans-serif', padding: 32, textAlign: 'center',
-        }}>
-          <h2 style={{ margin: 0 }}>界面渲染出错了</h2>
-          <pre style={{
-            maxWidth: 600, maxHeight: 200, overflow: 'auto', fontSize: 12,
-            background: 'hsl(217 33% 12%)', padding: 12, borderRadius: 8,
-            whiteSpace: 'pre-wrap', wordBreak: 'break-all',
-          }}>
-            {this.state.error.message}
-          </pre>
+        <div className="flex h-screen flex-col items-center justify-center gap-4 bg-background p-8 text-center text-foreground">
+          <h1 className="text-lg font-semibold">界面渲染出错了</h1>
+          <p className="max-w-md text-sm text-muted-foreground">
+            界面遇到异常已停止渲染。你的共享目录与连接配置保存在本机，不会丢失；重新加载即可恢复。
+          </p>
+          <details className="w-full max-w-xl rounded-lg bg-card p-3 text-left text-xs text-muted-foreground">
+            <summary className="cursor-pointer select-none">查看技术详情</summary>
+            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono">
+              {this.state.error.message}
+            </pre>
+          </details>
           <button
+            type="button"
             onClick={() => window.location.reload()}
-            style={{
-              padding: '10px 24px', borderRadius: 8, border: 'none',
-              background: 'hsl(217 91% 60%)', color: '#fff', cursor: 'pointer', fontSize: 14,
-            }}
+            className="rounded-sm bg-accent-solid px-6 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:brightness-110 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring"
           >
             重新加载
           </button>
@@ -59,5 +54,5 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <ErrorBoundary>
       <App />
     </ErrorBoundary>
-  </React.StrictMode>
+  </React.StrictMode>,
 );

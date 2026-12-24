@@ -23,7 +23,7 @@ import type {
   UploadCategory,
   UploadConflictPolicy,
 } from '@remotebridge/shared';
-import { BrowserWindow, Notification } from 'electron';
+import { BrowserWindow } from 'electron';
 import { getRelayClient } from './client';
 import {
   closeWriteStream,
@@ -38,6 +38,15 @@ import type { TransferJournal } from '../transfer/journal';
 import type { TransferAckKindWire } from '@remotebridge/shared';
 import { db } from '../db/client';
 import { config, getDefaultUploadPaths } from '../config/store';
+import { updateTrayClientCount } from '../tray';
+import { notifyWhenUnfocused } from '../notifications';
+
+// 托盘在线数计数（Join/Left 事件近似累加并钳制到 >=0；连接断开时由 updateTrayStatus 归零）
+let trayOnlineClients = 0;
+function adjustTrayOnlineClients(delta: number): void {
+  trayOnlineClients = Math.max(0, trayOnlineClients + delta);
+  updateTrayClientCount(trayOnlineClients);
+}
 import path from 'path';
 import os from 'node:os';
 import log from '../logger';
@@ -1194,13 +1203,7 @@ async function uploadFinalize(uploadId: string): Promise<void> {
       },
     });
 
-    // Desktop notification
-    if (Notification.isSupported()) {
-      new Notification({
-        title: 'RemoteBridge - 文件已接收',
-        body: `${transfer.fileName} 已保存至 ${savePath}`,
-      }).show();
-    }
+    notifyWhenUnfocused('RemoteBridge - 文件已接收', `${transfer.fileName} 已保存到接收目录`);
 
     const mainWindow = BrowserWindow.getAllWindows()[0];
     mainWindow?.webContents.send('event:file-received', {
@@ -1680,14 +1683,9 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
       log.error('登记客户端失败:', err);
     }
 
-    // 发送桌面通知
-    if (Notification.isSupported()) {
-      new Notification({
-        title: 'RemoteBridge',
-        body: `新客户端已连接: ${payload.clientLabel || payload.clientId}`,
-      }).show();
-    }
+    notifyWhenUnfocused('RemoteBridge', `新客户端已连接: ${payload.clientLabel || payload.clientId}`);
 
+    adjustTrayOnlineClients(1);
     // 通知渲染进程
     getMainWindow()?.webContents.send('event:client-joined', payload);
   });
@@ -1705,6 +1703,7 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
         (transfer) => transfer.clientId === payload.clientId && transfer.resumable,
       );
     }
+    adjustTrayOnlineClients(-1);
     getMainWindow()?.webContents.send('event:client-left', payload);
   });
 

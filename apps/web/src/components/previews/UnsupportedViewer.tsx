@@ -5,7 +5,7 @@ import type { LucideIcon } from 'lucide-react';
 
 interface UnsupportedViewerProps {
   fileName: string;
-  onDownload: () => void;
+  onDownload?: () => void;
 }
 
 const FILE_TYPE_DESCRIPTIONS: Record<string, string> = {
@@ -62,13 +62,17 @@ export default function UnsupportedViewer({ fileName, onDownload }: UnsupportedV
         <p className="text-muted-foreground text-sm mb-8">
           此文件类型暂不支持在线预览，请下载后使用本地应用打开。
         </p>
-        <button
-          onClick={onDownload}
-          className="flex items-center gap-2 mx-auto px-8 py-3 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg transition-colors"
-        >
-          <Download className="w-5 h-5" aria-hidden="true" />
-          下载文件
-        </button>
+        {onDownload ? (
+          <button
+            onClick={onDownload}
+            className="flex min-h-[44px] items-center gap-2 mx-auto px-8 py-3 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg transition-colors"
+          >
+            <Download className="w-5 h-5" aria-hidden="true" />
+            下载文件
+          </button>
+        ) : (
+          <p className="text-sm text-muted-foreground">该文件所在的共享目录为只读权限，不支持下载原文件。</p>
+        )}
       </div>
     </div>
   );

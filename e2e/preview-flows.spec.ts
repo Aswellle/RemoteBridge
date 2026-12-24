@@ -476,12 +476,12 @@ test.describe('preview — 弹窗文本窗口化', () => {
       }
     })();
     try {
-      await page.getByRole('button', { name: 'huge.txt' }).click();
+      await page.getByRole('button', { name: 'huge.txt', exact: true }).click();
 
       const dialog = page.getByRole('dialog', { name: 'huge.txt' });
       await expect(dialog).toBeVisible({ timeout: 30_000 });
-      // 弹窗内的文本查看器是 TextViewer：内容行在 <pre><code> 的单个文本节点里，
-      // 所以按行数而不是按 DOM 节点数断言
+      // 弹窗内的文本查看器是 TextViewer：内容行是 <pre><code> 下的行元素，
+      // 行号与正文同行渲染，所以按行元素计数
       await expect(dialog.locator('pre').first()).toBeVisible({ timeout: 30_000 });
     } finally {
       stopAnswering = true;
@@ -490,9 +490,7 @@ test.describe('preview — 弹窗文本窗口化', () => {
 
     const dialog = page.getByRole('dialog', { name: 'huge.txt' });
     const pre = dialog.locator('pre').first();
-    const renderedLines = await pre
-      .locator('code')
-      .evaluate((el) => (el.textContent ?? '').split('\n').length);
+    const renderedLines = await pre.locator('code > div').count();
     expect(renderedLines).toBeGreaterThan(0);
     expect(renderedLines).toBeLessThan(2000);
     await expect(pre.locator('code')).toContainText('line-0');
@@ -527,9 +525,7 @@ test.describe('preview — 弹窗文本窗口化', () => {
     });
     await expect(pre.locator('code')).toContainText('line-100000', { timeout: 15_000 });
     await expect(pre.locator('code')).not.toContainText('line-0');
-    const linesAfterScroll = await pre
-      .locator('code')
-      .evaluate((el) => (el.textContent ?? '').split('\n').length);
+    const linesAfterScroll = await pre.locator('code > div').count();
     expect(linesAfterScroll).toBeLessThan(2000);
 
     // 编码选择器聚焦时应有可见焦点环（此前 outline-hidden 把全局焦点环压成 none）

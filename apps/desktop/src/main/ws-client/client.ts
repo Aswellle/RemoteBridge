@@ -32,6 +32,7 @@ export class RelayClient {
   private binaryHandlers = new Array<(data: Buffer) => void>();
   private closeListeners = new Set<(error?: Error) => void>();
   private rttSamples: number[] = [];
+  private lastPongAt: number | null = null;
   private pendingPings = new Map<string, number>();
   private pingInterval: NodeJS.Timeout | null = null;
   private openListeners = new Set<() => void>();
@@ -161,6 +162,7 @@ export class RelayClient {
       if (sentAt) {
         const rtt = Date.now() - sentAt;
         this.pendingPings.delete(pingId);
+        this.lastPongAt = Date.now();
         this.rttSamples.push(rtt);
         if (this.rttSamples.length > RTT_MAX_SAMPLES) {
           this.rttSamples.shift();
@@ -318,6 +320,21 @@ export class RelayClient {
       clearInterval(this.pingInterval);
       this.pingInterval = null;
     }
+  }
+
+  /** 最近一次收到 Relay PONG（心跳应答）的时间戳；从未收到为 null */
+  getLastPongAt(): number | null {
+    return this.lastPongAt;
+  }
+
+  /** 当前自动重连尝试次数（0 表示未处于重连退避中） */
+  getReconnectAttempts(): number {
+    return this.reconnectAttempts;
+  }
+
+  /** 当前是否正在建立 WS 连接（含启动阶段尚未 OPEN 的情况） */
+  isConnectingNow(): boolean {
+    return this.isConnecting;
   }
 
   // ===== 获取配置（供 logs 等模块在解密异常时回退读取内存中的 token） =====

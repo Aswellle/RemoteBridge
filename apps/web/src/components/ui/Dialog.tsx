@@ -135,12 +135,16 @@ export function useDialogA11y({
   }, [open, containerRef, initialFocusRef, returnFocusRef, focusContainer]);
 }
 
-export interface DialogProps {
+export type DialogProps = ({
+  labelledBy: string;
+  ariaLabel?: string;
+} | {
+  ariaLabel: string;
+  labelledBy?: string;
+}) & {
   onClose: () => void;
   children: ReactNode;
-  /** 标题元素 id；未提供时必须同时提供 ariaLabel */
-  labelledBy?: string;
-  ariaLabel?: string;
+  /** 标题元素 id 或 ariaLabel 至少提供一个（由类型层面强制可访问名称） */
   describedBy?: string;
   /** 面板附加样式 */
   className?: string;
@@ -153,7 +157,7 @@ export interface DialogProps {
   returnFocusRef?: RefObject<HTMLElement | null>;
   /** 初始焦点落在容器本身而非首个可聚焦元素（drawer/sheet 模式） */
   focusContainer?: boolean;
-}
+};
 
 export function Dialog({
   onClose,

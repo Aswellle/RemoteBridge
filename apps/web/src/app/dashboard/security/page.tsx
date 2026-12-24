@@ -33,6 +33,7 @@ interface PagedResult {
 
 export default function SecurityPage() {
   const connectionStatus = useAppStore((s) => s.connectionStatus);
+  const hostOnline = useAppStore((s) => s.hostInfo?.online ?? null);
   const [logs, setLogs] = useState<SecurityLogEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
@@ -99,7 +100,15 @@ export default function SecurityPage() {
       }
     } catch (err: any) {
       if (requestId !== requestIdRef.current) return;
-      const msg = err.response?.data?.error?.message || err.message || '查询失败';
+      const raw = err.response?.data?.error?.message || err.message || '';
+      const status = err.response?.status;
+      const msg = status === 403
+        ? '当前会话无权查看安全日志或会话已被撤销，请重新连接'
+        : status === 401
+          ? '登录凭证已过期，正在尝试刷新，请稍后重试'
+          : !err.response || err.code === 'ERR_NETWORK' || raw === 'Network Error'
+            ? '无法连接到服务器，请检查网络连接后重试'
+            : (raw && !/^[\x00-\x7F]+$/.test(raw) ? raw : '查询安全日志失败，请稍后重试');
       setError(msg);
       logger.error('获取安全日志失败:', err);
     } finally {
@@ -171,7 +180,7 @@ export default function SecurityPage() {
     }
   };
 
-  if (connectionStatus !== 'connected') {
+  if (connectionStatus !== 'connected' || hostOnline === false) {
     return <NotConnected icon={ShieldCheck} description="连接后可查看远程主机的安全审计日志" />;
   }
 
@@ -187,7 +196,7 @@ export default function SecurityPage() {
             id="filter-event-type"
             value={filterEventType}
             onChange={(e) => setFilterEventType(e.target.value)}
-            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-base sm:text-sm"
+            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-base sm:text-sm pointer-coarse:min-h-[44px]"
           >
             <option value="">全部</option>
             {Object.entries(EVENT_TYPE_LABELS).map(([value, label]) => (
@@ -204,12 +213,12 @@ export default function SecurityPage() {
             value={filterClientId}
             onChange={(e) => handleClientIdChange(e.target.value)}
             placeholder="筛选客户端"
-            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-base sm:text-sm w-48"
+            className="px-3 py-1.5 bg-secondary border border-border rounded-lg text-base sm:text-sm w-48 pointer-coarse:min-h-[44px]"
           />
         </div>
         <button
           onClick={refreshWithCurrentFilters}
-          className="px-4 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="px-4 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           刷新
         </button>
@@ -219,20 +228,35 @@ export default function SecurityPage() {
         </span>
       </div>
 
-      {/* 错误提示 */}
+      {/* 错误提示（带重试入口） */}
       {error && (
-        <div role="alert" className="bg-destructive/20 border border-destructive/50 rounded-lg p-4 mb-6 text-danger-text flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
-          {error}
+        <div role="alert" className="bg-destructive/10 border border-destructive/50 rounded-lg p-4 mb-6 text-danger-text flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => fetchLogs(page)}
+            className="inline-flex min-h-[36px] items-center justify-center rounded-md border border-border bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary pointer-coarse:min-h-[44px]"
+          >
+            重试加载
+          </button>
         </div>
       )}
 
       {/* 日志表格 */}
-      <div className="bg-card rounded-lg shadow-lg overflow-hidden">
+      <div className="bg-card rounded-lg border border-border overflow-hidden">
         {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="animate-spin h-8 w-8 text-primary mr-3" aria-hidden="true" />
+          <div role="status" className="flex items-center justify-center py-12">
+            <Loader2 className="animate-spin h-8 w-8 text-accent-text mr-3" aria-hidden="true" />
             <span className="text-muted-foreground">加载中…</span>
+          </div>
+        ) : error && logs.length === 0 ? (
+          <div className="py-12 text-center text-muted-foreground">
+            <AlertTriangle className="w-10 h-10 mx-auto mb-2 text-muted-foreground" aria-hidden="true" />
+            <p className="text-foreground font-medium">未能加载安全日志</p>
+            <p className="text-sm mt-1">点击上方「重试加载」重新获取，网络恢复后数据会正常显示。</p>
           </div>
         ) : logs.length === 0 ? (
           <div className="text-center text-muted-foreground py-12">
@@ -244,7 +268,7 @@ export default function SecurityPage() {
                 <button
                   type="button"
                   onClick={clearFilters}
-                  className="mt-4 px-4 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  className="mt-4 px-4 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-[44px]"
                 >
                   清除筛选条件
                 </button>
@@ -257,81 +281,111 @@ export default function SecurityPage() {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border text-muted-foreground text-left">
-                  <th className="px-4 py-3 font-medium">时间</th>
-                  <th className="px-4 py-3 font-medium">事件类型</th>
-                  <th className="px-4 py-3 font-medium">客户端 ID</th>
-                  <th className="px-4 py-3 font-medium">IP 地址</th>
-                  <th className="px-4 py-3 font-medium">详情</th>
-                </tr>
-              </thead>
-              <tbody>
-                {logs.map((log) => (
-                  <tr key={log.id} className="border-b border-border/50 hover:bg-secondary/30 transition-colors">
-                    <td className="px-4 py-3 text-foreground whitespace-nowrap">
+          <>
+            {/* 移动端卡片列表：五列表格在窄屏会被挤压到「事件类型」逐字竖排且必须横向滚动 */}
+            <ul className="divide-y divide-border/50 md:hidden">
+              {logs.map((log) => (
+                <li key={log.id} className="px-4 py-3 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span
+                      className={`inline-block shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium ${EVENT_TYPE_COLORS[log.eventType as keyof typeof EVENT_TYPE_COLORS] || 'text-muted-foreground bg-muted/10'}`}
+                    >
+                      {EVENT_TYPE_LABELS[log.eventType as keyof typeof EVENT_TYPE_LABELS] || log.eventType}
+                    </span>
+                    <span className="text-xs text-muted-foreground tabular-nums">
                       {formatTimestamp(log.createdAt)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${EVENT_TYPE_COLORS[log.eventType as keyof typeof EVENT_TYPE_COLORS] || 'text-muted-foreground bg-muted/10'}`}>
-                        {EVENT_TYPE_LABELS[log.eventType as keyof typeof EVENT_TYPE_LABELS] || log.eventType}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
-                      {log.clientId ? (
-                        <span title={log.clientId}>{log.clientId.slice(0, 8)}…</span>
-                      ) : (
-                        '-'
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-foreground font-mono text-xs">
-                      {log.ipAddress || '-'}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground text-xs max-w-xs">
-                      <span className="line-clamp-2 block" title={log.detail || ''}>{parseDetail(log.detail)}</span>
-                    </td>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs text-muted-foreground">
+                    <span>
+                      客户端 <span className="text-foreground" title={log.clientId || ''}>{log.clientId ? `${log.clientId.slice(0, 8)}…` : '-'}</span>
+                    </span>
+                    <span>
+                      IP <span className="text-foreground">{log.ipAddress || '-'}</span>
+                    </span>
+                  </div>
+                  <p className="break-words text-xs text-muted-foreground">{parseDetail(log.detail)}</p>
+                </li>
+              ))}
+            </ul>
+
+            {/* 桌面端表格 */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-muted-foreground text-left">
+                    <th className="px-4 py-3 font-medium">时间</th>
+                    <th className="px-4 py-3 font-medium">事件类型</th>
+                    <th className="px-4 py-3 font-medium">客户端 ID</th>
+                    <th className="px-4 py-3 font-medium">IP 地址</th>
+                    <th className="px-4 py-3 font-medium">详情</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {logs.map((log) => (
+                    <tr key={log.id} className="border-b border-border/50 hover:bg-secondary/30 transition-colors">
+                      <td className="px-4 py-3 text-foreground whitespace-nowrap">
+                        {formatTimestamp(log.createdAt)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={`inline-block whitespace-nowrap px-2 py-0.5 rounded text-xs font-medium ${EVENT_TYPE_COLORS[log.eventType as keyof typeof EVENT_TYPE_COLORS] || 'text-muted-foreground bg-muted/10'}`}>
+                          {EVENT_TYPE_LABELS[log.eventType as keyof typeof EVENT_TYPE_LABELS] || log.eventType}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-muted-foreground whitespace-nowrap">
+                        {log.clientId ? (
+                          <span title={log.clientId}>{log.clientId.slice(0, 8)}…</span>
+                        ) : (
+                          '-'
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-foreground font-mono text-xs whitespace-nowrap">
+                        {log.ipAddress || '-'}
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground text-xs max-w-xs">
+                        <span className="line-clamp-2 block" title={log.detail || ''}>{parseDetail(log.detail)}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
       {/* 分页控件 */}
       {totalPages > 1 && (
-        <div className="flex items-center justify-between mt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 mt-4">
           <span className="text-sm text-muted-foreground tabular-nums">
             第 {page} / {totalPages} 页
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => fetchLogs(1)}
               disabled={page <= 1}
-              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed pointer-coarse:min-h-[44px]"
             >
               首页
             </button>
             <button
               onClick={() => fetchLogs(page - 1)}
               disabled={page <= 1}
-              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed pointer-coarse:min-h-[44px]"
             >
               上一页
             </button>
             <button
               onClick={() => fetchLogs(page + 1)}
               disabled={page >= totalPages}
-              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed pointer-coarse:min-h-[44px]"
             >
               下一页
             </button>
             <button
               onClick={() => fetchLogs(totalPages)}
               disabled={page >= totalPages}
-              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="px-3 py-1.5 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed pointer-coarse:min-h-[44px]"
             >
               末页
             </button>

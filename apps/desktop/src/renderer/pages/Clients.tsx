@@ -9,6 +9,7 @@ import {
   PageHeader,
   Button,
   ConfirmDialog,
+  ErrorState,
   StatusDot,
   Badge,
   EmptyState,
@@ -53,28 +54,38 @@ const ACCESS_STATUS_LABELS: Record<string, string> = {
   BLOCKED: '已阻止',
 };
 
-export default function ClientsPage() {
+export default function ClientsPage({ onViewSecurityAudit }: { onViewSecurityAudit?: () => void } = {}) {
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [accessLogs, setAccessLogs] = useState<AccessLogRecord[]>([]);
   const [activeSection, setActiveSection] = useState<'clients' | 'logs'>('clients');
   const viewTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [hasLoadedClients, setHasLoadedClients] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [relayUnavailable, setRelayUnavailable] = useState(false);
   const [actionError, setActionError] = useState('');
   const [pendingRevoke, setPendingRevoke] = useState<ClientRecord | null>(null);
   const [revoking, setRevoking] = useState(false);
   const [revokeError, setRevokeError] = useState('');
   const revokeReturnRef = useRef<HTMLElement | null>(null);
 
-  // 加载客户端列表
-  const loadClients = useCallback(async () => {
+  // 加载客户端列表：只有首次加载切骨架屏；10s 后台轮询保持现有列表不闪屏。
+  // IPC 抛错时显示错误态+重试，而不是把已有列表清空成「暂无已注册客户端」。
+  const loadClients = useCallback(async (background = false) => {
+    if (!background) setIsLoading(true);
     try {
-      setIsLoading(true);
       const list = await window.electronAPI.listClients();
       setClients(list as ClientRecord[]);
+      setLoadError('');
+      // 主进程在 Relay 不可达时也返回 []，结合 getRelayStatus 区分「没有客户端」与「拿不到实时列表」
+      const relay = await window.electronAPI.getRelayStatus?.().catch(() => null);
+      setRelayUnavailable(relay ? !relay.connected : false);
     } catch (err) {
       console.error('加载客户端列表失败:', err);
+      if (!background) setLoadError('读取客户端列表失败，请检查本机数据库或稍后重试。');
     } finally {
       setIsLoading(false);
+      setHasLoadedClients(true);
     }
   }, []);
 
@@ -118,7 +129,7 @@ export default function ClientsPage() {
     const timer = setInterval(() => {
       if (!alive) return;
       if (document.visibilityState === 'visible') {
-        loadClients();
+        void loadClients(true);
         loadAccessLogs();
       }
     }, 10000);
@@ -133,6 +144,21 @@ export default function ClientsPage() {
       alive = false;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [loadClients, loadAccessLogs]);
+
+  // 会话被吊销 / 客户端离开时立即刷新（用订阅返回的取消函数，不影响 App 的监听器）
+  useEffect(() => {
+    const unsubLeft = window.electronAPI.onClientLeft?.(() => { void loadClients(true); });
+    const unsubRevoked = window.electronAPI.onSessionRevoked?.((payload: any) => {
+      const label = payload?.clientLabel || payload?.clientId;
+      showToast('warning', label ? `客户端 ${String(label)} 的会话已被吊销` : '有客户端会话已被吊销', '该会话的访问凭证已失效');
+      void loadClients(true);
+      loadAccessLogs();
+    });
+    return () => {
+      if (typeof unsubLeft === 'function') unsubLeft();
+      if (typeof unsubRevoked === 'function') unsubRevoked();
     };
   }, [loadClients, loadAccessLogs]);
 
@@ -205,6 +231,9 @@ export default function ClientsPage() {
         subtitle={activeSection === 'clients' ? '管理已注册的客户端与信任状态' : '查看文件访问操作日志'}
         actions={
           <div className="flex items-center gap-2">
+            {onViewSecurityAudit && (
+              <Button variant="ghost" onClick={onViewSecurityAudit}>查看安全审计</Button>
+            )}
             {/* 视图切换用分段控件：当前视图以 surface + 强调色文字标出，比"文字前加 ● "
                 更易辨识，也不与右侧刷新按钮争夺视觉重量。
                 无障碍：按 ARIA APG 的 tabs 模式实现 roving tabindex + 左右方向键/Home/End，
@@ -248,6 +277,12 @@ export default function ClientsPage() {
           </div>
         }
       />
+      {activeSection === 'clients' && (
+        <p className="mb-4 text-xs text-muted-foreground">
+          「标为常用」只在本机为设备加备注标记，不改变访问权限；远程设备能访问什么由「共享目录」中的权限决定。吊销会话会立即断开该设备并清除其在本机的聊天记录。
+        </p>
+      )}
+
       {/* 操作错误提示 */}
       {actionError && (
         <div
@@ -269,16 +304,27 @@ export default function ClientsPage() {
       {/* === 客户端列表 === */}
       {activeSection === 'clients' && (
         <div>
-          {isLoading ? (
-            <div className="flex items-center justify-center py-16">
+          {isLoading && !hasLoadedClients ? (
+            <div role="status" className="flex items-center justify-center py-16">
               <Loader2 className="animate-spin mr-3 size-7 text-accent-solid" aria-hidden="true" />
               <span className="text-muted-foreground">加载中…</span>
             </div>
+          ) : loadError && clients.length === 0 ? (
+            <ErrorState
+              icon={<Users className="size-6" aria-hidden="true" />}
+              title="无法加载客户端列表"
+              description={loadError}
+              action={<Button variant="secondary" onClick={() => { void loadClients(); }}>重试</Button>}
+            />
           ) : clients.length === 0 ? (
             <EmptyState
               icon={<Users className="size-6" aria-hidden="true" />}
-              title="暂无已注册客户端"
-              description="客户端通过 PIN 码连接后会出现在此列表"
+              title={relayUnavailable ? '未连接到 Relay，无法获取实时会话' : '暂无已注册客户端'}
+              description={
+                relayUnavailable
+                  ? '中继未连接时无法确认哪些设备在线，避免展示过期缓存误导判断。请到「连接状态」页恢复连接。'
+                  : '客户端通过 PIN 码连接后会出现在此列表'
+              }
             />
           ) : (
             <div className="space-y-3">
@@ -303,7 +349,14 @@ export default function ClientsPage() {
                       <div className="mt-0.5 flex items-center gap-3 text-xs text-muted-foreground">
                         <span title={client.clientId}>ID: {client.clientId.slice(0, 12)}…</span>
                         <span className="tabular-nums">最后活跃: {formatTime(client.lastSeenAt)}</span>
-                        {client.isTrusted && <Badge tone="success">已信任</Badge>}
+                        {client.online && (client as ClientRecord & { version?: string }).version && (
+                          <span className="tabular-nums">v{(client as ClientRecord & { version?: string }).version}</span>
+                        )}
+                        {client.isTrusted && (
+                          <Badge tone="neutral" title="本地备注标记：仅用于本机识别常用设备，不代表放宽权限">
+                            常用标记
+                          </Badge>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -314,7 +367,7 @@ export default function ClientsPage() {
                       variant="secondary"
                       onClick={() => handleTrust(client.clientId, !client.isTrusted)}
                     >
-                      {client.isTrusted ? '取消信任' : '信任'}
+                      {client.isTrusted ? '取消标记' : '标为常用'}
                     </Button>
                     {!client.sessionId && (
                       <span
@@ -360,7 +413,7 @@ export default function ClientsPage() {
             <div className="overflow-x-auto rounded-lg">
               <table className="w-full text-sm" aria-label="活动日志">
                 <thead>
-                  <tr className="border-b border-[color-mix(in_srgb,currentColor_8%,transparent)] text-left text-muted-foreground">
+                  <tr className="border-b border-border/60 text-left text-muted-foreground">
                     <th className="px-4 py-3 font-medium">时间</th>
                     <th className="px-4 py-3 font-medium">客户端</th>
                     <th className="px-4 py-3 font-medium">操作</th>
@@ -384,6 +437,7 @@ export default function ClientsPage() {
                     // 两处词汇需一致）
                     const ACTION_LABELS: Record<string, string> = {
                       LIST_DIR: '列目录',
+                      LIST_ALLOWED: '查看共享列表',
                       DOWNLOAD: '下载',
                       UPLOAD: '上传',
                       DELETE: '删除',
@@ -394,7 +448,7 @@ export default function ClientsPage() {
                     return (
                       <tr
                         key={log.id}
-                        className="border-b border-[color-mix(in_srgb,currentColor_8%,transparent)]"
+                        className="border-b border-border/60"
                       >
                         <td className="px-4 py-2.5 tabular-nums text-muted-foreground">
                           {formatTime(log.created_at)}
@@ -437,7 +491,7 @@ export default function ClientsPage() {
       {pendingRevoke && (
         <ConfirmDialog
           title={`吊销「${pendingRevoke.label || `设备 ${pendingRevoke.clientId.slice(0, 8)}`}」的会话？`}
-          description="吊销后该设备会被立即断开，需要重新输入新的连接码（PIN）才能再次连接。"
+          description="吊销后该设备会被立即断开，需要重新输入新的连接码（PIN）才能再次连接；此设备在本机的聊天记录也会被清除。"
           confirmLabel="吊销并断开"
           busyLabel="正在吊销…"
           tone="danger"

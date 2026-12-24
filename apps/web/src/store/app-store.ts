@@ -19,6 +19,7 @@ import { logger } from '@/lib/logger';
 import { clearRuntimeCaches } from '@/lib/pwa';
 import { RelayWsTransferTransport } from '@/lib/transfer/relay-ws-transport';
 import { getUploadCategoryForFile } from '@/lib/upload-options';
+import { canDownloadFile } from '@/lib/file-permission';
 import { FileTooLargeError, hashFileSha256 } from '@/lib/file-hash';
 import { requestUploadResume } from '@/lib/upload-negotiation';
 import { getUploadAckTracker, releaseUploadAckTracker } from '@/lib/upload-ack';
@@ -163,8 +164,14 @@ export interface AppState {
 
   // 文件系统
   currentPath: string | null;
+  /** 最近一次请求的目录路径（仅在 RESP_DIR_LIST 成功返回后才提交给 currentPath） */
+  requestedPath: string | null;
+  /** 目录列表最近一次失败原因；成功加载目录后清空 */
+  dirError: { path: string | null; message: string } | null;
   dirEntries: FileEntry[];
   allowedDirs: AllowedDirectory[];
+  /** 主机共享白名单根列表（由 CMD_LIST_ALLOWED 响应的 FileEntry 同步；用于子目录权限推算与面包屑边界） */
+  sharedRoots: FileEntry[];
   isLoadingDir: boolean;
 
   // 消息
@@ -180,6 +187,12 @@ export interface AppState {
     fileSize?: number;
     mimeType?: string;
     uploadStatus?: 'uploading' | 'completed' | 'error' | 'skipped' | 'paused';
+    /**
+     * uploading 内部的阶段：hashing = 发送前计算 SHA-256（尚未开始传输），
+     * transferring = 已发出 UPLOAD_START / P2P 开始后按 Host 确认的进度推进。
+     * 传输中心据此区分「校验中」与「传输中」，避免长文件哈希期间一直显示 0%。
+     */
+    uploadPhase?: 'hashing' | 'transferring';
     uploadProgress?: number;
     /** Host 返回的失败/跳过原因，直接展示给用户 */
     uploadError?: string;
@@ -229,8 +242,10 @@ export interface AppState {
   clearSession: () => void;
   setWsInstance: (ws: WebSocket | null) => void;
   setCurrentPath: (path: string | null) => void;
+  setDirError: (error: { path: string | null; message: string } | null) => void;
   setDirEntries: (entries: FileEntry[]) => void;
   setAllowedDirs: (dirs: AllowedDirectory[]) => void;
+  setSharedRoots: (roots: FileEntry[]) => void;
   setIsLoadingDir: (loading: boolean) => void;
   addMessage: (message: AppState['messages'][0]) => void;
   markMessagesRead: () => void;
@@ -708,6 +723,7 @@ async function streamUploadP2p(
     : 0;
   useAppStore.getState().updateFileMessage(uploadId, {
     uploadStatus: 'uploading',
+    uploadPhase: 'transferring',
     uploadProgress: progress,
     uploadError: undefined,
   });
@@ -727,8 +743,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   wsInstance: null,
   pendingUploadIds: [],
   currentPath: null,
+  requestedPath: null,
+  dirError: null,
   dirEntries: [],
   allowedDirs: [],
+  sharedRoots: [],
   isLoadingDir: false,
   messages: [],
   unreadCount: 0,
@@ -758,6 +777,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       sessionId: null,
       hostInfo: null,
       connectionStatus: 'disconnected',
+      sharedRoots: [],
     });
   },
 
@@ -767,11 +787,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   // 设置当前路径
   setCurrentPath: (path) => set({ currentPath: path }),
 
+  setDirError: (error) => set({ dirError: error }),
+
   // 设置目录条目
   setDirEntries: (entries) => set({ dirEntries: entries }),
 
   // 设置允许目录
   setAllowedDirs: (dirs) => set({ allowedDirs: dirs }),
+
+  setSharedRoots: (roots) => set({ sharedRoots: roots }),
 
   // 设置加载状态
   setIsLoadingDir: (loading) => set({ isLoadingDir: loading }),
@@ -1001,6 +1025,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       fileSize: file.size,
       mimeType: file.type || 'application/octet-stream',
       uploadStatus: 'uploading',
+      uploadPhase: 'hashing',
       uploadProgress: 0,
     });
     setPendingUpload(uploadId, {
@@ -1057,6 +1082,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       deletePendingUpload(uploadId);
       return;
     }
+
+    // 哈希已完成，接下来才真正传输：切到传输阶段，UI 不再显示「校验中」
+    get().updateFileMessage(uploadId, { uploadPhase: 'transferring' });
 
     // V2: UPLOAD_START 元数据（Legacy WS 与 P2P 共用同一套校验/冲突/完整性语义）
     const uploadMeta: UploadStartPayload = {
@@ -1220,6 +1248,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             : 0;
           get().updateFileMessage(uploadId, {
             uploadStatus: 'uploading',
+            uploadPhase: 'transferring',
             uploadError: undefined,
             uploadProgress: progress,
             // 重连恢复一律走 Legacy WS；此前若为 P2P，记录回退原因
@@ -1389,8 +1418,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     } catch (err: any) {
       logger.error('连接失败:', err);
-      set({ connectionStatus: 'error' });
-      showErrorToast('连接失败', err?.response?.data?.error?.message || err?.message || '请检查连接码是否正确');
+      // 失败后恢复为 disconnected（而非 error）：连接码错误属于输入问题而非网络断连，
+      // 首页据此在输入框旁内联展示中文原因（不弹重复 toast），用户改码后可立即重试。
+      set({ connectionStatus: 'disconnected' });
       throw err;
     }
   },
@@ -1417,7 +1447,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       dirEntries: [],
       allowedDirs: [],
+      sharedRoots: [],
       currentPath: null,
+      requestedPath: null,
+      dirError: null,
       messages: [],
       unreadCount: 0,
       activeDownloads: [],
@@ -1429,9 +1462,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   // 列出共享目录白名单（文件浏览入口 —— Client 不知道 Host 上哪些目录被共享）
   listAllowed: () => {
     const { wsInstance, sessionId } = get();
-    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return;
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
+      set({ dirError: { path: null, message: '尚未连接到远程主机，请等待连接恢复后重试' } });
+      return;
+    }
 
-    set({ isLoadingDir: true, currentPath: null });
+    // 根白名单请求不再乐观清空 currentPath：请求失败时保留原目录内容与面包屑
+    set({ isLoadingDir: true, requestedPath: null, dirError: null });
 
     const message: WSMessage = {
       id: crypto.randomUUID(),
@@ -1449,9 +1486,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   // 列出目录
   listDir: (path) => {
     const { wsInstance, sessionId } = get();
-    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return;
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
+      set({ dirError: { path, message: '尚未连接到远程主机，请等待连接恢复后重试' } });
+      return;
+    }
 
-    set({ isLoadingDir: true, currentPath: path });
+    // 乐观只记录「想去的目录」，不提前改写 currentPath：
+    // 否则目录被拒（RESP_DIR_ERROR）后面包屑指向被拒绝路径、列表却仍是旧目录内容
+    set({ isLoadingDir: true, requestedPath: path, dirError: null });
 
     const message: WSMessage = {
       id: crypto.randomUUID(),
@@ -1469,9 +1511,14 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // 请求下载（V2: P1-04 — relay 签发 opaque resourceId，URL 中不再出现 filePath）
   requestDownload: (filePath, options) => {
-    const { wsInstance, sessionId } = get();
+    const { wsInstance, sessionId, sharedRoots } = get();
     if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
       showErrorToast('下载失败', '未连接到远程主机');
+      return;
+    }
+    // 权限闸门：只读目录下的文件不发出注定被 Host 拒绝的请求（对任意入口统一兜底）
+    if (sharedRoots.length > 0 && !canDownloadFile({ path: filePath, type: 'file' }, sharedRoots)) {
+      showErrorToast('无法下载此文件', '该文件所在的共享目录为只读权限，仅支持在线预览');
       return;
     }
 
@@ -1628,7 +1675,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     } catch (err) {
       logger.error('加载消息历史失败:', err);
-      showErrorToast('加载消息历史失败');
+      showErrorToast('加载消息历史失败', '请检查网络连接后重试');
+      // 向上抛出：调用方（消息页）据此显示内联错误与重试入口，而不是误显示「暂无消息」
+      throw err;
     }
   },
 
@@ -1642,7 +1691,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
     if (maxSeq === 0) {
       // 没有任何序号锚点：只能按时间拉一页，后续靠实时消息推进
-      await get().loadMessageHistory(sessionId);
+      await get().loadMessageHistory(sessionId).catch(() => {});
       return 0;
     }
 

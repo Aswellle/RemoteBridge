@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { formatFileSize } from '@remotebridge/shared';
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
+import { useHydrated } from '@/hooks/useHydrated';
 import { applyTheme, getSavedTheme } from '@/lib/theme';
 import { clearDownloadStaging, getDownloadStagingUsage } from '@/lib/download-manager';
 import { getStorageEstimate, STAGING_TTL_MS, type StagingUsage } from '@/lib/download/opfs-staging';
@@ -42,6 +43,9 @@ export default function SettingsPage() {
     })),
   );
   const { disconnect: wsDisconnect } = useWebSocket();
+  // 会话与主机信息来自 localStorage，服务端预渲染时为 null；水合前先按占位值
+  // 渲染，避免首帧直接渲染持久化值导致水合不匹配
+  const hydrated = useHydrated();
 
   const [clientLabel, setClientLabel] = useState('');
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
@@ -170,7 +174,7 @@ export default function SettingsPage() {
       <div className="space-y-6">
         {/* Client Label */}
         <section className="bg-card rounded-lg p-5 border border-border">
-          <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide mb-3 flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-foreground mb-3 flex items-center gap-2">
             <Monitor className="w-4 h-4" aria-hidden="true" />
             客户端信息
           </h2>
@@ -183,11 +187,11 @@ export default function SettingsPage() {
               onChange={(e) => setClientLabel(e.target.value)}
               placeholder="我的设备"
               aria-label="设备标签"
-              className="flex-1 min-w-0 px-3 py-2 bg-secondary border border-border rounded-lg text-foreground text-sm focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
+              className="flex-1 min-w-0 px-3 py-2 bg-secondary border border-border rounded-lg text-foreground text-base sm:text-sm focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent pointer-coarse:min-h-[44px]"
             />
             <button
               onClick={handleSaveLabel}
-              className="shrink-0 flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              className="shrink-0 flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-[44px]"
             >
               <Save className="w-4 h-4" aria-hidden="true" />
               保存
@@ -197,7 +201,7 @@ export default function SettingsPage() {
 
         {/* Connection Info */}
         <section className="bg-card rounded-lg p-5 border border-border">
-          <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide mb-3 flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-foreground mb-3 flex items-center gap-2">
             <Info className="w-4 h-4" aria-hidden="true" />
             连接信息
           </h2>
@@ -221,9 +225,9 @@ export default function SettingsPage() {
             </div>
             <div className="flex items-start justify-between gap-4">
               <span className="text-sm text-muted-foreground shrink-0">会话 ID</span>
-              <span className="text-sm text-foreground font-mono min-w-0 break-all text-right">{sessionId || '-'}</span>
+              <span className="text-sm text-foreground font-mono min-w-0 break-all text-right">{hydrated ? sessionId || '-' : '-'}</span>
             </div>
-            {hostInfo && (
+            {hydrated && hostInfo && (
               <>
                 <div className="flex items-start justify-between gap-4">
                   <span className="text-sm text-muted-foreground shrink-0">主机名</span>
@@ -247,7 +251,7 @@ export default function SettingsPage() {
         {/* Ops overview */}
         <section className="bg-card rounded-lg p-5 border border-border">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
               <Activity className="w-4 h-4" aria-hidden="true" />
               服务状态
             </h2>
@@ -255,7 +259,7 @@ export default function SettingsPage() {
               onClick={loadOverview}
               disabled={overviewLoading}
               aria-label="刷新服务状态"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-xs text-foreground transition-colors disabled:opacity-50"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-xs text-foreground transition-colors disabled:opacity-50 pointer-coarse:min-h-[44px] pointer-coarse:px-3"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${overviewLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
               刷新
@@ -300,7 +304,7 @@ export default function SettingsPage() {
         {/* 下载暂存 */}
         <section className="bg-card rounded-lg p-5 border border-border">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
               <HardDrive className="w-4 h-4" aria-hidden="true" />
               下载暂存
             </h2>
@@ -308,7 +312,7 @@ export default function SettingsPage() {
               onClick={loadStaging}
               disabled={stagingLoading}
               aria-label="刷新下载暂存占用"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-xs text-foreground transition-colors disabled:opacity-50"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-xs text-foreground transition-colors disabled:opacity-50 pointer-coarse:min-h-[44px] pointer-coarse:px-3"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${stagingLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
               刷新
@@ -340,7 +344,7 @@ export default function SettingsPage() {
                 setConfirmClearStaging(true);
               }}
               disabled={!stagingUsage || stagingUsage.count === 0}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-secondary hover:bg-secondary/80 disabled:opacity-50 disabled:cursor-not-allowed border border-border rounded-lg text-xs text-foreground transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-secondary hover:bg-secondary/80 disabled:opacity-50 disabled:cursor-not-allowed border border-border rounded-lg text-xs text-foreground transition-colors pointer-coarse:min-h-[44px]"
             >
               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               清理下载暂存
@@ -350,7 +354,7 @@ export default function SettingsPage() {
 
         {/* Theme */}
         <section className="bg-card rounded-lg p-5 border border-border">
-          <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide mb-3 flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-foreground mb-3 flex items-center gap-2">
             <Palette className="w-4 h-4" aria-hidden="true" />
             外观
           </h2>
@@ -358,7 +362,7 @@ export default function SettingsPage() {
             <span className="text-sm text-muted-foreground shrink-0">主题</span>
             <button
               onClick={toggleTheme}
-              className="flex items-center gap-2 px-3 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-sm text-foreground transition-colors"
+              className="flex items-center gap-2 px-3 py-1.5 bg-secondary hover:bg-secondary/80 border border-border rounded-lg text-sm text-foreground transition-colors pointer-coarse:min-h-[44px]"
             >
               {theme === 'dark' ? (
                 <>
@@ -378,14 +382,14 @@ export default function SettingsPage() {
         {/* Disconnect */}
         {connectionStatus === 'connected' && (
           <section className="bg-card rounded-lg p-5 border border-destructive/40">
-            <h2 className="text-sm font-semibold text-destructive uppercase tracking-wide mb-3 flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-danger-text mb-3 flex items-center gap-2">
               <Unlink className="w-4 h-4" aria-hidden="true" />
               连接操作
             </h2>
             <button
               ref={disconnectTriggerRef}
               onClick={() => setConfirmDisconnect(true)}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/20 hover:bg-destructive/40 text-danger-text text-sm font-medium rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/15 hover:bg-destructive/25 text-danger-text text-sm font-medium rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-[44px]"
             >
               <Unlink className="w-4 h-4" aria-hidden="true" />
               断开连接

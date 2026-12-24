@@ -201,6 +201,7 @@ export default function DirectoriesPage({ isLoading }: { isLoading: boolean }) {
         setDirectories(dirs);
       } catch (err) {
         console.error('加载目录失败:', err);
+        setDirectoryError({ dirId: null, message: '读取共享目录列表失败。请检查本地数据库后点击下方「重新加载」。' });
       } finally {
         setIsLoadingDirs(false);
       }
@@ -214,7 +215,7 @@ export default function DirectoriesPage({ isLoading }: { isLoading: boolean }) {
   <div className="p-8">
     <PageHeader
       title="共享目录"
-      subtitle="管理远程设备可访问的目录。只读权限可浏览与预览，允许下载权限可下载原文件。"
+      subtitle="管理远程设备可访问的目录。只读权限可浏览与预览，允许下载权限可下载原文件。新添加的目录默认允许下载，可在列表中改为只读。"
       actions={
         !showSkeleton && directories.length > 0 ? (
           <Button
@@ -235,7 +236,22 @@ export default function DirectoriesPage({ isLoading }: { isLoading: boolean }) {
         className="mb-4 flex items-start gap-2 rounded-lg border border-destructive/40 bg-surface-danger/10 px-3 py-2 text-sm text-danger-text"
       >
         <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-        <span>{directoryError.message}</span>
+        <span className="flex-1">{directoryError.message}</span>
+        {directoryError.message.startsWith('读取共享目录列表失败') && (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setIsLoadingDirs(true);
+              reloadDirectories()
+                .then(() => setDirectoryError(null))
+                .catch(() => {})
+                .finally(() => setIsLoadingDirs(false));
+            }}
+          >
+            重新加载
+          </Button>
+        )}
       </div>
     )}
 

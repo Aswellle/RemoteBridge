@@ -75,13 +75,14 @@ const sizes: Record<ButtonSize, string> = {
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ variant = 'secondary', size = 'md', className = '', children, ...rest }, ref) => {
+  ({ variant = 'secondary', size = 'md', type = 'button', className = '', children, ...rest }, ref) => {
     const isIcon = variant === 'icon';
     const sizeClass = isIcon ? '' : sizes[size];
 
     return (
       <button
         ref={ref}
+        type={type}
         className={`${base} ${variants[variant]} ${sizeClass} ${className}`.trim()}
         {...rest}
       >

@@ -129,6 +129,19 @@ describe('buildTransferRows — uploads', () => {
     expect(row.error).toBe('同名文件已存在，已跳过');
     expect(isActiveTransfer(row)).toBe(false);
   });
+
+  it('carries the upload lifecycle phase so the UI can tell hashing from transfer', () => {
+    const rows = buildTransferRows([], [
+      fileMessage({ uploadId: 'u-hash', uploadStatus: 'uploading', uploadPhase: 'hashing', uploadProgress: 0 }),
+      fileMessage({ uploadId: 'u-move', uploadStatus: 'uploading', uploadPhase: 'transferring', uploadProgress: 40 }),
+      // 历史消息没有实时阶段，不应凭空补一个
+      fileMessage({ uploadId: 'u-history', uploadStatus: undefined, uploadPhase: undefined }),
+    ]);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    expect(byId.get('u-hash')?.phase).toBe('hashing');
+    expect(byId.get('u-move')?.phase).toBe('transferring');
+    expect(byId.has('u-history')).toBe(false);
+  });
 });
 
 describe('buildTransferRows — ordering and activity', () => {

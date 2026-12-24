@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   disconnectRelay: () => ipcRenderer.invoke('auth:disconnect'),
   getRelayStatus: () => ipcRenderer.invoke('relay:get-status'),
   generatePin: (expiresIn: number) => ipcRenderer.invoke('auth:generate-pin', expiresIn),
+  getHostTokenExpiryDays: () => ipcRenderer.invoke('host:get-token-expiry-days'),
 
   // === 客户端 ===
   listClients: () => ipcRenderer.invoke('clients:list'),
@@ -118,6 +119,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     subscribeChannel('event:local-relay-status', (data: unknown) => callback(data)),
   onLocalRelayLog: (callback: (line: string) => void) =>
     subscribeChannel('event:local-relay-log', (line: string) => callback(line)),
+  onTrayGeneratePin: (callback: () => void) =>
+    subscribeChannel('tray:generate-pin', () => callback()),
 
   // === 清理事件监听器（SL3：限白名单频道，防止渲染层静默安全通知频道） ===
   removeAllListeners: (channel: string) => {
@@ -125,6 +128,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'event:connection-status', 'event:client-joined', 'event:client-left',
       'event:new-message', 'event:session-revoked', 'event:file-received',
       'event:update-status', 'event:local-relay-status', 'event:local-relay-log',
+      'tray:generate-pin',
     ];
     if (SAFE_CHANNELS.includes(channel)) {
       ipcRenderer.removeAllListeners(channel);
@@ -230,8 +234,14 @@ export interface ElectronAPI {
   markFirstLaunchDone: () => Promise<void>;
   registerHost: () => Promise<{ success: boolean; data?: { hostId: string }; error?: string }>;
   disconnectRelay: () => Promise<{ success: boolean }>;
-  getRelayStatus: () => Promise<{ connected: boolean }>;
+  getRelayStatus: () => Promise<{
+    connected: boolean;
+    connecting?: boolean;
+    reconnectAttempts?: number;
+    lastPongAt?: number | null;
+  }>;
   generatePin: (expiresIn: number) => Promise<{ success: boolean; data?: { pin: string; expiresAt: number }; error?: string }>;
+  getHostTokenExpiryDays: () => Promise<number | null>;
   listClients: () => Promise<Array<{
     clientId: string;
     sessionId: string | null;
@@ -314,6 +324,7 @@ export interface ElectronAPI {
   onFileReceived: (callback: (data: { fileName: string; savedPath: string }) => void) => () => void;
   onLocalRelayStatus: (callback: (data: { status: string; error: string }) => void) => () => void;
   onLocalRelayLog: (callback: (line: string) => void) => () => void;
+  onTrayGeneratePin: (callback: () => void) => () => void;
   removeAllListeners: (channel: string) => void;
 }
 

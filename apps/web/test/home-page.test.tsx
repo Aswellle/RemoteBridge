@@ -374,4 +374,64 @@ describe('HomePage 最近使用的主机', () => {
     expect(connectingSubmit.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     expect(connectingSubmit.textContent).toContain('连接中');
   });
+
+  it('连接码错误（401/INVALID_PIN）在输入框旁内联显示中文原因并聚焦选中输入框，不弹重复 toast', async () => {
+    mocks.connect.mockRejectedValueOnce({
+      response: { status: 401, data: { error: { code: 'INVALID_PIN', message: 'PIN 码无效或已过期' } } },
+    });
+    const container = await renderPage();
+    const input = container.querySelector<HTMLInputElement>('#pin-input')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(input, 'ABCD1234');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+    const error = container.querySelector('#pin-error');
+    expect(error?.textContent).toContain('连接码无效');
+    expect(error?.textContent).not.toContain('Error');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.getAttribute('aria-describedby')).toContain('pin-error');
+    expect(document.activeElement).toBe(input);
+    expect(mocks.toastError).not.toHaveBeenCalled();
+
+    // 提交失败不产生持久化的 PIN
+    expect(localStorage.getItem('pin')).toBeNull();
+  });
+
+  it('网络不可达时内联显示网络原因而非 axios Network Error', async () => {
+    mocks.connect.mockRejectedValueOnce(new Error('Network Error'));
+    const container = await renderPage();
+    const input = container.querySelector<HTMLInputElement>('#pin-input')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(input, 'WXYZ9876');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(container.querySelector('#pin-error')?.textContent).toContain('无法连接到服务器');
+  });
+
+  it('URL 带 reason=revoked 时显示可关闭的页内说明横幅而非无限 toast', async () => {
+    window.history.replaceState(null, '', '/?reason=revoked');
+    try {
+      const container = await renderPage();
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('当前连接已被主机端撤销');
+      expect(mocks.toastError).not.toHaveBeenCalled();
+      // 默认首屏（无 reason 参数）不渲染该横幅，保持视觉基线干净
+      const closeBtn = container.querySelector('button[aria-label="关闭提示"]') as HTMLButtonElement;
+      await act(async () => { closeBtn.click(); });
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(window.location.search).toBe('');
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
 });

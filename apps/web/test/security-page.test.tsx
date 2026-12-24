@@ -286,4 +286,15 @@ describe('SecurityPage 查询与筛选', () => {
       params: { page: 1, pageSize: 20 },
     });
   });
+
+  it('同时渲染移动端卡片列表与桌面表格，窄屏下不再只有会被挤压的五列表格', async () => {
+    mocks.get.mockResolvedValueOnce(pageResponse([makeLog('l1', { eventType: 'ACCESS_DOWNLOAD' })]));
+
+    const container = await renderPage();
+
+    expect(container.querySelector('ul.md\\:hidden')).not.toBeNull();
+    expect(container.querySelector('table')?.closest('.md\\:block')).not.toBeNull();
+    const cardBadge = container.querySelector('ul li span');
+    expect(cardBadge?.textContent).toBe('文件下载');
+  });
 });

@@ -58,13 +58,16 @@ export function Switch({
         className={
           'relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors duration-120 ' +
           'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas ' +
-          'disabled:pointer-events-none disabled:opacity-40 ' +
-          (checked ? 'bg-accent-solid' : 'bg-surface-hover')
+          'disabled:cursor-not-allowed ' +
+          (disabled
+            ? 'bg-surface-subtle'
+            : checked ? 'bg-accent-solid' : 'bg-surface-hover')
         }
       >
         <span
           className={
-            'absolute left-0.5 top-0.5 size-5 rounded-full bg-white shadow-xs transition-transform duration-120 ' +
+            'absolute left-0.5 top-0.5 size-5 rounded-full shadow-xs transition-transform duration-120 ' +
+            (disabled ? 'bg-muted-foreground/40' : 'bg-white') + ' ' +
             (checked ? 'translate-x-[22px]' : 'translate-x-0')
           }
         />

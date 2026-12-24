@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { ShieldCheck, ShieldAlert, Upload, Trash2, RefreshCw, Loader2 } from 'lucide-react';
-import { Section, Button, StatusDot } from '../components/ui';
+import { Section, Button, ConfirmDialog, StatusDot } from '../components/ui';
 import type { TrustInfo, RelayTlsVerifyResult } from '../../preload';
 
 type VerifyState =
@@ -34,6 +34,7 @@ export function CertificateTrustSection({ relayApiUrl }: CertificateTrustSection
   const [busy, setBusy] = useState<'idle' | 'import' | 'clear' | 'refresh'>('idle');
   const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [verify, setVerify] = useState<VerifyState>({ state: 'idle' });
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -137,6 +138,7 @@ export function CertificateTrustSection({ relayApiUrl }: CertificateTrustSection
   const problem = trust?.extraCertError || (cert && trust?.extraCertExpired ? '证书不在有效期内' : null);
 
   return (
+    <>
     <Section
       title="自托管证书"
       description="连接使用私有 CA 签发的 Relay 时，先导入它的根证书。证书链与主机名仍会正常校验，只是多信任这一张根证书。"
@@ -202,7 +204,7 @@ export function CertificateTrustSection({ relayApiUrl }: CertificateTrustSection
             {imported ? '更换证书' : '导入根证书'}
           </Button>
           {imported && (
-            <Button variant="ghost" size="sm" onClick={handleClear} disabled={busy !== 'idle' || trust?.fromEnvironment}>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmingRemove(true)} disabled={busy !== 'idle' || trust?.fromEnvironment}>
               <Trash2 className="size-3.5" aria-hidden="true" />
               移除
             </Button>
@@ -256,5 +258,21 @@ export function CertificateTrustSection({ relayApiUrl }: CertificateTrustSection
         )}
       </div>
     </Section>
+
+      {confirmingRemove && (
+        <ConfirmDialog
+          title="移除已导入的根证书？"
+          description="移除后桌面端将立即按系统默认信任库重新连接 Relay。如果中继服务器使用的是这张私有 CA 签发的证书，重连会因证书不受信任而失败，在线远程会话会中断。"
+          confirmLabel="移除并重新连接"
+          tone="danger"
+          busy={busy === 'clear'}
+          onConfirm={() => {
+            setConfirmingRemove(false);
+            void handleClear();
+          }}
+          onCancel={() => setConfirmingRemove(false)}
+        />
+      )}
+    </>
   );
 }

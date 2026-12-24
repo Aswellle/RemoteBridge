@@ -188,7 +188,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
           ? '将覆盖'
           : `将重命名为 ${result.suggestedName ?? '新名称'}`;
       return (
-        <span className={`text-xs ${policy === 'rename' ? 'text-accent-text' : 'text-destructive'}`}>
+        <span className={`text-xs ${policy === 'rename' ? 'text-accent-text' : 'text-danger-text'}`}>
           {label}
         </span>
       );
@@ -235,7 +235,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
             <button
               type="button"
               onClick={onCancel}
-              className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+              className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] inline-flex items-center justify-center"
               aria-label="关闭"
             >
               <X className="w-5 h-5" aria-hidden="true" />
@@ -253,7 +253,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
                 id="upload-target"
                 value={targetChoice}
                 onChange={(event) => setTargetChoice(event.target.value as 'auto' | UploadCategory)}
-                className="w-full px-3 py-2 bg-card border border-border rounded-lg text-base sm:text-sm text-foreground focus:outline-hidden focus:ring-2 focus:ring-ring"
+                className="w-full px-3 py-2 bg-card border border-border rounded-lg text-base sm:text-sm text-foreground focus:outline-hidden focus:ring-2 focus:ring-ring pointer-coarse:min-h-[44px]"
               >
                 <option value="auto">按文件类型自动分类</option>
                 {targets.map((target) => (
@@ -274,7 +274,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
                 </p>
               )}
               {targetsError && (
-                <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
+                <p role="alert" className="flex items-start gap-1.5 text-xs text-danger-text">
                   <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
                   无法获取 Host 的上传位置：{targetsError}
                 </p>
@@ -341,7 +341,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
                   type="checkbox"
                   checked={overwriteConfirmed}
                   onChange={(event) => setOverwriteConfirmed(event.target.checked)}
-                  className="mt-0.5 accent-destructive"
+                  className="mt-0.5 accent-destructive pointer-coarse:h-5 pointer-coarse:w-5 shrink-0"
                 />
                 <span className="text-foreground">
                   {conflictCount > 0
@@ -370,7 +370,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
               <button
                 type="button"
                 onClick={onCancel}
-                className="px-4 py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors"
+                className="px-4 py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors pointer-coarse:min-h-[44px]"
               >
                 取消
               </button>
@@ -378,7 +378,7 @@ export default function UploadDialog({ files, onCancel, onConfirm }: UploadDialo
                 type="button"
                 onClick={handleStart}
                 disabled={!canStart}
-                className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-primary-foreground text-sm font-medium rounded-lg transition-colors"
+                className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 disabled:bg-secondary disabled:cursor-not-allowed text-primary-foreground text-sm font-medium rounded-lg transition-colors pointer-coarse:min-h-[44px]"
               >
                 <Upload className="w-4 h-4" aria-hidden="true" />
                 {checking ? '检查中…' : allSkipped ? '全部跳过' : `发送 ${filesToSend.length} 个`}

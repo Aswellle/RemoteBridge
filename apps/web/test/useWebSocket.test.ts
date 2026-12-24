@@ -78,6 +78,9 @@ interface MockState {
   setHostInfo: ReturnType<typeof vi.fn>;
   setDirEntries: ReturnType<typeof vi.fn>;
   setCurrentPath: ReturnType<typeof vi.fn>;
+  setDirError?: ReturnType<typeof vi.fn>;
+  setSharedRoots?: ReturnType<typeof vi.fn>;
+  requestedPath?: string | null;
   listAllowed: ReturnType<typeof vi.fn>;
   listDir: ReturnType<typeof vi.fn>;
   /** HOST_ONLINE 的补拉条件要读它；缺了会让整条分支抛异常并被 onmessage 的 catch 吞掉 */
@@ -109,6 +112,9 @@ function createMockStore(sessionId: string | null = 'test-session') {
     setHostInfo: vi.fn(),
     setDirEntries: vi.fn(),
     setCurrentPath: vi.fn(),
+    setDirError: vi.fn(),
+    setSharedRoots: vi.fn(),
+    requestedPath: null,
     listAllowed: vi.fn(),
     listDir: vi.fn(),
     dirEntries: [],
@@ -282,7 +288,7 @@ describe('WebSocketManager', () => {
 
     abnormalClose(ws, 4003, 'revoked');
 
-    expect(toast.error).toHaveBeenCalledWith('连接已断开', { description: '会话已被主机吊销', id: 'session-terminated', duration: Infinity });
+    expect(toast.error).toHaveBeenCalledWith('连接已断开', { description: '会话已被主机吊销', id: 'session-terminated' });
     expect(store.state.disconnect).toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(60000);
@@ -334,7 +340,7 @@ describe('WebSocketManager', () => {
     abnormalClose(ws, 4001, 'unauthorized');
 
     await vi.waitFor(() => expect(store.state.disconnect).toHaveBeenCalled());
-    expect(toast.error).toHaveBeenCalledWith('连接已断开', { description: '会话已过期，请重新连接', id: 'session-terminated', duration: Infinity });
+    expect(toast.error).toHaveBeenCalledWith('连接已断开', { description: '会话已过期，请重新连接', id: 'session-terminated' });
     expect(MockWebSocket.instances).toHaveLength(1);
   });
 
@@ -391,6 +397,26 @@ describe('WebSocketManager', () => {
       ws.onopen?.();
       return { manager, store, ws };
     }
+
+    it('refreshes the current non-root directory when the WebSocket reconnects', async () => {
+      mockTicketSuccess('t1');
+      const { manager, store } = createManager();
+      store.state.currentPath = '/share/sub';
+      await manager.connect();
+      MockWebSocket.instances[0].readyState = MockWebSocket.OPEN;
+      MockWebSocket.instances[0].onopen?.();
+      store.state.listDir.mockClear();
+      store.state.listDir.mockClear();
+      store.state.listAllowed.mockClear();
+
+      // 触发真实 onclose 让 manager 清理 this.ws，然后立即手动重连（不等退避定时器）
+      abnormalClose(MockWebSocket.instances[0], 1006, 'network lost');
+      mockTicketSuccess('t2');
+      await manager.connect();
+      const ws2 = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      ws2.onopen?.();
+      expect(store.state.listDir).toHaveBeenCalledWith('/share/sub');
+    });
 
     it('routes an inbound host text message to addMessage with host_to_client direction', async () => {
       const { store, ws } = await openConnectedSocket();

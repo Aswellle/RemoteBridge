@@ -53,6 +53,7 @@ export class WebSocketManager {
    * 回退原因关联起来；重连后旧样本不会被误认为同一条连接。
    */
   private connectionId: string | null = null;
+  private hasOpenedOnce = false;
 
   constructor(
     private url: string,
@@ -133,11 +134,20 @@ export class WebSocketManager {
 
     this.ws.onopen = () => {
       logger.info('WebSocket 连接成功');
+      const isReconnect = this.hasOpenedOnce;
+      this.hasOpenedOnce = true;
       this.reconnectAttempts = 0;
       this.reconnectDelay = 1000;
       this.connectionId = crypto.randomUUID();
       this.store.getState().setConnectionStatus('connected');
       this.store.getState().setWsInstance(this.ws);
+      // 断线重连成功后主动刷新当前目录（含非根子目录）：
+      // 此前只在收到 HOST_ONLINE 且目录为空时才补拉，WS 单独抖动重连后列表会长期停留在过期内容
+      if (isReconnect) {
+        const { currentPath, listDir: reloadDir, listAllowed: reloadAllowed } = this.store.getState();
+        if (currentPath) reloadDir(currentPath);
+        else reloadAllowed();
+      }
       // 刷新前未完成、且有持久化源句柄的上传：权限仍在时自动恢复
       void this.store.getState().restoreUploadSources();
       // 断线前未完成的可续传上传：连接就绪后立即向 Host 查询已写入位置
@@ -296,22 +306,30 @@ export class WebSocketManager {
         break;
 
       case WSMessageType.RESP_DIR_LIST: {
-        // path 为 null 表示白名单根列表
+        // path 为 null 表示白名单根列表；只有成功返回才提交 currentPath
         const dirPayload = message.payload as { path?: string | null; entries?: unknown };
         this.store.getState().setCurrentPath(dirPayload.path ?? null);
         // 异常响应（entries 缺失/非数组）不得进 store——FileList .map 会白屏
         const entries = Array.isArray(dirPayload.entries) ? dirPayload.entries : [];
         this.store.getState().setDirEntries(entries);
+        // 根白名单（path === null）条目携带各共享目录的 permission，同步到 sharedRoots
+        // 供子目录（FileEntry.permission 为 undefined）推算只读/可下载权限
+        if (dirPayload.path == null) {
+          this.store.getState().setSharedRoots?.(entries);
+        }
+        this.store.getState().setDirError?.(null);
         this.store.getState().setIsLoadingDir(false);
         break;
       }
 
       case WSMessageType.RESP_DIR_ERROR: {
         this.store.getState().setIsLoadingDir(false);
-        const errMsg = (message.payload as any).message || '目录访问被拒绝';
-        logger.error('目录访问错误:', errMsg);
-        // 之前只打 console，用户面对的是转完圈后凭空消失的加载态
-        toast.error('无法打开目录', { description: errMsg, id: 'dir-error' });
+        const rawMsg = (message.payload as any).message || '目录访问被拒绝';
+        const failedPath = this.store.getState().requestedPath ?? this.store.getState().currentPath;
+        this.store.getState().setDirError?.({ path: failedPath, message: rawMsg });
+        logger.error('目录访问错误:', rawMsg);
+        // currentPath 未被提前改写，面包屑与列表仍指向原目录，页内错误条提供重试
+        toast.error('无法打开目录', { description: rawMsg, id: 'dir-error' });
         break;
       }
 
@@ -541,7 +559,17 @@ export class WebSocketManager {
         // 之前这里没有分支，目录请求的 loading 态就永远清不掉，文件页停在“加载中…”。
         const p = message.payload as { code?: string; message?: string };
         this.store.getState().setIsLoadingDir(false);
+        if (this.store.getState().requestedPath !== undefined) {
+          this.store.getState().setDirError?.({
+            path: this.store.getState().requestedPath ?? this.store.getState().currentPath,
+            message: p?.message || (p?.code === 'PEER_OFFLINE' ? '远程主机未连接，暂时无法打开目录' : '目录请求失败，请稍后重试'),
+          });
+        }
         if (p?.code === 'PEER_OFFLINE') {
+          const currentHost = this.store.getState().hostInfo;
+          if (currentHost && currentHost.online !== false) {
+            this.store.getState().setHostInfo({ ...currentHost, online: false });
+          }
           toast.error('远程主机未连接', {
             description: '主机端需要保持在线，恢复后会自动刷新文件列表',
             id: 'peer-offline',
@@ -567,7 +595,8 @@ export class WebSocketManager {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-        toast.error('连接已断开', { description, id: 'session-terminated', duration: Infinity });
+        // 首页会通过 ?reason= 展示可关闭的页内说明横幅，这里不再叠加永不过期的 toast
+    toast.error('连接已断开', { description, id: 'session-terminated' });
     this.store.getState().disconnect();
     if (typeof window !== 'undefined') {
       window.location.href = `/?reason=${reason}`;

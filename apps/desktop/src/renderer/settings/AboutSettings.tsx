@@ -17,7 +17,7 @@ import {
   Github,
   ScrollText,
 } from 'lucide-react';
-import { Button, Section } from '../components/ui';
+import { Button, ConfirmDialog, Section } from '../components/ui';
 import type { UpdateStatus } from '../../preload/index';
 import type { SysInfo } from './types';
 
@@ -70,14 +70,23 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
   const [checkError, setCheckError] = useState('');
 
   useEffect(() => {
-    window.electronAPI.onUpdateStatus((s) => setStatus(s as UpdateStatus));
-    // 不在此处自动发起检查：自动检查只在应用启动时进行一次（主进程 setupAutoUpdater），
-    // 进入"关于"页只读取当前已知状态；用户可点"检查更新"主动核对。
+    // 使用返回的取消函数精确移除本组件订阅：removeAllListeners 会把 App 顶栏
+    // 的更新横幅监听器也一并抹掉（离开「关于」页后全局横幅就不再更新）
+    const unsubscribe = window.electronAPI.onUpdateStatus?.((s) => setStatus(s as UpdateStatus));
     window.electronAPI.getUpdateStatus().then((s) => setStatus(s as UpdateStatus)).catch(() => {});
     loadAppIcon().then(setIconUrl);
     return () => {
-      window.electronAPI.removeAllListeners('event:update-status');
+      if (typeof unsubscribe === 'function') unsubscribe();
     };
+  }, []);
+
+  const [confirmingInstall, setConfirmingInstall] = useState(false);
+  const [tokenExpiryDays, setTokenExpiryDays] = useState<number | null | undefined>(undefined);
+
+  useEffect(() => {
+    window.electronAPI.getHostTokenExpiryDays?.()
+      .then((days) => setTokenExpiryDays(days))
+      .catch(() => setTokenExpiryDays(null));
   }, []);
 
   const handleDownload = async () => {
@@ -196,7 +205,7 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
                   <Check className="size-4" aria-hidden="true" />
                   <span>v{status.version} 已就绪</span>
                 </div>
-                <Button variant="primary" onClick={handleInstall}>
+                <Button variant="primary" onClick={() => setConfirmingInstall(true)}>
                   退出并安装
                 </Button>
               </div>
@@ -305,9 +314,41 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
           </dl>
         </Section>
       </div>
+
+      {tokenExpiryDays !== undefined && tokenExpiryDays !== null && (
+        <Section title="主机身份凭证" description="桌面端连接中继服务器使用的长期凭证">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span className="text-muted-foreground">当前凭证有效期</span>
+            <span className="font-medium text-foreground">
+              {tokenExpiryDays <= 0
+                ? '已到期（正在自动恢复）'
+                : tokenExpiryDays <= 30
+                  ? `剩余约 ${Math.ceil(tokenExpiryDays)} 天 · 将自动轮换`
+                  : `剩余约 ${Math.floor(tokenExpiryDays)} 天`}
+            </span>
+          </div>
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            凭证剩余不足 30 天时桌面端每天自动检查并轮换，无需手动操作。
+          </p>
+        </Section>
+      )}
+
+      {confirmingInstall && (
+        <ConfirmDialog
+          title="退出并安装更新？"
+          description="安装期间 RemoteBridge 会短暂退出并重新启动，当前在线的远程客户端会暂时断开，重启后会自动重连中继服务器。"
+          confirmLabel="退出并安装"
+          onConfirm={() => {
+            setConfirmingInstall(false);
+            void Promise.resolve(window.electronAPI.installUpdate()).catch(() => {});
+          }}
+          onCancel={() => setConfirmingInstall(false)}
+        />
+      )}
     </div>
   );
 }
+
 
 function getPlatformName(platform: string): string {
   const names: Record<string, string> = {

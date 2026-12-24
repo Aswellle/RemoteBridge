@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { Section, SettingRow, Switch, StatusDot, Button, Divider } from '../components/ui';
 import { Play, Square, AlertCircle, Loader2, ChevronDown, ChevronUp } from 'lucide-react';
 import type { LocalRelayState } from './types';
+import { validateRelayPort } from './validation';
 export interface LocalRelaySettingsProps {
   status: LocalRelayState;
   /** 当前构建是否包含本地 Relay 运行时（默认安装包不内置） */
@@ -52,6 +53,14 @@ export function LocalRelaySettings({
 }: LocalRelaySettingsProps) {
   const [logsExpanded, setLogsExpanded] = useState(false);
   const [diagCopied, setDiagCopied] = useState<'idle' | 'ok' | 'fail'>('idle');
+  // 端口输入先保留字符串草稿：清空或输入非法值时不立即把 0 / NaN 写入父状态
+  const [portDraft, setPortDraft] = useState<string | null>(null);
+  const [portNotice, setPortNotice] = useState('');
+  const shownPort = portDraft ?? String(port);
+  const parsedPort = Number(shownPort);
+  const portCheck = shownPort.trim() === ''
+    ? { valid: false, error: '端口不能为空' }
+    : validateRelayPort(parsedPort);
 
   const dotStatus = status === 'running' ? 'online' : status === 'error' ? 'error' : status === 'starting' ? 'connecting' : 'offline';
 
@@ -116,20 +125,45 @@ export function LocalRelaySettings({
       {/* 配置 */}
       <Section title="配置">
         <div className="space-y-3">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <label htmlFor="local-relay-port" className="w-12 shrink-0 text-xs text-muted-foreground">端口</label>
             <input
               id="local-relay-port"
               type="number"
+              inputMode="numeric"
               min={1024}
               max={65535}
-              value={port}
+              value={shownPort}
               disabled={!available}
-              onChange={(e) => onPortChange(Number(e.target.value))}
-              onBlur={onPortSave}
-              className="h-9 w-24 rounded-sm border border-transparent bg-surface-subtle px-3 font-mono text-sm focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring disabled:cursor-not-allowed disabled:opacity-60"
+              aria-invalid={portNotice ? true : undefined}
+              aria-describedby={portNotice ? 'local-relay-port-error' : undefined}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setPortDraft(raw);
+                setPortNotice('');
+                if (validateRelayPort(Number(raw)).valid) onPortChange(Number(raw));
+              }}
+              onBlur={() => {
+                if (portCheck.valid) {
+                  setPortDraft(null);
+                  onPortChange(parsedPort);
+                  onPortSave();
+                } else {
+                  // 非法值不提交，回退到已生效端口并保留可读提示
+                  setPortDraft(null);
+                  setPortNotice(portCheck.error || '端口无效');
+                }
+              }}
+              className="h-9 w-24 rounded-sm border border-transparent bg-surface-subtle px-3 font-mono text-sm focus:border-accent-border/30 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-ring disabled:cursor-not-allowed disabled:text-muted-foreground"
             />
-            <span className="text-xs text-muted-foreground">失焦自动保存，重启后生效</span>
+            <span className="text-xs text-muted-foreground">
+              有效范围 1024–65535；失焦自动保存，若本地 Relay 正在运行会自动重启生效
+            </span>
+            {portNotice && (
+              <p id="local-relay-port-error" role="alert" className="w-full text-xs text-danger-text">
+                {portNotice}，已保留原端口 {port}。
+              </p>
+            )}
           </div>
           <Divider />
           <SettingRow

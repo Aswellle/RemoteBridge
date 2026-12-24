@@ -34,87 +34,109 @@ function getRelayApi(): string {
 }
 
 // ===== 应用生命周期 =====
-app.whenReady().then(async () => {
-  // TLS 信任必须先于任何网络连接建立：Electron 内置的 Node 不读系统信任库，
-  // 自托管 Relay 的私有 CA 会直接报 UNABLE_TO_GET_ISSUER_CERT_LOCALLY。
-  // 这里把系统信任库与用户导入的证书合并进默认 CA 列表（不关闭校验）。
-  await applyTrustConfiguration(config.getExtraCaCertPath() || null);
+// 单实例锁：Host 绑定本地数据库与文件服务器，重复启动两个实例会争抢同一身份与端口
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    const win = getMainWindow();
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+  });
 
-  // 移除 Electron 默认菜单栏（File/Edit/View/Window/Help），由应用内设置页替代
-  Menu.setApplicationMenu(null);
+  app.whenReady().then(async () => {
+    // TLS 信任必须先于任何网络连接建立：Electron 内置的 Node 不读系统信任库，
+    // 自托管 Relay 的私有 CA 会直接报 UNABLE_TO_GET_ISSUER_CERT_LOCALLY。
+    // 这里把系统信任库与用户导入的证书合并进默认 CA 列表（不关闭校验）。
+    await applyTrustConfiguration(config.getExtraCaCertPath() || null);
 
-  // 初始化本地数据库表结构（显式调用，而非随 db/client 模块加载自动执行）
-  initDatabase();
+    // 移除 Electron 默认菜单栏（File/Edit/View/Window/Help），由应用内设置页替代
+    Menu.setApplicationMenu(null);
 
-  createWindow();
+    // 初始化本地数据库表结构（显式调用，而非随 db/client 模块加载自动执行）
+    initDatabase();
 
-  // 初始化系统托盘
-  initTray();
+    createWindow();
 
-  // 启动本地文件服务器
-  const filePort = await startFileServer();
-  log.info(`文件服务器端口: ${filePort}`);
+    // 初始化系统托盘
+    initTray();
 
-  // 清理上次进程异常退出遗留的上传临时文件（超过 24 小时）
-  void cleanupOrphanUploadParts()
-    .then((removed) => {
-      if (removed > 0) log.info(`已清理遗留上传临时文件: ${removed}`);
-    })
-    .catch((err) => log.warn('清理遗留上传临时文件失败:', err));
+    // 启动本地文件服务器
+    const filePort = await startFileServer();
+    log.info(`文件服务器端口: ${filePort}`);
 
-  // 恢复上次进程退出时仍在 TTL 内的可续传上传（临时文件 + sidecar 元数据）。
-  // 在 Host 连接 Relay 之前完成，避免客户端在恢复完成前查询续传位置得到 NOT_FOUND。
-  try {
-    const restoredUploads = await restorePausedUploadsFromDisk();
-    if (restoredUploads > 0) log.info(`已恢复待续传上传: ${restoredUploads}`);
-  } catch (err) {
-    log.warn('恢复待续传上传失败:', err);
-  }
+    // 清理上次进程异常退出遗留的上传临时文件（超过 24 小时）
+    void cleanupOrphanUploadParts()
+      .then((removed) => {
+        if (removed > 0) log.info(`已清理遗留上传临时文件: ${removed}`);
+      })
+      .catch((err) => log.warn('清理遗留上传临时文件失败:', err));
 
-  // 定期清理过期下载令牌，防止 download_tokens 表无限增长
-  const tokenCleaner = setInterval(() => {
-    cleanExpiredTokens();
-  }, 60 * 60 * 1000);
-  tokenCleaner.unref?.();
+    // 恢复上次进程退出时仍在 TTL 内的可续传上传（临时文件 + sidecar 元数据）。
+    // 在 Host 连接 Relay 之前完成，避免客户端在恢复完成前查询续传位置得到 NOT_FOUND。
+    try {
+      const restoredUploads = await restorePausedUploadsFromDisk();
+      if (restoredUploads > 0) log.info(`已恢复待续传上传: ${restoredUploads}`);
+    } catch (err) {
+      log.warn('恢复待续传上传失败:', err);
+    }
 
-  // 初始化自动更新（注册 updater IPC + 延迟静默检查）
-  setupAutoUpdater(getMainWindow);
+    // 定期清理过期下载令牌，防止 download_tokens 表无限增长
+    const tokenCleaner = setInterval(() => {
+      cleanExpiredTokens();
+    }, 60 * 60 * 1000);
+    tokenCleaner.unref?.();
 
-  // 初始化 Host JWT 定期轮换（注册 IPC + 启动后 30s 首次检查 + 每日检查）
-  setupTokenRotator(() => getRelayApi());
+    // 初始化自动更新（注册 updater IPC + 延迟静默检查）
+    setupAutoUpdater(getMainWindow);
 
-  // 本地 Relay 就绪后自动重连（解决 autoStart / 首次启动时 Relay 尚未就绪的竞态）
-  onRelayReady(() => {
+    // 初始化 Host JWT 定期轮换（注册 IPC + 启动后 30s 首次检查 + 每日检查）
+    setupTokenRotator(() => getRelayApi());
+
+    // 本地 Relay 就绪后自动重连（解决 autoStart / 首次启动时 Relay 尚未就绪的竞态）
+    onRelayReady(() => {
+      ensureHostRegisteredAndConnected(() => getMainWindow(), () => getRelayApi(), () => getRelayUrl())
+        .catch((err) => log.error('autoConnect after relayReady failed:', err));
+    });
+
+    // 注册所有 IPC 处理器。
+    // 本地 Relay 是可选高级能力（显式 opt-in）：默认启动不再自动拉起，
+    // 仅在用户开启「随应用启动」（localRelayAutoStart）或手动点击启动时运行，
+    // 由 registerLocalRelayHandlers 内部处理。
+    registerIpcHandlers();
+
+    // 启动时自动注册/连接 Relay（复用持久化身份；失败不阻塞启动，UI 可手动重试）
     ensureHostRegisteredAndConnected(() => getMainWindow(), () => getRelayApi(), () => getRelayUrl())
-      .catch((err) => log.error('autoConnect after relayReady failed:', err));
-  });
+      .then((result) => {
+        if (result?.success) {
+          log.info('已连接到 Relay:', result.data?.hostId);
+        }
+      })
+      .catch((err) => log.error('自动连接 Relay 异常:', err));
 
-  // 注册所有 IPC 处理器。
-  // 本地 Relay 是可选高级能力（显式 opt-in）：默认启动不再自动拉起，
-  // 仅在用户开启「随应用启动」（localRelayAutoStart）或手动点击启动时运行，
-  // 由 registerLocalRelayHandlers 内部处理。
-  registerIpcHandlers();
-
-  // 启动时自动注册/连接 Relay（复用持久化身份；失败不阻塞启动，UI 可手动重试）
-  ensureHostRegisteredAndConnected(() => getMainWindow(), () => getRelayApi(), () => getRelayUrl())
-    .then((result) => {
-      if (result?.success) {
-        log.info('已连接到 Relay:', result.data?.hostId);
+    app.on('activate', async () => {
+      // macOS: 重启文件服务器（如果已停止）
+      if (!isFileServerRunning()) {
+        const filePort = await startFileServer();
+        log.info(`文件服务器已重启，端口: ${filePort}`);
       }
-    })
-    .catch((err) => log.error('自动连接 Relay 异常:', err));
-
-  app.on('activate', async () => {
-    // macOS: 重启文件服务器（如果已停止）
-    if (!isFileServerRunning()) {
-      const filePort = await startFileServer();
-      log.info(`文件服务器已重启，端口: ${filePort}`);
-    }
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    }
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow();
+      } else {
+        // 窗口只是被隐藏到托盘（BrowserWindow 仍存在）时，点击 Dock 图标要把它重新显示并前置
+        const win = getMainWindow();
+        if (win) {
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+        }
+      }
+    });
   });
-});
+}
 
 app.on('before-quit', () => {
   setAppQuitting(true);

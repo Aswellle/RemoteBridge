@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_BULK_DOWNLOAD,
+  selectRange,
   toggleAllSelected,
   toggleSelected,
 } from '../src/lib/file-selection';
@@ -48,5 +49,14 @@ describe('file-selection', () => {
 
   it('does nothing for an empty file list', () => {
     expect(toggleAllSelected(new Set(), []).size).toBe(0);
+  });
+
+  it('selectRange 支持正向与反向连续选择并保留区间外选择、遵守上限', () => {
+    const paths = ['a', 'b', 'c', 'd', 'e'];
+    expect([...selectRange(new Set(['z']), paths, 1, 3)].sort()).toEqual(['b', 'c', 'd', 'z']);
+    expect([...selectRange(new Set(), paths, 4, 2)].sort()).toEqual(['c', 'd', 'e']);
+    const capped = selectRange(new Set(['x', 'y']), paths, 0, 4, 4);
+    expect(capped.size).toBe(4);
+    expect(capped.has('x') && capped.has('y')).toBe(true);
   });
 });

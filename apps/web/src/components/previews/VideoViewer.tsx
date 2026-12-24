@@ -48,10 +48,24 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
   const [isSeeking, setIsSeeking] = useState(false);
   const [isDraggingVolume, setIsDraggingVolume] = useState(false);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  // 能力在首帧一次性读取即可；iOS Safari 没有画中画，按能力隐藏按钮，
+  // 避免留下点了没反应的「死按钮」
+  const [pipSupported] = useState(
+    () => typeof document !== 'undefined' && document.pictureInPictureEnabled === true
+  );
 
   // Ref mirror of isPlaying so the auto-hide timer callback reads a fresh value
   const isPlayingRef = useRef(false);
   useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
+
+  // 全屏状态由 fullscreenchange 驱动：requestFullscreen 成功后组件不会自动
+  // 重渲染，否则图标与 aria-label 永远停在「全屏」，看起来像按钮没生效
+  useEffect(() => {
+    const onFullscreenChange = () => setIsFullscreen(document.fullscreenElement === containerRef.current);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
 
   // ===== Core video actions =====
 
@@ -59,7 +73,9 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
     const video = videoRef.current;
     if (!video) return;
     if (video.paused || video.ended) {
-      video.play();
+      // 移动端 play() 可能被拒绝（解码失败、系统手势限制）；拒绝时不会触发
+      // playing 事件，UI 状态由 video 事件监听回填，这里只需吞掉未处理的拒绝
+      void video.play().catch(() => {});
     } else {
       video.pause();
     }
@@ -93,21 +109,32 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
 
   const toggleFullscreen = useCallback(async () => {
     const container = containerRef.current;
-    if (!container) return;
+    const video = videoRef.current;
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
-      } else {
+        return;
+      }
+      if (container?.requestFullscreen) {
         await container.requestFullscreen();
+        return;
       }
     } catch {
-      /* fullscreen unsupported or denied — ignore */
+      /* 容器全屏被拒绝时继续尝试视频元素的全屏回退 */
+    }
+    // iPhone 的 Safari 不支持元素全屏，只提供 video.webkitEnterFullscreen；
+    // 不接这条回退，全屏按钮在手机上就是完全无响应的死按钮
+    const legacy = video as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    try {
+      legacy?.webkitEnterFullscreen?.();
+    } catch {
+      /* 既不支持容器全屏也不支持视频全屏的设备保持原样 */
     }
   }, []);
 
   const togglePip = useCallback(async () => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !document.pictureInPictureEnabled) return;
     try {
       if (document.pictureInPictureElement) {
         await document.exitPictureInPicture();
@@ -128,12 +155,19 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
     }, AUTO_HIDE_DELAY);
   }, []);
 
-  const handleActivity = useCallback(() => {
+  // 单纯的「有交互」：唤回控件并重置自动隐藏计时。不关闭倍速菜单——
+  // 触屏点击菜单项时 pointerdown 会冒泡到这里，若顺手关闭菜单，
+  // 菜单会在 click 落到菜单项之前被卸载，选倍速就永远不会生效
+  const markActive = useCallback(() => {
     setShowControls(true);
-    setShowSpeedMenu(false);
     clearTimeout(hideTimerRef.current);
     if (isPlayingRef.current) scheduleHide();
   }, [scheduleHide]);
+
+  const handleActivity = useCallback(() => {
+    markActive();
+    setShowSpeedMenu(false);
+  }, [markActive]);
 
   // ===== Seeking =====
 
@@ -302,9 +336,22 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
     const onPlaying = () => {
       setIsLoading(false);
       setIsPlaying(true);
+      // 点播放按钮开始播放时 pointerdown 早于 playing 事件，那一刻 isPlayingRef
+      // 还是 false，自动隐藏计时不会被排上；这里补排一次，否则控制条会一直盖在
+      // 画面上直到用户再点一下
+      scheduleHide();
     };
-    const onPause = () => setIsPlaying(false);
-    const onEnded = () => setIsPlaying(false);
+    const onPause = () => {
+      setIsPlaying(false);
+      // 暂停或播放结束时控制条必须可见，不能停留在自动隐藏后的不可见状态
+      clearTimeout(hideTimerRef.current);
+      setShowControls(true);
+    };
+    const onEnded = () => {
+      setIsPlaying(false);
+      clearTimeout(hideTimerRef.current);
+      setShowControls(true);
+    };
     const onError = () => {
       setError(true);
       setIsLoading(false);
@@ -348,7 +395,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
       video.removeEventListener('error', onError);
       video.removeEventListener('volumechange', onVolume);
     };
-  }, [url]);
+  }, [url, scheduleHide]);
 
   // Sync playback speed to the element
   useEffect(() => {
@@ -411,8 +458,23 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
 
   // ===== Click / double-click on video (distinguish via timer) =====
 
+  // 控件隐藏时的第一次点击只负责唤回控件。pointerdown 先于 click 触发，
+  // 此刻 showControls 还是旧值，用它记下意图，click 里跳过播放切换——
+  // 否则「想唤出控件」的那一下会顺手把视频暂停/播放
+  const suppressClickPlayRef = useRef(false);
+
   const handleVideoClick = () => {
     handleActivity();
+    if (suppressClickPlayRef.current) {
+      suppressClickPlayRef.current = false;
+      return;
+    }
+    // 触屏没有可靠的双击全屏，等待 250ms 判双击只会让点击像「没反应」；
+    // 精细指针保留延迟，用来区分单击播放与双击全屏
+    if (window.matchMedia('(pointer: coarse)').matches) {
+      togglePlay();
+      return;
+    }
     if (clickTimerRef.current) {
       clearTimeout(clickTimerRef.current);
       clickTimerRef.current = undefined;
@@ -448,13 +510,17 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
     <div
       ref={containerRef}
       className={`relative w-full bg-black overflow-hidden select-none ${embedded ? 'flex-1 min-h-0' : 'h-dvh'} ${showControls ? 'cursor-default' : 'cursor-none'}`}
-      onMouseMove={handleActivity}
+      onPointerMove={markActive}
+      onPointerDown={() => {
+        suppressClickPlayRef.current = !showControls;
+        markActive();
+      }}
     >
       {/* Video element */}
       <video
         ref={videoRef}
         src={url}
-        className="absolute inset-0 h-full w-full object-contain bg-black"
+        className="absolute inset-0 h-full w-full touch-manipulation object-contain bg-black"
         playsInline
         preload="auto"
         onClick={handleVideoClick}
@@ -509,12 +575,13 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
       {/* Bottom controls bar：视频画面始终是深色背景，控件统一使用固定的浅色，
           不随明/暗主题取 text-foreground（浅色主题下会变成深色而看不清） */}
       <div
-        className={`absolute bottom-0 left-0 right-0 z-20 bg-linear-to-t/srgb from-black/90 via-black/65 to-transparent pt-10 px-3 pb-3 sm:px-4 transition-opacity duration-300 ${showControls ? 'opacity-100' : 'invisible opacity-0'}`}
+        className={`absolute bottom-0 left-0 right-0 z-20 bg-linear-to-t/srgb from-black/90 via-black/65 to-transparent pt-10 px-3 pb-[calc(0.75rem_+_env(safe-area-inset-bottom))] sm:px-4 transition-opacity duration-300 ${showControls ? 'opacity-100' : 'invisible opacity-0'}`}
         onMouseMove={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
       >
-        {/* Progress bar */}
+        {/* Progress bar：触屏下轨道只有 12px 高，用伪元素把命中区上下各扩 12px
+            （共 36px），既不加粗轨道也不压到下方控制按钮 */}
         <div
           ref={progressBarRef}
           role="slider"
@@ -525,7 +592,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
           aria-valuenow={Math.round(currentTime)}
           aria-valuetext={`${formatTime(currentTime)} / ${formatTime(duration)}`}
           aria-orientation="horizontal"
-          className="group relative h-2 mb-3 cursor-pointer rounded-full bg-white/30 hover:h-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white transition-[height]"
+          className="group relative mb-3 h-2 cursor-pointer touch-none rounded-full bg-white/30 transition-[height] hover:h-3 pointer-coarse:h-3 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:h-9 pointer-coarse:before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           onPointerDown={handleProgressPointerDown}
           onKeyDown={handleProgressKeyDown}
         >
@@ -553,7 +620,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
             {/* Play / Pause */}
             <button
               onClick={togglePlay}
-              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               aria-label={isPlaying ? '暂停' : '播放'}
               title={isPlaying ? '暂停 (Space)' : '播放 (Space)'}
             >
@@ -564,7 +631,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
             <div className="flex items-center gap-1 sm:gap-1.5">
               <button
                 onClick={toggleMute}
-                className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 aria-label={isMuted ? '取消静音' : '静音'}
                 title={isMuted ? '取消静音 (M)' : '静音 (M)'}
               >
@@ -584,7 +651,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
                 aria-valuenow={Math.round(effectiveVolume * 100)}
                 aria-valuetext={`${Math.round(effectiveVolume * 100)}%`}
                 aria-orientation="horizontal"
-                className="group relative hidden h-1.5 w-20 cursor-pointer rounded-full bg-white/30 hover:h-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white transition-[height] sm:block"
+                className="group relative hidden h-1.5 w-20 cursor-pointer touch-none rounded-full bg-white/30 hover:h-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white transition-[height] sm:block"
                 onPointerDown={handleVolumePointerDown}
                 onKeyDown={handleVolumeKeyDown}
               >
@@ -614,7 +681,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
             <div className="relative">
               <button
                 onClick={() => setShowSpeedMenu((v) => !v)}
-                className="rounded px-2 py-1 text-xs font-medium text-white hover:bg-white/20 transition-colors min-w-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                className="rounded px-2 py-1 text-xs font-medium text-white hover:bg-white/20 transition-colors min-w-[40px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 aria-label="播放速度"
                 title="播放速度"
                 aria-expanded={showSpeedMenu}
@@ -630,7 +697,7 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
                         setPlaybackRate(speed);
                         setShowSpeedMenu(false);
                       }}
-                      className={`block w-full px-4 py-1.5 text-xs text-left transition-colors hover:bg-secondary ${playbackRate === speed ? 'text-primary font-semibold' : 'text-foreground'}`}
+                      className={`block w-full px-4 py-1.5 text-left text-xs transition-colors hover:bg-secondary pointer-coarse:min-h-[44px] ${playbackRate === speed ? 'font-semibold text-accent-text' : 'text-foreground'}`}
                     >
                       {speed}x
                     </button>
@@ -639,24 +706,29 @@ export default function VideoViewer({ url, fileName, embedded = false }: VideoVi
               )}
             </div>
 
-            {/* Picture-in-Picture */}
-            <button
-              onClick={togglePip}
-              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-              aria-label="画中画"
-              title="画中画"
-            >
-              <PictureInPicture2 className="h-5 w-5" aria-hidden="true" />
-            </button>
+            {/* Picture-in-Picture：iOS Safari 不支持画中画，能力检测不通过时
+                不渲染按钮，避免出现一个点了没有任何反应的死按钮 */}
+            {pipSupported && (
+              <button
+                onClick={togglePip}
+                className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                aria-label="画中画"
+                title="画中画"
+              >
+                <PictureInPicture2 className="h-5 w-5" aria-hidden="true" />
+              </button>
+            )}
 
-            {/* Fullscreen */}
+            {/* Fullscreen：图标与 aria-label 跟随 fullscreenchange 的组件状态，
+                不能再直接读 document.fullscreenElement——那个值变化不会触发重渲染，
+                按钮看起来就永远停在「全屏」，像是没生效 */}
             <button
               onClick={toggleFullscreen}
-              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-              aria-label={document.fullscreenElement ? '退出全屏' : '全屏'}
-              title={document.fullscreenElement ? '退出全屏 (F)' : '全屏 (F)'}
+              className="rounded-full p-1.5 text-white hover:bg-white/20 transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              aria-label={isFullscreen ? '退出全屏' : '全屏'}
+              title={isFullscreen ? '退出全屏 (F)' : '全屏 (F)'}
             >
-              {document.fullscreenElement ? (
+              {isFullscreen ? (
                 <Minimize className="h-5 w-5" aria-hidden="true" />
               ) : (
                 <Maximize className="h-5 w-5" aria-hidden="true" />
