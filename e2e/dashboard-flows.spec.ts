@@ -985,3 +985,70 @@ test.describe('files — 移动端传输面板', () => {
     expect(layout.rowWidth).toBeGreaterThan(600);
   });
 });
+
+test.describe('transfer — 非文件页的全局入口', () => {
+  test('桌面侧栏提供传输中心入口，打开后可关闭并归还焦点', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await seedSession(page);
+    await mockRest(page);
+    await mockWs(page);
+    await openConnected(page, '/dashboard/messages');
+
+    // 传输不再只是文件页的能力：换成消息页仍能从侧栏看到并打开进行中的任务
+    const entry = page.getByRole('button', { name: '打开传输中心' });
+    await expect(entry).toBeVisible();
+    await expect(entry).toContainText('传输中心');
+    await expect(entry).toContainText('空闲');
+
+    await entry.click();
+    const dialog = page.getByRole('dialog', { name: '传输中心' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toBeFocused();
+    await expect(dialog.getByRole('heading', { name: '传输中心' })).toBeVisible();
+
+    // 背景主内容 inert，键盘用户不会 Tab 到面板后面
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector('main')?.hasAttribute('inert') ?? false))
+      .toBe(true);
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(entry).toBeFocused();
+  });
+
+  test('移动端顶部入口打开底部抽屉，Escape 关闭并归还焦点', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await seedSession(page);
+    await mockRest(page);
+    await mockWs(page);
+    await openMobileConnected(page, '/dashboard/messages');
+
+    const entry = page.getByRole('button', { name: '打开传输中心' });
+    await expect(entry).toBeVisible();
+    await entry.click();
+
+    const dialog = page.getByRole('dialog', { name: '传输中心' });
+    await expect(dialog).toBeVisible();
+    const box = await dialog.boundingBox();
+    expect(box).not.toBeNull();
+    // 抽屉贴合视口底部，横向铺满
+    expect(box!.y + box!.height).toBeGreaterThanOrEqual(844 - 1);
+    expect(box!.x).toBeLessThanOrEqual(1);
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(entry).toBeFocused();
+  });
+
+  test('文件页不重复挂全局入口，仍使用自带的固定侧栏', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await seedSession(page);
+    await mockRest(page);
+    await mockWs(page);
+    await openConnected(page, '/dashboard/files');
+
+    // 文件页右侧已有常驻传输中心，侧栏不再重复一个入口
+    await expect(page.getByRole('button', { name: '打开传输中心' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '传输中心' })).toBeVisible();
+  });
+});

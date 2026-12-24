@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -10,6 +10,7 @@ import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { initTheme } from '@/lib/theme';
 import { ResumeUploadsPrompt } from '@/components/ResumeUploadsPrompt';
+import { GlobalTransferChip, GlobalTransferDialog, SidebarTransferEntry } from '@/components/GlobalTransferCenter';
 import { useDialogA11y } from '@/components/ui/Dialog';
 
 const NAV_ITEMS = [
@@ -29,6 +30,7 @@ function SidebarContent({
   pathname,
   connectionStatus,
   unreadCount,
+  transferEntry,
   onNavClick,
   onDisconnect,
   onReturnToConnect,
@@ -37,6 +39,7 @@ function SidebarContent({
   pathname: string;
   connectionStatus: ConnectionStatus;
   unreadCount: number;
+  transferEntry?: React.ReactNode;
   onNavClick: () => void;
   onDisconnect: () => void;
   onReturnToConnect: () => void;
@@ -109,6 +112,8 @@ function SidebarContent({
           );
         })}
       </nav>
+
+      {transferEntry}
 
       {/* 底部: 连接状态 + 断开 */}
       <div className="p-4 border-t border-border">
@@ -195,6 +200,34 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const hamburgerRef = useRef<HTMLButtonElement | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
 
+  // 传输中心不再只属于文件页：其他页面也能随时查看进行中的传输。
+  // 文件页自带固定侧栏 / 底部摘要条，这里不再重复挂一份入口与对话框。
+  const isFilesPage = pathname.startsWith('/dashboard/files');
+  // 面板「对哪个路径打开」直接由 pathname 派生：路由一变面板自然关闭，
+  // 无需在 effect 里回写状态（也会触发 set-state-in-effect 告警）。
+  const [transferOpenAt, setTransferOpenAt] = useState<string | null>(null);
+  const transferOpen = transferOpenAt === pathname;
+  const transferTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const closeTransfer = useCallback(() => setTransferOpenAt(null), []);
+
+  const openTransfer = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const trigger = event.currentTarget;
+      // 入口在移动端抽屉里时会随抽屉一起卸载：关闭面板后焦点要还给汉堡按钮，
+      // 否则会落到 body 上，键盘用户得从头 Tab 一遍。
+      transferTriggerRef.current = trigger.closest('#mobile-nav-drawer')
+        ? hamburgerRef.current
+        : trigger;
+      // 从移动端抽屉里打开时先收起抽屉，避免两层模态叠在一起
+      setSidebarOpen(false);
+      setTransferOpenAt(pathname);
+    },
+    [pathname],
+  );
+
+  // 文件页已有固定侧栏与底部摘要条，不再重复挂一份入口
+  const transferEntry = isFilesPage ? undefined : <SidebarTransferEntry onOpen={openTransfer} />;
+
   // 移动端抽屉的键盘可达性：打开时移焦进抽屉、Tab/Shift+Tab 在抽屉内循环、
   // Escape 关闭、关闭后把焦点返还给汉堡按钮。
   useDialogA11y({
@@ -261,6 +294,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           pathname={pathname}
           connectionStatus={connectionStatus}
           unreadCount={unreadCount}
+          transferEntry={transferEntry}
           onNavClick={handleNavClick}
           onDisconnect={handleDisconnect}
           onReturnToConnect={handleDisconnect}
@@ -323,10 +357,30 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </AnimatePresence>
 
       {/* 主内容区 */}
-      <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 overflow-auto pt-14 lg:pt-0 focus:outline-hidden" inert={sidebarOpen}>
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 min-w-0 overflow-auto pt-14 lg:pt-0 focus:outline-hidden"
+        inert={sidebarOpen || transferOpen}
+      >
         <ResumeUploadsPrompt />
         {children}
       </main>
+
+      {/* 全局传输入口：非文件页在侧栏 / 顶部提供入口，面板内容与文件页一致。
+          文件页已有固定侧栏与底部摘要条，这里不再重复挂一份。 */}
+      {!isFilesPage && (
+        <>
+          <div inert={transferOpen}>
+            <GlobalTransferChip onOpen={openTransfer} />
+          </div>
+          <GlobalTransferDialog
+            open={transferOpen}
+            onClose={closeTransfer}
+            returnFocusRef={transferTriggerRef}
+          />
+        </>
+      )}
     </div>
   );
 }
