@@ -405,9 +405,11 @@ export default function App() {
       else if (raw === 'connecting') next = 'connecting';
       else if (raw === 'reconnecting' || raw === 'auth_recovering') next = raw;
       else if (raw === 'error') next = 'error';
-      else next = userDisconnectRef.current ? 'idle' : 'reconnecting';
+      // 主进程只在用户主动断开时推送 disconnected（非主动掉线推 reconnecting），
+      // 直接归一为 idle，避免多次断开通知间隔内 ref 被提前复位而误判成自动重连。
+      else next = raw === 'disconnected' || userDisconnectRef.current ? 'idle' : 'reconnecting';
 
-      if (next === 'idle' || raw === 'disconnected') userDisconnectRef.current = false;
+      userDisconnectRef.current = false;
       setConnectionStatus(next);
       setConnectionError(next === 'error' && typeof data?.error === 'string' ? data.error : null);
 

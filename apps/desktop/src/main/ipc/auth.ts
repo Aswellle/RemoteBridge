@@ -67,13 +67,14 @@ function connectRelay(
       updateTrayStatus('connected');
     },
     onDisconnect: () => {
-      // 非用户主动断开的 socket 关闭会自动重连：先告知渲染端「重连中」，避免闪现成「未连接」引导重新注册
+      // 非用户主动断开的 socket 关闭会自动重连：先告知渲染端「重连中」，避免闪现成「未连接」引导重新注册。
+      // 主动断开的标志保持到下次发起连接再清除：client.disconnect() 之后底层 socket 的 close
+      // 事件可能晚于 IPC 返回才触发，提前清零会把迟到的关闭回调误报成 reconnecting。
       const manual = manualDisconnectInProgress;
       getMainWindow()?.webContents.send('event:connection-status', {
         status: manual ? 'disconnected' : 'reconnecting',
       });
       updateTrayStatus(manual ? 'disconnected' : 'reconnecting');
-      manualDisconnectInProgress = false;
     },
     onError: (error) => {
       getMainWindow()?.webContents.send('event:connection-status', { status: 'error', error: error.message });
