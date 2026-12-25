@@ -337,7 +337,7 @@ pnpm --filter @remotebridge/desktop package:linux  # Linux AppImage
 
 ## 测试
 
-四个包均有 Vitest 测试套件（shared 24、server 48、desktop 55、web 53 个测试文件）；服务端套件自动在 `:3099` 启动中继，无需手动准备：
+四个包均有 Vitest 测试套件（shared 25、server 48、desktop 63、web 68 个测试文件）；服务端套件自动在 `:3099` 启动中继，无需手动准备：
 
 ```sh
 pnpm --filter @remotebridge/shared test

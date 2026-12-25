@@ -133,15 +133,17 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
     }
   }, [filePath, fileName, fileExtension]);
 
-  // 分享只针对用户当前明确打开的文件，且仅在内容已完整加载、大小受限时提供
-  const shareable = !isPreviewBlocked
+  // 分享只针对用户当前明确打开、且允许下载原文件的文件（只读目录只能在线预览，
+  // 不能把完整内容经系统分享导出）；同时要求内容已完整加载且大小受限
+  const shareable = downloadAllowed
+    && !isPreviewBlocked
     && localCategory !== 'unknown'
     && (isVideo
-      ? videoReady && canShareFile(videoRange.totalBytes ?? 0, false)
-      : !loading && !error && canShareFile(fileSize, isPartial));
+      ? videoReady && canShareFile(videoRange.totalBytes ?? 0, false, downloadAllowed)
+      : !loading && !error && canShareFile(fileSize, isPartial, downloadAllowed));
 
   const handleShare = useCallback(async () => {
-    if (sharing) return;
+    if (sharing || !downloadAllowed) return;
     setSharing(true);
     try {
       let data: ArrayBuffer | null = null;
@@ -168,7 +170,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
     } finally {
       setSharing(false);
     }
-  }, [sharing, rawBytes, previewUrl, videoSourceUrl, fileName, fileExtension]);
+  }, [sharing, downloadAllowed, rawBytes, previewUrl, videoSourceUrl, fileName, fileExtension]);
 
   const CategoryIcon = effectiveCategory === 'image' ? Image
     : effectiveCategory === 'video' ? Film
@@ -209,7 +211,7 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
               <CategoryIcon className="w-5 h-5 mr-2 sm:mr-3 text-muted-foreground shrink-0" aria-hidden="true" />
               <h2 id="file-preview-title" className="text-base sm:text-lg font-semibold text-foreground truncate">{fileName}</h2>
               {!downloadAllowed && (
-                <span className="ml-2 hidden shrink-0 rounded-full bg-secondary px-2 py-0.5 text-xs font-normal text-muted-foreground sm:inline-flex">
+                <span className="ml-2 inline-flex shrink-0 items-center rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-foreground">
                   只读
                 </span>
               )}

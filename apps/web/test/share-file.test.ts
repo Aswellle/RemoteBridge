@@ -48,6 +48,14 @@ describe('share-file', () => {
     expect(canShareFile(Number.NaN, false)).toBe(false);
   });
 
+  it('never allows sharing when download is disallowed (read-only share)', () => {
+    defineShare(async () => {});
+    defineCanShare(true);
+
+    expect(canShareFile(1024, false, false)).toBe(false);
+    expect(canShareFile(1024, false, true)).toBe(true);
+  });
+
   it('shares a File built from the loaded bytes', async () => {
     const share = defineShare(async () => {});
     defineCanShare(true);

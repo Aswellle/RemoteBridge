@@ -11,8 +11,9 @@ export function isShareSupported(): boolean {
   return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 }
 
-export function canShareFile(fileSize: number, isPartial: boolean): boolean {
-  return isShareSupported()
+export function canShareFile(fileSize: number, isPartial: boolean, downloadAllowed = true): boolean {
+  return downloadAllowed
+    && isShareSupported()
     && typeof navigator.canShare === 'function'
     && !isPartial
     && Number.isFinite(fileSize)
