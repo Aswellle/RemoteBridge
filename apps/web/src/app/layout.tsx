@@ -49,13 +49,13 @@ export default function RootLayout({
           richColors
           position="top-right"
           closeButton
-          closeButtonAriaLabel="关闭通知"
           // 移动端汉堡按钮与全局传输入口固定在左上角/右上角（top:12，高 44，底边 56）：
           // Sonner 窄屏会把 toast 铺满整行，默认 top:16 会盖住这两个常驻按钮（悬停后还会停留不消失）。
           // 顶边下移到 76px 避开常驻导航按钮；左右保持对称（Sonner 移动端宽度按 left*2 扣除）。
           offset={{ top: '20px', right: '24px', bottom: '24px', left: '24px' }}
           mobileOffset={{ top: '76px', right: '12px', bottom: '16px', left: '12px' }}
           toastOptions={{
+            closeButtonAriaLabel: '关闭通知',
             classNames: {
               // Sonner 的 richColors 浅色默认文字对比度不足（成功/信息/警告/错误均低于 4.5:1），
               // 直接在 toast 上覆盖文字色变量，满足 WCAG AA

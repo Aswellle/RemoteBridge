@@ -44,6 +44,6 @@ describe('RootLayout Toaster 定位与可关闭性', () => {
     expect(mobile).toBeTruthy();
     expect(Number.parseInt(String(mobile.top), 10)).toBeGreaterThanOrEqual(64);
     expect(p.closeButton).toBe(true);
-    expect(p.closeButtonAriaLabel).toBe('关闭通知');
+    expect((p.toastOptions as { closeButtonAriaLabel: string }).closeButtonAriaLabel).toBe('关闭通知');
   });
 });
