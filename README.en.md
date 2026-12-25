@@ -343,7 +343,7 @@ pnpm --filter @remotebridge/desktop package:linux  # Linux AppImage
 
 ## Testing
 
-All four packages have Vitest suites (24 / 48 / 55 / 53 test files for shared / server / desktop / web); the server suite auto-spawns a relay on `:3099` — no manual setup:
+All four packages have Vitest suites (25 / 48 / 63 / 68 test files for shared / server / desktop / web); the server suite auto-spawns a relay on `:3099` — no manual setup:
 
 ```sh
 pnpm --filter @remotebridge/shared test
