@@ -411,6 +411,66 @@ describe('FileList', () => {
     expect(checked).toEqual(['f1.txt', 'f2.txt', 'f3.txt']);
   });
 
+  it('翻页后 Shift 点选不会沿用上一页锚点下标', async () => {
+    const many = Array.from({ length: 105 }, (_, i) =>
+      makeEntry({
+        name: `file-${String(i).padStart(3, '0')}.txt`,
+        path: `/file-${i}.txt`,
+        type: 'file',
+        extension: 'txt',
+        permission: 'download',
+      }),
+    );
+    await renderList({ entries: many, onBulkDownload: vi.fn() });
+
+    const cb = (name: string) =>
+      document.querySelector(`input[aria-label="选择 ${name}"]`) as HTMLInputElement;
+    await act(async () => { cb('file-000.txt').click(); });
+    expect(cb('file-000.txt').checked).toBe(true);
+
+    await act(async () => {
+      (document.querySelector('button[aria-label="下一页"]') as HTMLButtonElement).click();
+    });
+    expect(document.body.textContent).toContain('第 2/2 页');
+
+    await act(async () => {
+      cb('file-102.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
+    });
+    const checkedOnSecondPage = ['file-100.txt', 'file-101.txt', 'file-102.txt', 'file-103.txt', 'file-104.txt']
+      .filter((name) => cb(name).checked);
+    expect(checkedOnSecondPage).toEqual(['file-102.txt']);
+  });
+
+  it('更改排序后 Shift 点选不会沿用旧锚点下标', async () => {
+    const entries = [
+      makeEntry({ name: 'a.txt', path: '/a.txt', type: 'file', extension: 'txt', permission: 'download' }),
+      makeEntry({ name: 'b.txt', path: '/b.txt', type: 'file', extension: 'txt', permission: 'download' }),
+      makeEntry({ name: 'c.txt', path: '/c.txt', type: 'file', extension: 'txt', permission: 'download' }),
+      makeEntry({ name: 'd.txt', path: '/d.txt', type: 'file', extension: 'txt', permission: 'download' }),
+    ];
+    await renderList({ entries, onBulkDownload: vi.fn() });
+
+    const cb = (name: string) =>
+      document.querySelector(`input[aria-label="选择 ${name}"]`) as HTMLInputElement;
+    await act(async () => { cb('a.txt').click(); });
+    expect(cb('a.txt').checked).toBe(true);
+
+    const sortSelect = document.querySelector('select[aria-label="排序方式"]') as HTMLSelectElement;
+    await act(async () => {
+      sortSelect.value = 'name:desc';
+      sortSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    // 倒序后 a.txt 位于最后一位；旧锚点 0 会误选 b/c/d，重置后仅取消 a.txt 本身
+    await act(async () => {
+      cb('a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
+    });
+    expect(cb('a.txt').checked).toBe(false);
+    expect(cb('b.txt').checked).toBe(false);
+    expect(cb('c.txt').checked).toBe(false);
+    expect(cb('d.txt').checked).toBe(false);
+  });
+
   it('更多操作菜单与右键菜单提供预览、下载、新标签打开与复制路径，Escape 关闭归还焦点', async () => {
     const onFileClick = vi.fn();
     const onDownload = vi.fn();

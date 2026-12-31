@@ -85,6 +85,11 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
     setSelectedPaths(new Set());
   }, [entries]);
 
+  // 翻页、筛选、排序或目录变化后，锚点下标不再对应原来的文件，清除以免 Shift 选区错位
+  useEffect(() => {
+    anchorIndexRef.current = null;
+  }, [entries, page, query, typeFilter, sortKey, sortDir]);
+
   // 目录在前，组内按所选字段排序；搜索/筛选后再分页，避免一次渲染上千行
   const visibleEntries = useMemo(
     () => applyFileView(entries, { query, sortKey, sortDir, typeFilter }),
