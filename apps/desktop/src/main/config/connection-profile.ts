@@ -7,11 +7,14 @@
  * cloud（官方 Connect）只有在显式配置了 API/WS 端点时才可用；仓库不硬编码
  * 任何官方域名，也不把尚未部署的服务设为默认。
  */
-import type {
-  ConnectionMode,
-  ConnectionProfile,
-  TransferPolicy,
+import {
+  isLoopbackHostname,
+  type ConnectionMode,
+  type ConnectionProfile,
+  type TransferPolicy,
 } from '@remotebridge/shared';
+
+export { isLoopbackHostname };
 
 export const CONNECTION_PROFILE_VERSION = 1;
 
@@ -55,9 +58,22 @@ function parseUrl(value: unknown, protocols: Set<string>): URL | null {
   }
 }
 
-export function isLoopbackHostname(hostname: string): boolean {
-  const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  return normalized === '127.0.0.1' || normalized === 'localhost' || normalized === '::1';
+/**
+ * 本机模式的 Relay 只监听 127.0.0.1（IPv4），而 Node/Electron 常把 localhost 解析为 ::1，
+ * 导致本机模式保存 localhost 后首次连接失败。这里统一把回环别名规范化为 127.0.0.1。
+ */
+export function canonicalizeLocalModeUrl(rawUrl: string): string {
+  try {
+    const url = new URL(rawUrl);
+    const host = url.hostname.toLowerCase();
+    if (host === 'localhost' || host === '[::1]' || host === '::1') {
+      url.hostname = '127.0.0.1';
+      return url.toString();
+    }
+    return rawUrl;
+  } catch {
+    return rawUrl;
+  }
 }
 
 export function deriveModeFromUrls(
@@ -99,10 +115,12 @@ export function normalizeConnectionProfile(input: unknown): ConnectionProfile | 
     : 'legacy-ws';
   const webOrigin = sanitizeWebOrigin(raw.webOrigin);
 
+  const wsUrl = mode === 'local' ? canonicalizeLocalModeUrl(raw.wsUrl as string) : (raw.wsUrl as string);
+  const apiUrl = mode === 'local' ? canonicalizeLocalModeUrl(raw.apiUrl as string) : (raw.apiUrl as string);
   return {
     mode,
-    wsUrl: raw.wsUrl as string,
-    apiUrl: raw.apiUrl as string,
+    wsUrl,
+    apiUrl,
     transferPolicy,
     rtcEnabled: raw.rtcEnabled === true,
     ...(webOrigin ? { webOrigin } : {}),
@@ -138,10 +156,11 @@ export function migrateLegacyRelayConfig(
     ? legacy.relayApiUrl
     : fallback.relayApiUrl;
 
+  const mode = deriveModeFromUrls(wsUrl, apiUrl);
   return {
-    mode: deriveModeFromUrls(wsUrl, apiUrl),
-    wsUrl,
-    apiUrl,
+    mode,
+    wsUrl: mode === 'local' ? canonicalizeLocalModeUrl(wsUrl) : wsUrl,
+    apiUrl: mode === 'local' ? canonicalizeLocalModeUrl(apiUrl) : apiUrl,
     transferPolicy: 'legacy-ws',
     rtcEnabled: options?.rtcEnabled === true,
   };
