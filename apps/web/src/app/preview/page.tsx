@@ -17,6 +17,9 @@ function PreviewBody() {
   const filePath = params.get('path');
   const fileName = params.get('name') || 'file';
   const fileExt = params.get('ext') || '';
+  // 独立预览页不读取仪表盘 store：按 fail-closed 处理，仅当打开方明确标记
+  // download=1（可下载目录）时才提供下载/导出入口，只读目录的新标签页预览不显示
+  const downloadAllowed = params.get('download') === '1';
   const category = getFileCategory(fileExt);
   // 视频与 PDF 由浏览器原生控件按需拉区间：只要代理透传 Range 就不必把整份
   // 文件读进内存。探测失败（或类型不适用）时退回完整下载到 Blob 的旧路径。
@@ -50,12 +53,12 @@ function PreviewBody() {
     if (category === 'video') {
       return <VideoViewer url={range.streamUrl} fileName={fileName} />;
     }
-    return <PdfViewer url={range.streamUrl} fileName={fileName} verified />;
+    return <PdfViewer url={range.streamUrl} fileName={fileName} verified downloadAllowed={downloadAllowed} />;
   }
 
   // 内容确认失败：不下载、不内联渲染，直接给出拒绝态与下载入口
   if (contentRejected && range.streamUrl) {
-    return <PdfViewer url={range.streamUrl} fileName={fileName} verified={false} />;
+    return <PdfViewer url={range.streamUrl} fileName={fileName} verified={false} downloadAllowed={downloadAllowed} />;
   }
 
   if (streamable && range.mode === 'probing') {
@@ -118,13 +121,13 @@ function PreviewBody() {
     case 'video':
       return <VideoViewer url={blobUrl} fileName={fileName} />;
     case 'spreadsheet':
-      return <SheetViewer url={blobUrl} fileName={fileName} fileExt={fileExt} />;
+      return <SheetViewer url={blobUrl} fileName={fileName} fileExt={fileExt} downloadAllowed={downloadAllowed} />;
     case 'text':
     case 'document':
       return <DocViewer url={blobUrl} fileName={fileName} fileExt={fileExt} />;
     case 'pdf':
       // 回退路径拿到的是 blob URL：组件会自行确认内容，blob 读取不计入代理限流
-      return <PdfViewer url={blobUrl} fileName={fileName} />;
+      return <PdfViewer url={blobUrl} fileName={fileName} downloadAllowed={downloadAllowed} />;
     default:
       return (
         <div className="flex items-center justify-center h-dvh bg-background">
@@ -132,10 +135,14 @@ function PreviewBody() {
             <AlertTriangle className="w-12 h-12 mx-auto mb-3" aria-hidden="true" />
             <p>不支持预览此文件类型</p>
             <p className="text-sm mt-1 break-all">{fileName}</p>
-            <a href={blobUrl} download={fileName}
-              className="mt-4 inline-block px-6 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90">
-              下载文件
-            </a>
+            {downloadAllowed ? (
+              <a href={blobUrl} download={fileName}
+                className="mt-4 inline-block px-6 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90">
+                下载文件
+              </a>
+            ) : (
+              <p className="mt-4 text-sm text-muted-foreground">该文件所在的共享目录为只读权限，仅支持在线预览，无法下载。</p>
+            )}
           </div>
         </div>
       );

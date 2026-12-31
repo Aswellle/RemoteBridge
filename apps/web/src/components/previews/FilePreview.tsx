@@ -126,12 +126,14 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
         path: filePath,
         name: fileName,
         ext: fileExtension,
+        // 独立预览页按 fail-closed 处理：只有明确标记 download=1 才显示下载/导出入口
+        download: downloadAllowed ? '1' : '0',
       });
       window.open(`/preview?${params.toString()}`, '_blank', 'noopener');
     } catch (err) {
       logger.error('新标签页打开失败:', err);
     }
-  }, [filePath, fileName, fileExtension]);
+  }, [filePath, fileName, fileExtension, downloadAllowed]);
 
   // 分享只针对用户当前明确打开、且允许下载原文件的文件（只读目录只能在线预览，
   // 不能把完整内容经系统分享导出）；同时要求内容已完整加载且大小受限

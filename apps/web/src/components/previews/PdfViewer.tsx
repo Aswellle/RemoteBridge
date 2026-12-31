@@ -39,6 +39,8 @@ interface PdfViewerProps {
    * 不传时由组件自行确认（blob URL 或普通 URL）。
    */
   verified?: boolean;
+  /** 只读目录不允许下载/导出；拒绝态下隐藏下载与打开原文件入口 */
+  downloadAllowed?: boolean;
 }
 
 type ContentState = 'checking' | 'ok' | 'rejected';
@@ -85,7 +87,7 @@ async function readHead(response: Response, limit: number): Promise<Uint8Array> 
   return out;
 }
 
-export default function PdfViewer({ url, fileName, verified }: PdfViewerProps) {
+export default function PdfViewer({ url, fileName, verified, downloadAllowed = true }: PdfViewerProps) {
   const [loading, setLoading] = useState(true);
   // 调用方给了结论时不再自行探测（流式路径的头部已在探测请求里取回过）
   const [probed, setProbed] = useState<ContentState>('checking');
@@ -145,25 +147,29 @@ export default function PdfViewer({ url, fileName, verified }: PdfViewerProps) {
           <p className="text-sm text-muted-foreground mb-4">
             扩展名是 .pdf，但文件内容不是 PDF。为避免把未知内容当作页面渲染，这里不内联打开。
           </p>
-          <div className="flex items-center justify-center gap-2">
-            <a
-              href={url}
-              download={fileName}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors pointer-coarse:min-h-[44px]"
-            >
-              <Download className="w-4 h-4" aria-hidden="true" />
-              下载文件
-            </a>
-            <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors pointer-coarse:min-h-[44px]"
-            >
-              <ExternalLink className="w-4 h-4" aria-hidden="true" />
-              在新标签页打开
-            </a>
-          </div>
+          {downloadAllowed ? (
+            <div className="flex items-center justify-center gap-2">
+              <a
+                href={url}
+                download={fileName}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-sm rounded-lg transition-colors pointer-coarse:min-h-[44px]"
+              >
+                <Download className="w-4 h-4" aria-hidden="true" />
+                下载文件
+              </a>
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-secondary hover:bg-secondary/80 text-foreground text-sm rounded-lg transition-colors pointer-coarse:min-h-[44px]"
+              >
+                <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                在新标签页打开
+              </a>
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">该文件所在的共享目录为只读权限，仅支持在线预览，无法下载。</p>
+          )}
         </div>
       </div>
     );

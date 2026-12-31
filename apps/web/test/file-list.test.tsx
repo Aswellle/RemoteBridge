@@ -439,6 +439,7 @@ describe('FileList', () => {
       const tabBtn = Array.from(document.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === '在新标签页打开') as HTMLButtonElement;
       await act(async () => { tabBtn.click(); });
       expect(openSpy).toHaveBeenCalledWith(expect.stringContaining('/preview?path='), '_blank', 'noopener');
+      expect(openSpy).toHaveBeenLastCalledWith(expect.stringContaining('download=1'), '_blank', 'noopener');
 
       // 右键打开同一菜单，预览项回传 entry
       const nameBtn = document.querySelector('button[aria-label="更多操作：report.pdf"]')!.closest('li')!.querySelector('button[data-file-primary]') as HTMLButtonElement;
@@ -459,6 +460,10 @@ describe('FileList', () => {
       await act(async () => { roMore.click(); });
       expect(document.body.textContent).not.toContain('下载文件');
       expect(document.body.textContent).toContain('预览文件');
+      const roTabBtn = Array.from(document.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === '在新标签页打开') as HTMLButtonElement;
+      await act(async () => { roTabBtn.click(); });
+      expect(openSpy).toHaveBeenLastCalledWith(expect.stringContaining('/preview?'), '_blank', 'noopener');
+      expect(openSpy.mock.calls.at(-1)?.[0]).not.toContain('download=1');
     } finally {
       openSpy.mockRestore();
     }

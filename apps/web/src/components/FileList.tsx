@@ -563,6 +563,8 @@ const FileRow = memo(function FileRow({
       name: entry.name,
       ext: entry.extension || '',
     });
+    // 独立预览页默认不提供下载/导出，只有可下载文件才显式标记
+    if (downloadable) params.set('download', '1');
     window.open(`/preview?${params.toString()}`, '_blank', 'noopener');
   };
 
