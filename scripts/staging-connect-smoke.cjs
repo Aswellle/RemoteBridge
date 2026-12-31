@@ -453,6 +453,14 @@ async function main() {
       });
       page.on('websocket', (socket) => console.log('[browser] websocket', socket.url()));
       await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded' });
+      // 等客户端 hydration 完成再输入/提交；否则点击发生在事件处理器挂载前，
+      // 浏览器会走原生表单提交（页面重载）而不是调用 connect API。
+      await page.waitForFunction(() => {
+        const input = document.querySelector('#pin-input');
+        return Boolean(input && Object.keys(input).some((key) => (
+          key.startsWith('__reactFiber$') || key.startsWith('__reactProps$')
+        )));
+      }, null, { timeout: 30000 });
       await page.fill('#pin-input', uiPin);
       await page.fill('#client-label-input', 'staging-browser');
       await page.click('button[type="submit"]');

@@ -48,6 +48,18 @@ CONF=/tmp/turnserver.conf
     echo "denied-peer-ip=::1"
     echo "denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
     echo "denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+    # 同一台 coturn 上的两个 allocation 互相中继（hairpin relay）时，coturn 看到的
+    # peer 是自身的内网地址（容器内 172.x），会被上面的私网拒绝规则挡掉。
+    # 仅在 bridge 网络部署（coturn 独占容器 IP）显式设置 TURN_ALLOW_OWN_PEER_IP=1 时，
+    # 放行 coturn 自身的非回环 IPv4；host 网络部署不要开启，避免放行宿主机私网地址。
+    if [ "${TURN_ALLOW_OWN_PEER_IP:-0}" = "1" ] && [ -n "${TURN_EXTERNAL_IP:-}" ]; then
+      for own_ip in $(hostname -i 2>/dev/null || true); do
+        case "$own_ip" in
+          127.*|*:*|'') ;;
+          *) echo "allowed-peer-ip=${own_ip}" ;;
+        esac
+      done
+    fi
   fi
   # TLS 仅在证书存在时启用
   if [ -f "${TURN_CERT_DIR:-/etc/coturn/certs}/turn.crt" ] && [ -f "${TURN_CERT_DIR:-/etc/coturn/certs}/turn.key" ]; then

@@ -95,6 +95,7 @@ coturn 配置由 `entrypoint.sh` 生成：
 | `TURN_MAX_BPS` | 单用户带宽上限（bytes/s，0=不限） |
 | `TURN_BPS_CAPACITY` | 全机带宽容量（bytes/s，0=不限） |
 | `TURN_DENY_PRIVATE_PEERS` | 默认 1，拒绝 RFC1918/环回 peer |
+| `TURN_ALLOW_OWN_PEER_IP` | 默认 0；bridge 网络部署设为 1，放行 coturn 自身容器 IP，使同一 TURN 上两端都为 relay 候选时也能 hairpin 中继（host 网络部署不要开启） |
 
 Server 侧另有签发配额：
 
