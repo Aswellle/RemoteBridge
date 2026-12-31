@@ -10,6 +10,7 @@ import {
   createSession,
   openWs,
   waitForMessage,
+  WS_BASE,
   type TestSession,
 } from './helpers';
 
@@ -53,14 +54,21 @@ describe('Host 重连在线客户端重同步', () => {
     // 模拟 Host 重连：关闭旧 Host 连接，建立新 Host 连接
     host1.close();
     await new Promise((r) => setTimeout(r, 100));
-    const host2 = await openWs(session.hostToken, 'host');
+    // resync 快照可能紧跟在握手 ACK 之后到达；必须在 open 之前挂监听，
+    // 否则 waitForMessage 可能错过已经到达的消息（时序 flaky）。
+    const host2 = new WebSocket(`${WS_BASE}?token=${session.hostToken}&type=host`);
     sockets.push(host2);
-    const resynced = await waitForMessage(
+    const resyncedPromise = waitForMessage(
       host2,
       (m) => m.type === 'CLIENT_JOINED' && m.payload?.clientId === session.clientId,
       3000,
       '等待 Host 重连后的 CLIENT_JOINED resync 快照超时',
     );
+    await new Promise<void>((resolve, reject) => {
+      host2.once('open', () => resolve());
+      host2.once('error', reject);
+    });
+    const resynced = await resyncedPromise;
     expect(resynced.payload.resync).toBe(true);
     expect(resynced.payload.clientLabel).toBeTruthy();
   });
