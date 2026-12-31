@@ -22,7 +22,7 @@ const mocks = vi.hoisted(() => ({
     unreadCount: 0,
     activeDownloads: [] as Array<{ status: string }>,
     messages: [] as Array<{ id: string }>,
-    wsInstance: null,
+    wsInstance: null as { readyState: number } | null,
   },
 }));
 
@@ -91,6 +91,7 @@ describe('Web 连接状态分层与透明度', () => {
     mocks.state.connectionStatus = 'disconnected';
     mocks.state.sessionId = 's-1';
     mocks.state.hostInfo = { name: 'Office-PC', online: true };
+    mocks.state.wsInstance = null;
   });
 
   afterEach(async () => {
@@ -122,6 +123,27 @@ describe('Web 连接状态分层与透明度', () => {
     const container = await render(<NotConnected />);
     expect(container.textContent).toContain('前往连接');
     expect(container.textContent).not.toContain('立即重试连接');
+  });
+
+  it('主机离线态不显示立即重试连接按钮，不会把连接状态卡在 connecting', async () => {
+    mocks.state.connectionStatus = 'connected';
+    mocks.state.hostInfo = { name: 'Office-PC', online: false };
+    const container = await render(<NotConnected />);
+    expect(container.textContent).toContain('远程主机暂时离线');
+    expect(container.textContent).not.toContain('立即重试连接');
+    expect(mocks.setConnectionStatus).not.toHaveBeenCalled();
+    expect(mocks.connect).not.toHaveBeenCalled();
+  });
+
+  it('WS 仍在线时点击立即重试连接不会把连接状态切成 connecting', async () => {
+    mocks.state.connectionStatus = 'error';
+    mocks.state.wsInstance = { readyState: WebSocket.OPEN };
+    const container = await render(<NotConnected />);
+    const retry = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('立即重试连接'))!;
+    expect(retry).toBeTruthy();
+    await act(async () => { retry.click(); });
+    expect(mocks.setConnectionStatus).not.toHaveBeenCalled();
+    expect(mocks.connect).not.toHaveBeenCalled();
   });
 
   it('侧栏区分「主机离线」（WS 在线但 hostInfo.online=false）与「重连中」', async () => {

@@ -72,6 +72,12 @@ export default function NotConnected({
   const StatusIcon = isConnecting ? Loader2 : isOfflineHost ? MonitorOff : view.key === 'error' ? AlertTriangle : WifiOff;
 
   const handleRetry = () => {
+    const ws = useAppStore.getState().wsInstance;
+    // WS 仍在线/正在连接时 connect() 是幂等 no-op：此时把状态置为 connecting
+    // 不会有任何事件再把它改回 connected（例如主机离线态点击重试会永久卡住）。
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
     setConnectionStatus('connecting');
     connect();
   };
@@ -103,7 +109,7 @@ export default function NotConnected({
             </p>
 
             <div className="mt-5 flex flex-wrap items-center gap-2">
-              {(view.canRetry || isOfflineHost) && (
+              {view.canRetry && (
                 <button
                   type="button"
                   onClick={handleRetry}

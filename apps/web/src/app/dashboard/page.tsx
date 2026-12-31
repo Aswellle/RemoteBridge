@@ -69,6 +69,11 @@ export default function DashboardPage() {
   const handleRetry = () => {
     // 立即发起重连并把状态切到连接中，避免点击后界面停在「已断开」没有任何反馈；
     // useWebSocket 的 connect() 对进行中的连接是幂等的，重复点击不会建多条连接。
+    // 但 WS 仍在线/正在连接时 connect() 不会建连，此时不能把状态置为 connecting。
+    const ws = useAppStore.getState().wsInstance;
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
     useAppStore.getState().setConnectionStatus('connecting');
     connect();
   };
