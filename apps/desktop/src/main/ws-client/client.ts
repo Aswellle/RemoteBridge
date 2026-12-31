@@ -68,12 +68,15 @@ export class RelayClient {
       const wsUrl = this.config.relayUrl.includes('?')
         ? `${this.config.relayUrl}&type=host`
         : `${this.config.relayUrl}?type=host`;
-      this.ws = new WebSocket(wsUrl, {
+      const ws = new WebSocket(wsUrl, {
         headers: { Authorization: `Bearer ${this.config.hostToken}` },
         // Host 只接收小型控制消息；上传二进制帧由 Relay 转发，单帧远小于此上限
         maxPayload: 1024 * 1024,
       });
-      this.ws.on('open', () => {
+      this.ws = ws;
+      ws.on('open', () => {
+        // 已被新连接替换或主动断开后，旧 socket 的迟到事件一律忽略
+        if (this.ws !== ws) return;
         log.info('已连接到 Relay Server');
         this.reconnectAttempts = 0;
         this.reconnectDelay = 1000;
@@ -92,7 +95,8 @@ export class RelayClient {
         this.startPingLoop();
       });
 
-      this.ws.on('message', (data, isBinary) => {
+      ws.on('message', (data, isBinary) => {
+        if (this.ws !== ws) return;
         // V2: Route binary frames to binary handlers (upload chunks)
         if (isBinary) {
           for (const handler of this.binaryHandlers) {
@@ -113,8 +117,9 @@ export class RelayClient {
           log.error('解析或校验消息失败:', err);
         }
       });
-      this.ws.on('close', (code, reason) => {
+      ws.on('close', (code, reason) => {
         log.info(`连接关闭: ${code} - ${reason}`);
+        if (this.ws !== ws) return;
         this.isConnecting = false;
         this.stopPingLoop();
         // 4001 = token 被拒（过期/主机记录丢失）。拿同一个旧 token 重连只会无限 4001 ——
@@ -143,8 +148,9 @@ export class RelayClient {
         }
       });
 
-      this.ws.on('error', (error) => {
+      ws.on('error', (error) => {
         log.error('WebSocket 错误:', error);
+        if (this.ws !== ws) return;
         this.isConnecting = false;
         this.config.onError?.(error as Error);
       });

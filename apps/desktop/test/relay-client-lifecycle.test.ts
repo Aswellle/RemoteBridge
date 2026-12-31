@@ -160,4 +160,20 @@ describe('RelayClient 连接生命周期语义', () => {
     expect(client.getLastPongAt()).toBeNull();
     expect(client.getAverageRtt()).toBe(0);
   });
+
+  it('disconnect 后旧 socket 迟到的 close 不再触发 onDisconnect 或重连', async () => {
+    const onDisconnect = vi.fn();
+    const client = createClient({ onDisconnect });
+    await client.connect();
+    const ws = wsInstances[0];
+    ws.readyState = FakeWebSocket.OPEN;
+    ws.emit('open');
+
+    client.disconnect();
+    ws.emit('close', 1006, Buffer.from(''));
+
+    expect(onDisconnect).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(wsInstances).toHaveLength(1);
+  });
 });

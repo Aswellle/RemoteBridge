@@ -230,7 +230,6 @@ export interface ElectronAPI {
   getRelayStatus: () => Promise<{
     connected: boolean;
     connecting?: boolean;
-    reconnectAttempts?: number;
     lastPongAt?: number | null;
   }>;
   generatePin: (expiresIn: number) => Promise<{ success: boolean; data?: { pin: string; expiresAt: number }; error?: string }>;
