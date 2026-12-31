@@ -61,6 +61,8 @@ async function startAndFinalizeUpload(
   uploadId: string,
   fileName: string,
   content: Buffer,
+  clientId = 'client-1',
+  sessionId = 'session-1',
 ) {
   const startHandler = jsonHandlers.get(WSMessageType.UPLOAD_START);
   await startHandler!({
@@ -69,8 +71,8 @@ async function startAndFinalizeUpload(
     mimeType: 'application/octet-stream',
     category: 'documents',
     totalSize: content.length,
-    clientId: 'client-1',
-    sessionId: 'session-1',
+    clientId,
+    sessionId,
   });
 
   const frame = encodeUploadChunkFrame({ transferId: uploadId, seq: 0, eof: true }, content);
@@ -107,13 +109,15 @@ afterEach(async () => {
 
 describe('P1-03: Upload Atomic Commit', () => {
   it('assigns unique filenames for concurrent same-name uploads (O_EXCL race-safe)', async () => {
-    const CONCURRENT = 10;
+    // 全局并发上传上限为 5，同一批最多 5 个并发（仍能覆盖同名 O_EXCL 竞态）
+    const CONCURRENT = 5;
     const fileName = 'report.pdf';
     const promises: Promise<void>[] = [];
 
     for (let i = 0; i < CONCURRENT; i++) {
       const content = Buffer.from(`content-${i}`);
-      promises.push(startAndFinalizeUpload(`uid-atomic-${i}`, fileName, content));
+      // 每个上传使用独立 clientId/sessionId：每客户端上限为 3，全局上限为 5
+      promises.push(startAndFinalizeUpload(`uid-atomic-${i}`, fileName, content, `client-${i}`, `session-${i}`));
     }
 
     await Promise.all(promises);

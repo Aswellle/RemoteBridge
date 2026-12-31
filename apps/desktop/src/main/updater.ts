@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import type { UpdateInfo, ProgressInfo } from 'electron-updater';
 import log from './logger';
@@ -153,25 +153,29 @@ export function setupAutoUpdater(getMainWindow: () => BrowserWindow | null): voi
     autoUpdater.quitAndInstall(true, true);
   });
 
-  // 开发模式也启用更新检测：forceDevUpdateConfig + 指定 config 路径
-  try {
-    const path = require('path');
-    const fs = require('fs');
-    // electron-vite 运行时 cwd 可能是项目根；尝试多个候选路径
-    const candidates = [
-      path.join(process.cwd(), 'dev-app-update.yml'),
-      path.join(__dirname, '..', 'dev-app-update.yml'),
-      path.join(__dirname, '..', '..', 'dev-app-update.yml'),
-    ];
-    for (const cfg of candidates) {
-      if (fs.existsSync(cfg)) {
-        autoUpdater.forceDevUpdateConfig = true;
-        autoUpdater.updateConfigPath = cfg;
-        log.info('dev update config:', cfg);
-        break;
+  // 开发模式也启用更新检测：forceDevUpdateConfig + 指定 config 路径。
+  // 打包后的应用始终读取随安装包发布的 app-update.yml；若在打包环境也接受启动目录中的
+  // dev-app-update.yml，用户可写目录中的同名文件即可把更新源重定向到任意地址。
+  if (!app.isPackaged) {
+    try {
+      const path = require('path');
+      const fs = require('fs');
+      // electron-vite 运行时 cwd 可能是项目根；尝试多个候选路径
+      const candidates = [
+        path.join(process.cwd(), 'dev-app-update.yml'),
+        path.join(__dirname, '..', 'dev-app-update.yml'),
+        path.join(__dirname, '..', '..', 'dev-app-update.yml'),
+      ];
+      for (const cfg of candidates) {
+        if (fs.existsSync(cfg)) {
+          autoUpdater.forceDevUpdateConfig = true;
+          autoUpdater.updateConfigPath = cfg;
+          log.info('dev update config:', cfg);
+          break;
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  }
 
   // 启动后延迟 10s 静默检查
   setTimeout(() => {

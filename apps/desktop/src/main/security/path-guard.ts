@@ -17,6 +17,20 @@ interface AllowedDirectory {
   is_active: boolean;
 }
 
+/**
+ * 取真实路径：优先 realpathSync.native。
+ * Windows 上普通 realpathSync 不会展开 8.3 短名（如 PROGRA~1），
+ * 也无法完全统一大小写，导致黑名单/白名单比较可被短名绕过；
+ * native 版本走系统 API，返回规范长路径与真实大小写。
+ */
+function canonicalRealpath(target: string): string {
+  try {
+    return typeof realpathSync.native === 'function' ? realpathSync.native(target) : realpathSync(target);
+  } catch {
+    return target; // 路径尚不存在等场景保持 resolve 后的结果
+  }
+}
+
 // ===== 路径安全守卫 =====
  export function validatePath(
    requestedPath: string,
@@ -27,12 +41,7 @@ interface AllowedDirectory {
      const resolved = path.resolve(requestedPath);
  
     // Step 1.5: resolve symlinks to prevent escape via symlinks
-    let realResolved: string;
-    try {
-      realResolved = realpathSync(resolved);
-    } catch {
-      realResolved = resolved; // file may not exist yet
-    }
+    const realResolved = canonicalRealpath(resolved);
 
      // 步骤 2: 检查系统黑名单（优先于白名单），使用真实路径防止符号链接逃逸
      const platform = os.platform() as 'win32' | 'darwin' | 'linux';
@@ -119,22 +128,18 @@ function isPathInWhitelist(resolvedPath: string, allowedDirs: string[]): boolean
 // ===== 检查是否为系统保护目录 =====
  export function isSystemDirectory(dirPath: string): boolean {
   const resolved = path.resolve(dirPath);
-
-  // resolve symlinks to prevent escape via symlinks
-  let realResolved: string;
-  try {
-    realResolved = realpathSync(resolved);
-  } catch {
-    realResolved = resolved; // path may not exist yet
-  }
+  const realResolved = canonicalRealpath(resolved);
 
    const platform = os.platform() as 'win32' | 'darwin' | 'linux';
    const blocked = getBlockedDirsForPlatform(platform);
- 
+
+   // 与 validatePath 使用同一套大小写/分隔符归一（Windows 不区分大小写），
+   // 防止 C:\WINDOWS、C:\Progra~1 这类写法绕过系统目录判定。
+   const normalizedReal = normalizePathForComparison(realResolved);
    return blocked.some(blockedDir => {
-     const resolvedBlocked = path.resolve(blockedDir);
-    return realResolved === resolvedBlocked ||
-           realResolved.startsWith(resolvedBlocked + path.sep);
+     const resolvedBlocked = normalizePathForComparison(blockedDir);
+    return normalizedReal === resolvedBlocked ||
+           normalizedReal.startsWith(resolvedBlocked + path.sep);
    });
  }
 

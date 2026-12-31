@@ -89,10 +89,34 @@ const uploadTransfers = new Map<string, UploadTransferV2>();
 // sidecar 写入），并发到达的同 uploadId UPLOAD_START 都能通过查重并相互覆盖，
 // 前者的 writeStream/超时 timer 成为孤儿。此集合在查重后同步占位，set 成功或
 // 初始化失败后移除，把查重与登记之间的窗口闭合为同步区间。
-const pendingUploadStarts = new Set<string>();
+const pendingUploadStarts = new Map<string, { clientId?: string; sessionId?: string }>();
+
+/** 统计进行中 + 初始化中的上传槽位（两者都占用并发配额）。 */
+function countUploadSlots(): { total: number; perClient: Map<string, number>; perSession: Map<string, number> } {
+  const perClient = new Map<string, number>();
+  const perSession = new Map<string, number>();
+  const bump = (map: Map<string, number>, key?: string) => {
+    if (!key) return;
+    map.set(key, (map.get(key) ?? 0) + 1);
+  };
+  for (const t of uploadTransfers.values()) {
+    bump(perClient, t.clientId);
+    bump(perSession, t.sessionId);
+  }
+  for (const p of pendingUploadStarts.values()) {
+    bump(perClient, p.clientId);
+    bump(perSession, p.sessionId);
+  }
+  return { total: uploadTransfers.size + pendingUploadStarts.size, perClient, perSession };
+}
 // 每个 transfer 的二进制分块处理链（见 onBinary 注册处）：writeTransferChunk 在
 // 背压 drain 时最长等待 5s，并发处理会让后续帧被当作乱序全部丢弃
 const chunkQueues = new Map<string, Promise<void>>();
+// 单上传排队分块硬上限：磁盘慢/客户端抢跑时防止 Promise 链与 Buffer 无限堆积。
+// 正常 Relay 流控窗口 ≤ 4 MiB（256 KiB/帧），16 MiB/128 帧留出足够余量。
+const chunkQueueStats = new Map<string, { frames: number; bytes: number }>();
+const MAX_QUEUED_CHUNK_FRAMES = 128;
+const MAX_QUEUED_CHUNK_BYTES = 16 * 1024 * 1024;
 // UPLOAD_START 的初始化是异步的（mkdir / 写 sidecar / 建写入流），而分块是
 // 另一条回调路径，可能在登记完成前就到达。以前这些帧按“未知 transfer”丢弃，
 // 临时文件始终是 0 字节、上传停在 0%，直到 UPLOAD_END 报 SIZE_MISMATCH。
@@ -1344,8 +1368,9 @@ export async function beginUploadTransfer(
     integrityDigest = integrity.digest.toLowerCase();
   }
 
-  // PH1: 并发上传数量检查
-  if (uploadTransfers.size >= MAX_CONCURRENT_UPLOADS) {
+  // PH1: 并发上传数量检查（含异步初始化中的 pending 占位，避免并发 UPLOAD_START 绕过）
+  const slotUsage = countUploadSlots();
+  if (slotUsage.total >= MAX_CONCURRENT_UPLOADS) {
     log.warn('上传配额已满，拒绝 uploadId:', uploadId);
     client?.send({
       type: WSMessageType.RESP_UPLOAD_ERROR,
@@ -1370,12 +1395,8 @@ export async function beginUploadTransfer(
 
   // 单个 Client/Session 的并发上限：全局槽位还没满也要限制，
   // 防止一个客户端把其他客户端的上传名额挤占掉
-  let clientUploads = 0;
-  let sessionUploads = 0;
-  for (const transfer of uploadTransfers.values()) {
-    if (clientId && transfer.clientId === clientId) clientUploads++;
-    if (sessionId && transfer.sessionId === sessionId) sessionUploads++;
-  }
+  const clientUploads = clientId ? (slotUsage.perClient.get(clientId) ?? 0) : 0;
+  const sessionUploads = sessionId ? (slotUsage.perSession.get(sessionId) ?? 0) : 0;
   if (
     (clientId && clientUploads >= MAX_CONCURRENT_UPLOADS_PER_CLIENT) ||
     (sessionId && sessionUploads >= MAX_CONCURRENT_UPLOADS_PER_SESSION)
@@ -1399,7 +1420,7 @@ export async function beginUploadTransfer(
 
   // 同步占位后进入异步初始化；无论成功（uploadTransfers 接管）或失败
   // （skip / INIT_ERROR），都由 finally 移除占位
-  pendingUploadStarts.add(uploadId);
+  pendingUploadStarts.set(uploadId, { clientId, sessionId });
   try {
     const saveDir = await resolveUploadDir(category, targetCategory);
 
@@ -1408,6 +1429,7 @@ export async function beginUploadTransfer(
       effectivePolicy === 'skip' &&
       await pathExists(path.join(saveDir, path.basename(fileName)))
     ) {
+      transferTransportRegistry.release(uploadId);
       client?.send({
         type: WSMessageType.RESP_UPLOAD_ERROR,
         payload: { uploadId, code: 'UPLOAD_SKIPPED', message: '同名文件已存在，已跳过', clientId, sessionId },
@@ -1513,6 +1535,9 @@ export async function beginUploadTransfer(
     await flushPendingChunks(uploadId);
   } catch (err: any) {
     log.error('初始化上传失败:', err);
+    if (!uploadTransfers.has(uploadId)) {
+      transferTransportRegistry.release(uploadId);
+    }
     client?.send({
       type: WSMessageType.RESP_UPLOAD_ERROR,
       payload: { uploadId, code: 'INIT_ERROR', message: err.message || '初始化上传失败', clientId, sessionId },
@@ -1718,8 +1743,9 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
     };
     const messageId = msgPayload.messageId || randomUUID();
 
+    let duplicate = false;
     try {
-      db.insertMessage({
+      const result = db.insertMessage({
         id: messageId,
         sessionId: msgPayload.sessionId || '',
         direction: 'host_to_client',
@@ -1728,6 +1754,8 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
         senderId: msgPayload.senderId,
         senderLabel: msgPayload.senderLabel,
       });
+      // INSERT OR IGNORE：幂等重投命中已有主键时 changes === 0
+      duplicate = (result as { changes?: number } | undefined)?.changes === 0;
     } catch (err) {
       log.error('持久化收到的消息失败:', err);
     }
@@ -1744,8 +1772,10 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
       },
     });
 
-    // 通知渲染进程
-    getMainWindow()?.webContents.send('event:new-message', payload);
+    // 通知渲染进程（重复重投不再推送，避免重复气泡/通知）
+    if (!duplicate) {
+      getMainWindow()?.webContents.send('event:new-message', payload);
+    }
   });
 
   // --- 上传目标目录列表：只暴露 Host 自己配置的分类目录 ---
@@ -1847,15 +1877,37 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
       return undefined;
     }
     const prev = chunkQueues.get(frameTransferId) ?? Promise.resolve();
+    const stats = chunkQueueStats.get(frameTransferId) ?? { frames: 0, bytes: 0 };
+    // 只在已有积压时限制后续帧：单帧本身已经解码进内存，不能因为一帧很大
+    // （例如协议允许的大 chunk 测试）就把它当作队列积压拒绝。
+    if (
+      stats.frames > 0 &&
+      (stats.frames >= MAX_QUEUED_CHUNK_FRAMES ||
+        stats.bytes + data.length > MAX_QUEUED_CHUNK_BYTES)
+    ) {
+      log.warn(`上传分块队列积压超限，终止 uploadId=${frameTransferId}`);
+      return abortUploadTransfer(frameTransferId, 'QUOTA_EXCEEDED', '上传分块队列积压超过上限');
+    }
+    stats.frames += 1;
+    stats.bytes += data.length;
+    chunkQueueStats.set(frameTransferId, stats);
     const next = prev
       .then(() => processUploadChunkFrame(data))
-      .catch((err: any) => log.error('处理上传二进制帧失败:', err));
+      .catch((err: any) => log.error('处理上传二进制帧失败:', err))
+      .finally(() => {
+        const current = chunkQueueStats.get(frameTransferId);
+        if (current) {
+          current.frames -= 1;
+          current.bytes -= data.length;
+          if (current.frames <= 0 || current.bytes <= 0) {
+            chunkQueueStats.delete(frameTransferId);
+          }
+        }
+        if (chunkQueues.get(frameTransferId) === next) {
+          chunkQueues.delete(frameTransferId);
+        }
+      });
     chunkQueues.set(frameTransferId, next);
-    void next.finally(() => {
-      if (chunkQueues.get(frameTransferId) === next) {
-        chunkQueues.delete(frameTransferId);
-      }
-    });
     return next;
   });
 
@@ -1937,17 +1989,22 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
       return;
     }
 
-    // 断线期间槽位可能已被其他上传占用，续传前重新检查配额
-    if (uploadTransfers.size >= MAX_CONCURRENT_UPLOADS) {
+    // 同步占位（与 UPLOAD_START 同理）：续传的查重到 uploadTransfers.set 之间
+    // 隔着 stat/重建摘要/重开写入流等多个 await，并发 CMD_UPLOAD_RESUME 会双双
+    // 通过检查并以两个 append 流写同一临时文件
+    if (pendingUploadStarts.has(uploadId)) {
+      reply({ error: '上传任务正在恢复中' });
+      return;
+    }
+
+    // 断线期间槽位可能已被其他上传占用，续传前重新检查配额（含 pending 占位）
+    const resumeUsage = countUploadSlots();
+    if (resumeUsage.total >= MAX_CONCURRENT_UPLOADS) {
       reply({ error: '上传配额已满，请稍后重试' });
       return;
     }
-    let clientUploads = 0;
-    let sessionUploads = 0;
-    for (const transfer of uploadTransfers.values()) {
-      if (clientId && transfer.clientId === clientId) clientUploads++;
-      if (sessionId && transfer.sessionId === sessionId) sessionUploads++;
-    }
+    const clientUploads = clientId ? (resumeUsage.perClient.get(clientId) ?? 0) : 0;
+    const sessionUploads = sessionId ? (resumeUsage.perSession.get(sessionId) ?? 0) : 0;
     if (
       clientUploads >= MAX_CONCURRENT_UPLOADS_PER_CLIENT ||
       sessionUploads >= MAX_CONCURRENT_UPLOADS_PER_SESSION
@@ -1956,14 +2013,7 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
       return;
     }
 
-    // 同步占位（与 UPLOAD_START 同理）：续传的查重到 uploadTransfers.set 之间
-    // 隔着 stat/重建摘要/重开写入流等多个 await，并发 CMD_UPLOAD_RESUME 会双双
-    // 通过检查并以两个 append 流写同一临时文件
-    if (pendingUploadStarts.has(uploadId)) {
-      reply({ error: '上传任务正在恢复中' });
-      return;
-    }
-    pendingUploadStarts.add(uploadId);
+    pendingUploadStarts.set(uploadId, { clientId, sessionId });
     try {
       let diskBytes: number;
       try {
@@ -2135,6 +2185,7 @@ export function resetUploadTransfersForTests(): void {
   uploadTransfers.clear();
   pendingUploadStarts.clear();
   chunkQueues.clear();
+  chunkQueueStats.clear();
   pendingChunks.clear();
   pendingEnds.clear();
   for (const paused of pausedUploads.values()) {

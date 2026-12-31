@@ -30,6 +30,11 @@ export class RelayClient {
   private reconnectAttempts = 0;
   private isConnecting = false;
   private messageHandlers = new Map<string, (payload: unknown) => void>();
+  /**
+   * 追加消息监听器（同一类型可有多个，互不覆盖）。
+   * 用于 peer/setup 这类可插拔模块，避免覆盖 handlers.ts 注册的主处理器。
+   */
+  private extraMessageHandlers = new Map<string, Set<(payload: unknown) => void>>();
   private binaryHandlers = new Array<(data: Buffer) => void>();
   private closeListeners = new Set<(error?: Error) => void>();
   private rttSamples: number[] = [];
@@ -192,6 +197,18 @@ export class RelayClient {
     if (handler) {
       handler(message.payload);
     }
+
+    // 追加监听器：彼此隔离，单个抛错不影响其他监听器与主处理器
+    const extras = this.extraMessageHandlers.get(message.type);
+    if (extras) {
+      for (const extra of [...extras]) {
+        try {
+          extra(message.payload);
+        } catch (err) {
+          log.error(`追加消息处理器异常 (${message.type}):`, err);
+        }
+      }
+    }
   }
 
   // ===== 调度重连 =====
@@ -246,6 +263,23 @@ export class RelayClient {
     this.messageHandlers.set(type, handler as (payload: unknown) => void);
   }
 
+  // ===== 追加消息处理器（不覆盖已有同类型处理器，返回取消订阅函数） =====
+  addMessageListener<T = unknown>(type: string, handler: (payload: T) => void): () => void {
+    let set = this.extraMessageHandlers.get(type);
+    if (!set) {
+      set = new Set();
+      this.extraMessageHandlers.set(type, set);
+    }
+    const wrapped = handler as (payload: unknown) => void;
+    set.add(wrapped);
+    return () => {
+      const current = this.extraMessageHandlers.get(type);
+      if (!current) return;
+      current.delete(wrapped);
+      if (current.size === 0) this.extraMessageHandlers.delete(type);
+    };
+  }
+
   // ===== 注册二进制消息处理器（V2 Upload Chunk） =====
   onBinary(handler: (data: Buffer) => void): void {
     this.binaryHandlers.push(handler);
@@ -285,6 +319,7 @@ export class RelayClient {
     this.rttSamples = [];
     this.lastPongAt = null;
     this.reconnectAttempts = 0;
+    this.isConnecting = false;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

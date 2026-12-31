@@ -117,11 +117,16 @@ export const db = {
     ).run(token);
   },
 
-  // 原子单次消费：仅当尚未消费（download_count = 0）时才更新成功，
-  // 并发两请求只有其一能拿到 changes > 0
-  consumeDownloadToken: (token: string) => {
+  // 原子单次消费：仅当尚未消费（download_count = 0）且未过期时才更新成功，
+  // 并发两请求只有其一能拿到 changes > 0；传 clientId 时同时绑定客户端身份。
+  consumeDownloadToken: (token: string, clientId?: string) => {
+    if (clientId !== undefined) {
+      return prepare(
+        'UPDATE download_tokens SET used_at = unixepoch(), download_count = download_count + 1 WHERE token = ? AND download_count = 0 AND expires_at >= unixepoch() AND client_id = ?'
+      ).run(token, clientId);
+    }
     return prepare(
-      'UPDATE download_tokens SET used_at = unixepoch(), download_count = download_count + 1 WHERE token = ? AND download_count = 0'
+      'UPDATE download_tokens SET used_at = unixepoch(), download_count = download_count + 1 WHERE token = ? AND download_count = 0 AND expires_at >= unixepoch()'
     ).run(token);
   },
 

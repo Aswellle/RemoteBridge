@@ -91,8 +91,8 @@ export function validateDownloadToken(
  * 原子性，并发两请求都能通过并各下载一次；此函数以条件更新闭合竞态，
  * 返回 false 表示令牌已被并发请求消费，调用方应拒绝本次请求
  */
-export function consumeDownloadToken(token: string): boolean {
-  const result = db.consumeDownloadToken(token) as { changes: number };
+export function consumeDownloadToken(token: string, clientId?: string): boolean {
+  const result = db.consumeDownloadToken(token, clientId) as { changes: number };
   return result.changes > 0;
 }
 

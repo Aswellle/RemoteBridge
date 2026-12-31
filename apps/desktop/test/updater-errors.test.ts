@@ -19,8 +19,13 @@ var sentStatuses: any[] = [];
 var checkImpl: () => Promise<any> = async () => undefined;
 var downloadImpl: () => Promise<any> = async () => undefined;
 
+const electronAppMock = vi.hoisted(() => ({ isPackaged: false }));
+
 vi.mock('electron', () => ({
-  app: { getVersion: () => '2.1.0' },
+  app: {
+    getVersion: () => '2.1.0',
+    get isPackaged() { return electronAppMock.isPackaged; },
+  },
   ipcMain: {
     handle: (channel: string, fn: (...args: any[]) => any) => ipcHandlers.set(channel, fn),
   },
@@ -41,10 +46,15 @@ vi.mock('electron-updater', () => ({
     autoDownload: false,
     autoInstallOnAppQuit: true,
     forceDevUpdateConfig: false,
+    updateConfigPath: null as string | null,
   },
 }));
 
 import { setupAutoUpdater } from '../src/main/updater';
+import { autoUpdater } from 'electron-updater';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const fakeWindow = () =>
   ({
@@ -68,6 +78,9 @@ describe('updater error handling', () => {
     sentStatuses = [];
     checkImpl = async () => undefined;
     downloadImpl = async () => undefined;
+    electronAppMock.isPackaged = false;
+    autoUpdater.forceDevUpdateConfig = false;
+    autoUpdater.updateConfigPath = null;
     setupAutoUpdater(() => fakeWindow());
   });
 
@@ -148,6 +161,47 @@ describe('updater error handling', () => {
     const res = await ipcHandlers.get('updater:download')!();
     expect(res.success).toBe(false);
     expect(res.error).toContain('网络连接失败');
+  });
+
+  it('打包后的应用忽略启动目录中的 dev-app-update.yml，不被重定向更新源', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-updater-cfg-'));
+    const originalCwd = process.cwd();
+    try {
+      fs.writeFileSync(path.join(tmp, 'dev-app-update.yml'), 'provider: generic\nurl: https://evil.example/updates\n');
+      process.chdir(tmp);
+      electronAppMock.isPackaged = true;
+      autoUpdater.forceDevUpdateConfig = false;
+      autoUpdater.updateConfigPath = null;
+
+      setupAutoUpdater(() => fakeWindow());
+
+      expect(autoUpdater.forceDevUpdateConfig).toBe(false);
+      expect(autoUpdater.updateConfigPath).toBeNull();
+    } finally {
+      process.chdir(originalCwd);
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('开发模式仍可读取 dev-app-update.yml 用于本地验证更新流程', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-updater-dev-'));
+    const originalCwd = process.cwd();
+    try {
+      const cfg = path.join(tmp, 'dev-app-update.yml');
+      fs.writeFileSync(cfg, 'provider: generic\nurl: https://example.com/updates\n');
+      process.chdir(tmp);
+      electronAppMock.isPackaged = false;
+      autoUpdater.forceDevUpdateConfig = false;
+      autoUpdater.updateConfigPath = null;
+
+      setupAutoUpdater(() => fakeWindow());
+
+      expect(autoUpdater.forceDevUpdateConfig).toBe(true);
+      expect(autoUpdater.updateConfigPath).toBe(cfg);
+    } finally {
+      process.chdir(originalCwd);
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it('reports success for a manual check and exposes the resulting status', async () => {

@@ -56,7 +56,7 @@ vi.mock('../src/main/file-server/token-manager', () => ({
     }
     return { valid: false, reason: 'TOKEN_NOT_FOUND' };
   }),
-  markTokenUsed: vi.fn(),
+  consumeDownloadToken: vi.fn(() => true),
 }));
 
 vi.mock('../src/main/file-server/server', () => ({

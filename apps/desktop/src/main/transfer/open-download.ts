@@ -14,7 +14,7 @@ import { buildFileEtag, validateRangeAgainstSize } from '@remotebridge/shared';
 import db from '../db/client';
 import { validatePath, validatePathTOCTOU } from '../security/path-guard';
 import { logAccess } from '../security/audit-logger';
-import { validateDownloadToken, markTokenUsed } from '../file-server/token-manager';
+import { validateDownloadToken, consumeDownloadToken } from '../file-server/token-manager';
 import { getContentTypeForExt } from '../file-server/server';
 
 export type OpenDownloadAction = 'TUNNEL_FETCH' | 'P2P_FETCH';
@@ -62,7 +62,10 @@ export async function openAuthorizedDownload(
     return { ok: false, code: 'PATH_FORBIDDEN', message: '路径不在白名单中' };
   }
 
-  markTokenUsed(params.token);
+  // 原子单次消费：并发两请求（例如隧道与 P2P 同时打开同一令牌）只有一个能通过
+  if (!consumeDownloadToken(params.token, clientId)) {
+    return { ok: false, code: 'TOKEN_USED', message: '令牌已被使用' };
+  }
 
   let handle: FileHandle;
   try {
@@ -115,7 +118,8 @@ export async function openAuthorizedDownload(
   const fileName = path.basename(filePath);
   const etag = buildFileEtag(stat.size, stat.mtimeMs);
 
-  await logAccess({ clientId, action: params.action, path: filePath, status: 'OK' });
+  // 访问日志是 fire-and-forget：Relay 审计上报最长 5s 超时，不能阻塞下载/隧道启动
+  void logAccess({ clientId, action: params.action, path: filePath, status: 'OK' }).catch(() => {});
 
   return {
     ok: true,
