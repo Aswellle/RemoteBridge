@@ -94,6 +94,8 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **UX 审查后续修复**：连接不可用面板与连接概览页在主机离线等状态下的「重试连接」在 WS 仍在线时不再把状态卡在 connecting；Relay `ERROR` 仅在目录请求在途时记为目录错误，主机重新上线后自动重试失败目录并清除错误条，错误条下方保留已有目录列表；独立预览页按只读权限隐藏下载/导出/新标签页下载入口；桌面 preload 事件通道改为多订阅者并存，修复 AboutSettings 订阅顶掉 App 监听的问题；连接状态文案统一使用 shared 词汇，`auth_recovering` 提供重试/设置/断开入口，断开确认文案说明会话保留，Host 侧错误状态在托盘显示为连接异常，RelayClient 仅在真正调度自动重连时推送 reconnecting；桌面连接生命周期消除旧客户端/旧 socket 迟到回调覆盖新状态，主动建连清除断开标记并取消排队中的身份恢复；目录权限以 Host 按 realpath 计算的有效权限为准，Web 侧权限推算统一实现并在缺少权限与根白名单时 fail-closed，目录徽章与 Host 下载授权同源，`HOST_DIRS_UPDATED` 在子目录视图静默刷新根白名单；只读目录大文件分段预览保留内容不完整提示并隐藏无回调的下载按钮；FileList 在翻页/筛选/排序后重置 Shift 选区锚点；「重新输入连接码 / 返回连接页」先结束会话再跳转，消除路由死循环；托盘在线客户端按 clientId 去重，Host 重连时 Relay 补发带 `resync` 标记的在线快照且不重复弹通知；设置页校验与主进程共用回环主机判定与系统目录黑名单，修复 POSIX 黑名单死代码，本机模式将 localhost/::1 规范化为 127.0.0.1。
+
 - **Web 无障碍名称包含可见文本与语义地标**：全局传输入口（侧栏与移动端顶部胶囊）
   此前 `aria-label` 为「打开传输中心」而可见文字为「传输中心 空闲」，触发 axe
   `label-content-name-mismatch`（语音控制用户按可见文字找不到按钮），现改为在 DOM 内可见文字前加
