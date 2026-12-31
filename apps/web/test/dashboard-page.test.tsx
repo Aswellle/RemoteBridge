@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => {
   const setConnectionStatus = vi.fn();
   const state = {
     connectionStatus: 'disconnected' as 'disconnected' | 'connecting' | 'connected' | 'error',
-    hostInfo: null as { name?: string; os?: string } | null,
+    hostInfo: null as { name?: string; os?: string; online?: boolean } | null,
     messages: [] as Array<{
       id: string;
       type: string;
@@ -137,7 +137,7 @@ describe('DashboardPage 未连接状态', () => {
     mocks.state.connectionStatus = 'connecting';
     mocks.state.sessionId = 'session-1';
     const container = await renderPage();
-    expect(container.textContent).toContain('正在连接远程主机…');
+    expect(container.textContent).toContain('正在连接中继服务器…');
     expect(findButton(container, '重试连接')).toBeUndefined();
     const link = Array.from(container.querySelectorAll('a')).find((a) => a.textContent?.includes('返回连接页'));
     expect(link?.getAttribute('href')).toBe('/');
@@ -147,7 +147,7 @@ describe('DashboardPage 未连接状态', () => {
     mocks.state.connectionStatus = 'disconnected';
     mocks.state.sessionId = 'session-1';
     const container = await renderPage();
-    expect(container.textContent).toContain('连接已断开，正在重连…');
+    expect(container.textContent).toContain('连接暂时中断，正在自动重连…');
 
     const retry = findButton(container, '重试连接');
     expect(retry).toBeTruthy();
@@ -165,7 +165,7 @@ describe('DashboardPage 未连接状态', () => {
     mocks.state.connectionStatus = 'error';
     mocks.state.sessionId = 'session-1';
     const container = await renderPage();
-    expect(container.textContent).toContain('连接出错');
+    expect(container.textContent).toContain('暂时无法连接到中继服务器');
     expect(container.textContent).toContain('中继服务器');
     expect(findButton(container, '重试连接')).toBeTruthy();
 
@@ -173,6 +173,16 @@ describe('DashboardPage 未连接状态', () => {
       findButton(container, '重试连接')!.click();
     });
     expect(mocks.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('主机离线（WS 在线但 hostInfo.online=false）时展示离线说明且不提供重试', async () => {
+    mocks.state.connectionStatus = 'connected';
+    mocks.state.sessionId = 'session-1';
+    mocks.state.hostInfo = { name: '书房主机', os: 'Windows 11', online: false };
+    const container = await renderPage();
+    expect(container.textContent).toContain('远程主机暂时离线');
+    expect(findButton(container, '重试连接')).toBeUndefined();
+    expect(container.textContent).toContain('返回连接页');
   });
 
   it('已连接时渲染概览统计与快速操作', async () => {

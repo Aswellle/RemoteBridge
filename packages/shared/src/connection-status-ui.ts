@@ -69,6 +69,7 @@ export function describeHostRelayState(
         tone: 'danger',
       };
     case 'idle':
+    case 'disconnected':
     default:
       return {
         label: '未连接',

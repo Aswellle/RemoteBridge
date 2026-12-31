@@ -175,7 +175,7 @@ describe('Desktop 主机状态页', () => {
     const container = await renderApp();
     const primary = availabilitySection(container);
 
-    expect(container.querySelector('#host-availability-heading')?.textContent).toBe('尚未连接到 Relay');
+    expect(container.querySelector('#host-availability-heading')?.textContent).toBe('尚未连接到中继服务器');
     expect(primary.textContent).toContain('点击「连接到 Relay 服务器」完成注册');
     expect(primary.textContent).toMatch(/在线客户端\s*0\s*个/);
     expect(findButton(primary, '连接到 Relay 服务器')).toBeTruthy();
@@ -270,7 +270,7 @@ describe('Desktop 主机状态页', () => {
       '无法连接到 Relay',
     );
     expect(availabilitySection(container).textContent).toContain(
-      'Relay 可达，但主机未完成注册',
+      '主机与 Relay 之间的连接出现异常',
     );
     expect(findButton(container, '打开设置')).toBeTruthy();
 
@@ -292,14 +292,14 @@ describe('Desktop 主机状态页', () => {
     });
     const container = await renderApp();
     expect(availabilitySection(container).textContent).toContain(
-      '当前无法访问 Relay 服务器',
+      '当前无法访问配置的 Relay 服务器',
     );
 
     await emitConnection('error');
     expect(container.querySelector('#host-availability-heading')?.textContent).toBe(
-      '无法连接到 Relay',
+      '中继服务器不可达',
     );
-    expect(availabilitySection(container).textContent).toContain('Relay 服务器不可达');
+    expect(availabilitySection(container).textContent).toContain('无法访问中继服务器');
     expect(findButton(container, '重试连接')).toBeTruthy();
     expect(findButton(container, '打开设置')).toBeTruthy();
 
@@ -317,14 +317,16 @@ describe('Desktop 主机状态页', () => {
     const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
     expect(dialog).toBeTruthy();
     expect(dialog.textContent).toContain('断开与 Relay 的连接');
+    expect(dialog.textContent).toContain('会话与配对关系仍会保留');
     expect(electronAPI.disconnectRelay).not.toHaveBeenCalled();
     await act(async () => {
       findButton(dialog, '断开连接').click();
     });
     await settle();
     expect(electronAPI.disconnectRelay).toHaveBeenCalledTimes(1);
+    // Relay 仍不可达时未连接态区分说明，但主按钮回到「连接到 Relay 服务器」
     expect(container.querySelector('#host-availability-heading')?.textContent).toBe(
-      '尚未连接到 Relay',
+      '中继服务器当前不可达',
     );
     expect(findButton(container, '连接到 Relay 服务器')).toBeTruthy();
     expect(container.textContent).not.toContain('生成连接码');
@@ -483,5 +485,25 @@ describe('Desktop 主机状态页', () => {
 
     expect(container.querySelector('#first-launch-title')).toBeNull();
     expect(electronAPI.markFirstLaunchDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('身份恢复中提供重试、打开设置与断开入口', async () => {
+    electronAPI.getRelayStatus.mockResolvedValue({ connected: true });
+    const container = await renderApp();
+    await emitConnection('auth_recovering');
+
+    expect(container.querySelector('#host-availability-heading')?.textContent).toBe(
+      '连接凭证需要更新，正在恢复…',
+    );
+    expect(findButton(container, '重试连接')).toBeTruthy();
+    expect(findButton(container, '打开设置')).toBeTruthy();
+    expect(findButton(container, '断开连接')).toBeTruthy();
+
+    electronAPI.registerHost.mockClear();
+    await act(async () => {
+      findButton(container, '重试连接').click();
+    });
+    await settle(2);
+    expect(electronAPI.registerHost).toHaveBeenCalledTimes(1);
   });
 });

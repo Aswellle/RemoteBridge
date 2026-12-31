@@ -1,27 +1,15 @@
 import { Tray, Menu, nativeImage, app } from 'electron';
 import path from 'path';
 import { getMainWindow, setAppQuitting } from './window';
-import type { HostRelayConnectionState } from '@remotebridge/shared';
+import { describeHostRelayState, type HostRelayConnectionState } from '@remotebridge/shared';
 
 let tray: Tray | null = null;
 let currentState: HostRelayConnectionState = 'connecting';
 let onlineClients = 0;
 
+// 托盘状态文案与桌面/Web 端共用同一套连接状态词汇
 function statusLineFor(state: HostRelayConnectionState): string {
-  switch (state) {
-    case 'connected':
-      return '已连接到中继服务器';
-    case 'connecting':
-      return '正在连接中继服务器…';
-    case 'reconnecting':
-      return '连接中断，正在自动重连…';
-    case 'auth_recovering':
-      return '正在恢复主机身份凭证…';
-    case 'error':
-      return '中继连接异常';
-    default:
-      return '未连接中继服务器';
-  }
+  return describeHostRelayState(state).label;
 }
 
 function showMainWindow(): void {
@@ -101,9 +89,7 @@ export function initTray(): Tray {
 }
 
 // ===== 更新托盘连接状态（重建上下文菜单的可用项与状态摘要） =====
-export function updateTrayStatus(
-  status: 'connected' | 'disconnected' | 'connecting' | 'reconnecting' | 'auth_recovering' | 'error',
-): void {
+export function updateTrayStatus(status: HostRelayConnectionState): void {
   currentState = status;
   if (status !== 'connected') onlineClients = 0;
   refreshTray();

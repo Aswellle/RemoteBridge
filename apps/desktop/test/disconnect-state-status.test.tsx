@@ -110,6 +110,7 @@ describe('Host 主动断开连接状态', () => {
 
     const text = host!.textContent || '';
     expect(text).not.toContain('正在自动重连');
-    expect(text).toContain('尚未连接到 Relay');
+    expect(text).toContain('未连接');
+    expect(findBtn('连接到 Relay 服务器')).toBeTruthy();
   });
 });

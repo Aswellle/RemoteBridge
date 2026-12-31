@@ -66,19 +66,21 @@ function connectRelay(
       getMainWindow()?.webContents.send('event:connection-status', { status: 'connected' });
       updateTrayStatus('connected');
     },
-    onDisconnect: () => {
+    onDisconnect: (info) => {
+      // 4001 身份失败交给 onAuthFailure 推送 auth_recovering，这里不先闪一下未连接/重连中
+      if (info.authFailure) return;
       // 非用户主动断开的 socket 关闭会自动重连：先告知渲染端「重连中」，避免闪现成「未连接」引导重新注册。
       // 主动断开的标志保持到下次发起连接再清除：client.disconnect() 之后底层 socket 的 close
       // 事件可能晚于 IPC 返回才触发，提前清零会把迟到的关闭回调误报成 reconnecting。
+      // 只有确实调度了自动重连（willReconnect）才显示重连中；1000 正常关闭等无重连场景回到未连接。
       const manual = manualDisconnectInProgress;
-      getMainWindow()?.webContents.send('event:connection-status', {
-        status: manual ? 'disconnected' : 'reconnecting',
-      });
-      updateTrayStatus(manual ? 'disconnected' : 'reconnecting');
+      const status = manual ? 'disconnected' : info.willReconnect ? 'reconnecting' : 'disconnected';
+      getMainWindow()?.webContents.send('event:connection-status', { status });
+      updateTrayStatus(status);
     },
     onError: (error) => {
       getMainWindow()?.webContents.send('event:connection-status', { status: 'error', error: error.message });
-      updateTrayStatus('disconnected');
+      updateTrayStatus('error');
     },
     onAuthFailure: () => {
       scheduleAuthRecovery(getMainWindow, getRelayApi, getRelayUrl);
@@ -130,6 +132,9 @@ export async function ensureHostRegisteredAndConnected(
   getRelayUrl: () => string,
 ): Promise<{ success: boolean; data?: { hostId: string }; error?: string }> {
   try {
+    // 主动发起连接：取消排队中的身份恢复，避免 10s 后旧恢复流程重复发起连接
+    cancelAuthRecovery();
+    manualDisconnectInProgress = false;
     const relayApi = getRelayApi();
     let hostId = config.getHostId();
     let hostToken = config.getHostToken();
@@ -168,7 +173,6 @@ export async function ensureHostRegisteredAndConnected(
     }
 
     // 3. 连接 Relay
-    manualDisconnectInProgress = false;
     getMainWindow()?.webContents.send('event:connection-status', { status: 'connecting' });
     updateTrayStatus('connecting');
     await connectRelay(getMainWindow, getRelayApi, getRelayUrl, hostId, hostToken);

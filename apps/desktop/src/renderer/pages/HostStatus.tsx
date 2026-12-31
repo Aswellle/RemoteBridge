@@ -113,46 +113,18 @@ export default function HostStatusPage({
   const baseAvailability = describeHostRelayState(connectionStatus, {
     relayReachable: relayInfo.reachable,
   });
-  const availability = (() => {
-    switch (connectionStatus) {
-      case 'connected':
-        return { dot: 'bg-success', title: baseAvailability.title, detail: baseAvailability.detail };
-      case 'connecting':
-        return {
-          dot: 'bg-warning animate-pulse',
-          title: '正在连接 Relay…',
-          detail: baseAvailability.detail,
-        };
-      case 'reconnecting':
-        return {
-          dot: 'bg-warning animate-pulse',
-          title: '连接中断，正在自动重连…',
-          detail: baseAvailability.detail,
-        };
-      case 'auth_recovering':
-        return {
-          dot: 'bg-warning animate-pulse',
-          title: '正在重新验证主机身份…',
-          detail: baseAvailability.detail,
-        };
-      case 'error':
-        return {
-          dot: 'bg-destructive',
-          title: '无法连接到 Relay',
-          detail: relayInfo.reachable === false
-            ? 'Relay 服务器不可达。请确认服务器已启动，或在设置中检查服务器地址后重试。'
-            : 'Relay 可达，但主机未完成注册。请重试连接，或在设置中检查连接配置。',
-        };
-      default:
-        return {
-          dot: 'bg-muted-foreground/40',
-          title: '尚未连接到 Relay',
-          detail: relayInfo.reachable === false
-            ? '当前无法访问 Relay 服务器。请先启动服务器，或在设置中检查服务器地址。'
-            : '点击「连接到 Relay 服务器」完成注册；连接成功后即可生成一次性连接码。',
-        };
-    }
-  })();
+  const availability = {
+    dot:
+      connectionStatus === 'connected'
+        ? 'bg-success'
+        : connectionStatus === 'error'
+          ? 'bg-destructive'
+          : connectionStatus === 'idle' || connectionStatus === 'disconnected'
+            ? 'bg-muted-foreground/40'
+            : 'bg-warning animate-pulse',
+    title: baseAvailability.title,
+    detail: baseAvailability.detail,
+  };
 
   const secureWs = isSecureRelayUrl(relay.relayUrl);
   const canGenerateOrUsePin = connectionStatus === 'connected';
@@ -220,17 +192,17 @@ export default function HostStatusPage({
                     连接中…
                   </Button>
                 )}
-                {(connectionStatus === 'error' || connectionStatus === 'reconnecting') && (
+                {(connectionStatus === 'error' || connectionStatus === 'reconnecting' || connectionStatus === 'auth_recovering') && (
                   <Button variant="primary" size="lg" onClick={onRegister}>
                     重试连接
                   </Button>
                 )}
-                {(connectionStatus === 'idle' || connectionStatus === 'error' || connectionStatus === 'reconnecting') && (
+                {(connectionStatus === 'idle' || connectionStatus === 'error' || connectionStatus === 'reconnecting' || connectionStatus === 'auth_recovering') && (
                   <Button variant="outline" size="lg" onClick={onOpenSettings}>
                     打开设置
                   </Button>
                 )}
-                {(connectionStatus === 'connected' || connectionStatus === 'connecting' || connectionStatus === 'reconnecting') && (
+                {(connectionStatus === 'connected' || connectionStatus === 'connecting' || connectionStatus === 'reconnecting' || connectionStatus === 'auth_recovering') && (
                   <Button variant="danger" size="lg" onClick={() => setConfirmingDisconnect(true)}>
                     <Unlink className="w-4 h-4" aria-hidden="true" />
                     断开连接
@@ -552,7 +524,7 @@ export default function HostStatusPage({
       {confirmingDisconnect && (
         <ConfirmDialog
           title="断开与 Relay 的连接？"
-          description={`断开后正在远程访问的 ${onlineClientCount} 个在线客户端将被断开，进行中的非断点续传任务会中断。Host 进程继续在后台运行，稍后可重新连接。`}
+          description={`断开后远程客户端会收到主机离线提示，会话与配对关系仍会保留，重新连接后可继续使用（无需重新输入连接码）；进行中的非断点续传任务会中断。Host 进程继续在后台运行，稍后可重新连接。`}
           confirmLabel="断开连接"
           tone="danger"
           onConfirm={() => {

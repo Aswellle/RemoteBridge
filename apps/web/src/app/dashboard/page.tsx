@@ -8,7 +8,7 @@ import { Wifi, WifiOff, Loader2, Monitor, MessageSquare, Download, FolderOpen, S
 import { useAppStore } from '@/store/app-store';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { useHydrated } from '@/hooks/useHydrated';
-import { formatRelativeTime, MESSAGE_STATUS_HINTS, MESSAGE_STATUS_LABELS } from '@remotebridge/shared';
+import { deriveWebConnectionView, formatRelativeTime, MESSAGE_STATUS_HINTS, MESSAGE_STATUS_LABELS } from '@remotebridge/shared';
 
 const statCardVariants = {
   hidden: { opacity: 0, y: 20, scale: 0.95 },
@@ -78,47 +78,42 @@ export default function DashboardPage() {
     connect();
   };
 
-  // 未连接时展示明确的状态与恢复入口（此前无论连接中、断线还是出错都渲染无限骨架屏，
-  // 用户只能盯着加载占位，既不知道发生了什么也没有可操作的出口）
-  if (connectionStatus !== 'connected') {
+  // 未连接/重连/出错/主机离线时展示明确的状态与恢复入口（此前无论连接中、断线还是出错都渲染无限骨架屏，
+  // 用户只能盯着加载占位，既不知道发生了什么也没有可操作的出口）。
+  // 状态文案统一由 shared deriveWebConnectionView 提供，与侧栏/文件页等保持一致。
+  const view = deriveWebConnectionView({
+    connectionStatus,
+    sessionId: hydrated ? sessionId : null,
+    hostOnline: hydrated ? (hostInfo?.online ?? null) : null,
+  });
+
+  if (view.key !== 'connected') {
     const hasSession = hydrated && Boolean(sessionId);
-    const reconnecting = connectionStatus === 'connecting' || connectionStatus === 'disconnected';
-    const isError = connectionStatus === 'error';
-    const title = !hasSession
-      ? '未连接到远程主机'
-      : isError
-        ? '连接出错'
-        : reconnecting
-          ? connectionStatus === 'disconnected' ? '连接已断开，正在重连…' : '正在连接远程主机…'
-          : '未连接到远程主机';
-    const description = !hasSession
-      ? '请先在连接页输入桌面端生成的 8 位连接码，连接成功后可在这里查看概览。'
-      : isError
-        ? '暂时无法连接到中继服务器。请检查网络连接，或确认中继服务地址后重试。'
-        : '正在建立与控制端的连接，恢复后本页会自动更新。';
-    const tone = isError
-      ? 'bg-destructive/10 text-danger-text'
-      : reconnecting
-        ? 'bg-warning/10 text-warning'
-        : 'bg-secondary text-muted-foreground';
+    const showSpinner = hasSession && (view.key === 'connecting' || view.key === 'reconnecting');
+    const toneClass =
+      view.tone === 'danger'
+        ? 'bg-destructive/10 text-danger-text'
+        : view.tone === 'warning' || view.tone === 'connecting'
+          ? 'bg-warning/10 text-warning'
+          : 'bg-secondary text-muted-foreground';
 
     return (
       <div className="px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         <h1 className="text-2xl font-semibold mb-6">连接概览</h1>
         <div className="bg-card rounded-xl border border-border/50 p-6 sm:p-8 max-w-xl">
           <div className="flex items-start gap-4">
-            <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${tone}`}>
-              {reconnecting && hasSession ? (
+            <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${toneClass}`}>
+              {showSpinner ? (
                 <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
               ) : (
                 <WifiOff className="w-5 h-5" aria-hidden="true" />
               )}
             </div>
             <div className="min-w-0 flex-1">
-              <h2 className="text-lg font-semibold text-foreground">{title}</h2>
-              <p className="text-sm text-muted-foreground mt-1.5">{description}</p>
+              <h2 className="text-lg font-semibold text-foreground">{view.title}</h2>
+              <p className="text-sm text-muted-foreground mt-1.5">{view.description}</p>
               <div className="mt-5 flex flex-wrap items-center gap-3">
-                {hasSession && (isError || connectionStatus === 'disconnected') && (
+                {hasSession && view.canRetry && (
                   <button
                     type="button"
                     onClick={handleRetry}

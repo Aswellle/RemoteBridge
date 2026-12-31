@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { ElectronAPI, SettingsData, UpdateStatus } from '../preload/index';
+import { describeHostRelayState } from '@remotebridge/shared';
 import { applyTheme } from './theme';
 import SecurityLogs from './pages/SecurityLogs';
 import MessagesPage from './pages/Messages';
@@ -275,8 +276,6 @@ export default function App() {
   const [lastPongAt, setLastPongAt] = useState<number | null>(null);
   const [relayUrl, setRelayUrl] = useState('');
   const [connectionError, setConnectionError] = useState<string | null>(null);
-  // 用户主动点「断开连接」时为 true：此时收到 disconnected 是预期结果，回到 idle 而非自动重连
-  const userDisconnectRef = useRef(false);
   const connectionStatusRef = useRef<HostConnectionStatus>('idle');
   connectionStatusRef.current = connectionStatus;
   const mainContentRef = useRef<HTMLElement>(null);
@@ -405,16 +404,14 @@ export default function App() {
       else if (raw === 'connecting') next = 'connecting';
       else if (raw === 'reconnecting' || raw === 'auth_recovering') next = raw;
       else if (raw === 'error') next = 'error';
-      // 主进程只在用户主动断开时推送 disconnected（非主动掉线推 reconnecting），
-      // 直接归一为 idle，避免多次断开通知间隔内 ref 被提前复位而误判成自动重连。
-      else next = raw === 'disconnected' || userDisconnectRef.current ? 'idle' : 'reconnecting';
+      // 主进程按真实关闭原因推送：主动断开/无自动重连场景推 disconnected，
+      // 确实调度了自动重连才推 reconnecting；disconnected 直接归一为 idle。
+      else next = raw === 'disconnected' ? 'idle' : 'reconnecting';
 
-      userDisconnectRef.current = false;
       setConnectionStatus(next);
       setConnectionError(next === 'error' && typeof data?.error === 'string' ? data.error : null);
 
       if (next === 'connected') {
-        userDisconnectRef.current = false;
         // 连接（或重连）成功后立即刷新客户端列表，不等下一次 10s 轮询
         refreshClients();
         setPinExpired(false);
@@ -510,7 +507,6 @@ export default function App() {
 
   // 注册 Host
   const handleRegister = async () => {
-    userDisconnectRef.current = false;
     setConnectionStatus('connecting');
     setConnectionError(null);
     try {
@@ -545,13 +541,11 @@ export default function App() {
 
   // 断开连接（真正断开 Relay WS，而不只是重置 UI）
   const handleDisconnect = async () => {
-    userDisconnectRef.current = true;
     try {
       await window.electronAPI.disconnectRelay?.();
     } catch (err) {
       console.error('断开连接失败:', err);
     }
-    userDisconnectRef.current = false;
     setConnectionStatus('idle');
     setGeneratedPin('');
     setPinError('');
@@ -688,6 +682,7 @@ export default function App() {
     activeMessageClientRef.current = clientId;
   }, []);
   const webVersion: string | undefined = onlineClients.find((c: any) => c.version)?.version;
+  const relayStatusView = describeHostRelayState(connectionStatus);
   return (
     <div className="flex flex-col h-screen bg-background text-foreground">
       {/* 键盘用户首选跳转链接：侧栏有 6 个导航按钮，跳过它直接到主内容 */}
@@ -698,11 +693,11 @@ export default function App() {
         跳到主要内容
       </a>
       <div className="sr-only" aria-live="polite" aria-atomic="true" role="status">
-        {connectionStatus === 'connected' && '已连接到 Relay 服务器'}
-        {connectionStatus === 'connecting' && '正在连接 Relay'}
-        {connectionStatus === 'reconnecting' && '连接中断，正在自动重连'}
-        {connectionStatus === 'auth_recovering' && '正在恢复主机身份凭证'}
-        {connectionStatus === 'error' && `连接失败${connectionError ? `：${connectionError}` : ''}`}
+        {connectionStatus === 'idle' || connectionStatus === 'disconnected'
+          ? ''
+          : connectionStatus === 'error'
+            ? `${relayStatusView.label}${connectionError ? `：${connectionError}` : ''}`
+            : relayStatusView.label}
       </div>
       <UpdateBanner
         status={updateStatus}
@@ -803,11 +798,7 @@ export default function App() {
                 connectionStatus === 'connected' ? 'text-foreground'
                   : connectionStatus === 'error' ? 'text-danger-text' : 'text-warning'
               }`}>
-                {connectionStatus === 'connected' ? '已连接'
-                  : connectionStatus === 'connecting' ? '连接中'
-                    : connectionStatus === 'reconnecting' ? '重连中'
-                      : connectionStatus === 'auth_recovering' ? '恢复中'
-                        : connectionStatus === 'error' ? '异常' : '未连接'}
+                {relayStatusView.label}
               </span>
             </div>
             <div className="mt-1.5 flex items-center gap-2 text-xs">

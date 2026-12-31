@@ -61,7 +61,11 @@ describe('Desktop 系统托盘生命周期与动态菜单', () => {
     updateTrayStatus('reconnecting');
     const reconnectMenu = electronMock.Menu.buildFromTemplate.mock.lastCall?.[0] as Array<{ label?: string; enabled?: boolean }>;
     expect(reconnectMenu.find((i) => i.label === '生成连接码')?.enabled).toBe(false);
-    expect(reconnectMenu[0].label).toContain('正在自动重连');
+    expect(reconnectMenu[0].label).toContain('重连中');
+
+    updateTrayStatus('error');
+    const errorMenu = electronMock.Menu.buildFromTemplate.mock.lastCall?.[0] as Array<{ label?: string }>;
+    expect(errorMenu[0].label).toContain('连接异常');
   });
 
   it('托盘「退出」显式设置 isQuitting(true)，不被最小化到托盘拦截', () => {
