@@ -94,6 +94,75 @@ This file starts tracking changes from the 2026-06 comprehensive code review
 
 ### Fixed
 
+- **全仓库审计后续修复（安全 / 可靠性 / 传输 / 依赖）**：详见 `docs/audit/`。
+  - 中继：`/messages/:sessionId` GET/POST/已读将 Client 令牌绑定到会话三方
+    （clientId/hostId/sessionId）并校验会话仍有效；`/messages/client/history`、
+    `/security-logs`、`/hosts/:hostId/status` 拒绝已吊销会话的旧 access token；
+    `/api/v1/metrics/transfers` 仅返回当前 Host 的活跃传输；Host 发起的
+    `MSG_TEXT` 与 `RESP_UPLOAD_ACK` 落库前校验会话归属；下载/预览响应转发给
+    Client 前剥离 Host 本机令牌 URL；预览响应强制 `CSP: sandbox`、
+    `Referrer-Policy: no-referrer` 并对 HTML/SVG/JS/CSS/XML 强制附件下载，
+    Host 返回的头/区间元数据做注入与合法性校验；二进制隧道帧处理补齐异常捕获；
+    修复空文件隧道完成校验、同 clientId 跨 Host 房间状态清理、按 sessionId
+    精确吊销连接、PIN 消费 CAS（防并发 generate-pin 覆盖）。
+  - 桌面端：safeStorage 解密失败抛错而非返回空串覆盖已有身份；`RelayClient`
+    支持追加消息监听器，修复启用 RTC 时 `SESSION_REVOKED` 覆盖上传中止处理器；
+    上传并发配额计入异步初始化中的占位；下载令牌改为原子消费并绑定 clientId；
+    访问日志上报不再阻塞隧道启动；Windows 系统目录判定使用 `realpathSync.native`
+    并归一大小写/8.3 短名；写入流等待 write 回调后再推进 durable offset；
+    定期清理过期传输 Journal；打包态忽略启动目录的 `dev-app-update.yml`；
+    导航/本地 Relay 退出竞态与 IPC 持久化白名单加固。
+  - Web / shared：下载续传身份比较改为严格全量校验（大小 + ETag/Last-Modified），
+    响应总大小不得覆盖授权大小；OPFS 回退 Blob 前检查内存上限；WebSocket 忽略旧
+    socket 迟到事件并丢弃过期换票结果；上传重连使用新 ACK 跟踪器与尝试令牌，
+    旧循环不再覆盖新状态，P2P 上传取消会中止发送；P2P 首帧校验 rangeStart/ETag/
+    总大小与 EOF 后多余帧，完成等待超时从收尾阶段开始计时；消息按 id 去重；
+    shared `TransferReceiverV2` 拒绝非法 EOF 时不再推进状态。
+  - 依赖：升级 `ws` 至 8.23.4、`semver` 至 7.8.6（含 pnpm overrides），
+    `pnpm audit --prod --audit-level=high` 恢复通过。
+- **全仓库审计路线图后续修复（P2P / 代理 / 限流 / 工程化）**：详见 `docs/audit/`。
+  - 中继：`/proxy/resource` 改为在 Host 响应成功后再原子消费资源授权，Host
+    拒绝/失败不消耗单次下载授权；不可满足的 Range 在流式代理首帧前返回 416；
+    RTC 信令按 `RTC_KILL_SWITCH`/`RTC_ROLLOUT_PERCENT` 做服务端权威灰度，并限制
+    candidate 状态会话数上限；`/hosts/:hostId/clients` 过滤过期会话、按在线会话
+    优先去重并把在线状态/版本限定到当前 Host；REST 写接口（消息发送/已读、安全
+    日志上报、登出）增加按令牌哈希隔离的限流；`trustProxy` 仅信任回环/私网代理；
+    `host-owner` 释放改为 compare-and-delete；`secrets.ts` 改用 pino logger；
+    `global-setup` 复用已有 relay 前校验其启动时间不早于源码最后修改，并修复
+    `host-reconnect-resync` 监听时序 flaky。
+  - 桌面端：ICE-config 获取失败时 P2P 默认关闭（fail-closed）；`tls:verify-relay`
+    仅允许验证当前已保存的 Relay 主机/端口；P2P 上传校验 `transferId === uploadId`
+    与所有权（拒绝跨会话抢占/停止/注入帧），初始化失败释放传输注册表绑定；
+    Host 上传分块队列增加条数/字节上限；macOS 关闭窗口保留后台服务（退出时才停止
+    token 轮换/本地 Relay/文件服务）；上传分块队列上限不再误伤单帧大 chunk。
+  - Web / shared：Host 主动发起的 P2P offer 直接拒绝，Host 身份校验要求已知
+    hostId 与 challenge；PDF 预览探测失败/非 2xx 时 fail-closed 并提供下载入口，
+    CSP `frame-src` 放行构建时 API 源；shared `TransferSenderV2.hasPendingBytes`
+    修正零字节语义，v1 文件/上传帧解码拒绝未知 flag 与尾随字节。
+  - 工程化：`.env.example`/`docker-compose.yml` 清理死配置并列出实际 `RL_*`
+    限流变量；CI 去掉重复的 desktop 构建；`turbo build` 声明 `NEXT_PUBLIC_*`
+    输入；macOS 打包增加 zip 目标并注明签名/公证凭据要求。
+- **工程化与测试覆盖后续修复（覆盖率 / Lint / 类型检查 / 状态拆分 / E2E）**：详见 `docs/audit/`。
+  - 覆盖率：shared / desktop / web 的 Vitest 配置显式设置 `coverage.include` 纳入全部
+    `src` 源码（不再只统计被导入文件），并按新口径提升阈值（shared 90/83/93/92、
+    desktop 65/62/58/67、web 56/51/55/58）。
+  - 桌面端门禁：ESLint 扩展到 `src/renderer` 与 `test`（`--max-warnings=0`），修复
+    未使用导入/变量、无效的 eslint-disable 注释与 prefer-const；新增
+    `tsconfig.check.json` 并把 desktop/shared 的 test 纳入 `typecheck` 脚本与 CI。
+  - Web 状态管理：`store/app-store.ts` 拆分为 `store/slices/{message,download,upload}.ts`
+    与 `store/identity.ts`、`store/feedback.ts`，保留全部既有导出兼容；新增
+    `bindUploadSliceStore` 供模块级上传 helper 读写 store 投影。
+  - E2E：`e2e/support.ts` 的 `WireFrame`/`mockRest`/`serverFrame` 从 shared 协议类型派生；
+    新增移动端抽屉 hydration 点击重试与视频元数据加载等待以消除并行负载下的偶发失败；
+    重新生成过期的深色/浅色视觉基线；`pnpm test:e2e` 全量 63 项通过（含视觉基线）。
+  - 桌面端真实打包：`pnpm --filter @remotebridge/desktop package:win` 成功生成 NSIS
+    安装包，`relay-packaging-assert`（含 `--artifacts`）确认默认安装包不包含本地 Relay。
+  - 清理：删除未使用的 `packages/shared/src/ws-types-preview.ts` 注释草稿。
+- **部署与云主机集成验证修复**：
+  - coturn：bridge 网络开启 `TURN_DENY_PRIVATE_PEERS=1` 时，同一台 TURN 上两个 allocation 互为中继（hairpin）会被私网规则拒绝（coturn 日志 `peer IP 172.19.0.2 denied`），导致两端都走 relay 时连接失败。`deploy/coturn/entrypoint.sh` 新增显式 `TURN_ALLOW_OWN_PEER_IP=1`（`deploy/coturn/docker-compose.yml` 与 `deploy/staging/docker-compose.yml` 默认开启，host 网络 compose 不开启），仅放行 coturn 自身非回环 IPv4；staging 实测 `peer-turn-e2e.cjs` relay→relay 通过。
+  - Server 生产镜像：`apps/server/Dockerfile` 新增 `prod-deps` 阶段（`pnpm install --frozen-lockfile --prod --filter @remotebridge/server...`），runner 只拷贝生产依赖树与 `packages/shared/dist`、`apps/server/dist`，不再携带 devDependencies 与源码；实测镜像 1.86GB→1.21GB，better-sqlite3 查询与 `/health`、`/health/ready` 正常。
+  - 云主机集成验证：多实例 Redis `cluster-verify.cjs` 9/9、`cluster-transfer-check.cjs` 5/5、`turn-credential-check.cjs` 通过；`staging-connect-smoke.cjs` 远程模式通过（Web/privacy、HTTPS API、WSS + RTC_SIGNAL、二进制转发、浏览器 UI 连接流程），并补充等待 React hydration 后再填写/提交连接码，避免首屏脚本未挂载时点击退化为原生表单提交；Chrome DevTools MCP 验证 staging Web 登录刷新、文件浏览、预览与下载（中继）正常。
+
 - **UX 审查后续修复**：连接不可用面板与连接概览页在主机离线等状态下的「重试连接」在 WS 仍在线时不再把状态卡在 connecting；Relay `ERROR` 仅在目录请求在途时记为目录错误，主机重新上线后自动重试失败目录并清除错误条，错误条下方保留已有目录列表；独立预览页按只读权限隐藏下载/导出/新标签页下载入口；桌面 preload 事件通道改为多订阅者并存，修复 AboutSettings 订阅顶掉 App 监听的问题；连接状态文案统一使用 shared 词汇，`auth_recovering` 提供重试/设置/断开入口，断开确认文案说明会话保留，Host 侧错误状态在托盘显示为连接异常，RelayClient 仅在真正调度自动重连时推送 reconnecting；桌面连接生命周期消除旧客户端/旧 socket 迟到回调覆盖新状态，主动建连清除断开标记并取消排队中的身份恢复；目录权限以 Host 按 realpath 计算的有效权限为准，Web 侧权限推算统一实现并在缺少权限与根白名单时 fail-closed，目录徽章与 Host 下载授权同源，`HOST_DIRS_UPDATED` 在子目录视图静默刷新根白名单；只读目录大文件分段预览保留内容不完整提示并隐藏无回调的下载按钮；FileList 在翻页/筛选/排序后重置 Shift 选区锚点；「重新输入连接码 / 返回连接页」先结束会话再跳转，消除路由死循环；托盘在线客户端按 clientId 去重，Host 重连时 Relay 补发带 `resync` 标记的在线快照且不重复弹通知；设置页校验与主进程共用回环主机判定与系统目录黑名单，修复 POSIX 黑名单死代码，本机模式将 localhost/::1 规范化为 127.0.0.1。
 
 - **Web 无障碍名称包含可见文本与语义地标**：全局传输入口（侧栏与移动端顶部胶囊）
@@ -2280,7 +2349,8 @@ regressions introduced by the fixes above.
   plus a compile-time mutual-assignability assertion that CI now runs via
   `pnpm --filter @remotebridge/server typecheck` (`tsconfig.check.json` covers src + test).
   The web-side parallel slice stores (`store/slices/`, `store/message-store.ts`,
-  `store/stores.ts`) remain unused transitional P1-09 splits — see `AGENTS.md` web section.
+  `store/stores.ts`) were later removed during the web store consolidation (see
+  `AGENTS.md` web section).
 - **01b-M2 / 01a-M10** — Drizzle schema in `db/schema.ts` and raw DDL in
   `db/client.ts::initDatabase()` are a dual source of truth. Accepted trade-off per CLAUDE.md
   (P3-16 removed drizzle-kit migrations; Drizzle is type-safe queries only, not migration
