@@ -38,15 +38,9 @@ import type { TransferJournal } from '../transfer/journal';
 import type { TransferAckKindWire } from '@remotebridge/shared';
 import { db } from '../db/client';
 import { config, getDefaultUploadPaths } from '../config/store';
-import { updateTrayClientCount } from '../tray';
+import { trayClientJoined, trayClientLeft } from '../tray';
 import { notifyWhenUnfocused } from '../notifications';
 
-// 托盘在线数计数（Join/Left 事件近似累加并钳制到 >=0；连接断开时由 updateTrayStatus 归零）
-let trayOnlineClients = 0;
-function adjustTrayOnlineClients(delta: number): void {
-  trayOnlineClients = Math.max(0, trayOnlineClients + delta);
-  updateTrayClientCount(trayOnlineClients);
-}
 import path from 'path';
 import os from 'node:os';
 import log from '../logger';
@@ -1683,9 +1677,13 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
       log.error('登记客户端失败:', err);
     }
 
+    // 托盘按 clientId 去重计数：重连替换与 Host 重连后的 resync 快照都不会重复累加
+    trayClientJoined(payload.clientId);
+    if (payload.resync) {
+      // Host 重连后的在线客户端快照：只同步本地状态与托盘计数，不重复弹通知
+      return;
+    }
     notifyWhenUnfocused('RemoteBridge', `新客户端已连接: ${payload.clientLabel || payload.clientId}`);
-
-    adjustTrayOnlineClients(1);
     // 通知渲染进程
     getMainWindow()?.webContents.send('event:client-joined', payload);
   });
@@ -1703,7 +1701,7 @@ export function setupMessageHandlers(getMainWindow: () => BrowserWindow | null):
         (transfer) => transfer.clientId === payload.clientId && transfer.resumable,
       );
     }
-    adjustTrayOnlineClients(-1);
+    trayClientLeft(payload.clientId);
     getMainWindow()?.webContents.send('event:client-left', payload);
   });
 

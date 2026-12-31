@@ -37,7 +37,7 @@ vi.mock('../src/main/window', () => ({
   setAppQuitting: windowMock.setAppQuitting,
 }));
 
-import { initTray, updateTrayStatus } from '../src/main/tray';
+import { initTray, updateTrayStatus, trayClientJoined, trayClientLeft } from '../src/main/tray';
 import { notifyWhenUnfocused } from '../src/main/notifications';
 
 beforeEach(() => {
@@ -66,6 +66,31 @@ describe('Desktop 系统托盘生命周期与动态菜单', () => {
     updateTrayStatus('error');
     const errorMenu = electronMock.Menu.buildFromTemplate.mock.lastCall?.[0] as Array<{ label?: string }>;
     expect(errorMenu[0].label).toContain('连接异常');
+  });
+
+  it('托盘在线设备按 clientId 去重，重连清空后由重同步快照重建', () => {
+    initTray();
+    updateTrayStatus('reconnecting');
+    updateTrayStatus('connected');
+    const lastStatusLabel = () =>
+      (electronMock.Menu.buildFromTemplate.mock.lastCall?.[0] as Array<{ label?: string }>)[0].label ?? '';
+
+    trayClientJoined('c1');
+    trayClientJoined('c1'); // 4002 重连替换会再次收到同一 clientId 的 CLIENT_JOINED
+    expect(lastStatusLabel()).toContain('1 个在线设备');
+
+    trayClientJoined('c2');
+    expect(lastStatusLabel()).toContain('2 个在线设备');
+
+    trayClientLeft('c1');
+    expect(lastStatusLabel()).toContain('1 个在线设备');
+
+    // 断线重连：旧计数清空，重连后由 resync 快照重建而非保留过期值
+    updateTrayStatus('reconnecting');
+    updateTrayStatus('connected');
+    expect(lastStatusLabel()).toContain('0 个在线设备');
+    trayClientJoined('c2');
+    expect(lastStatusLabel()).toContain('1 个在线设备');
   });
 
   it('托盘「退出」显式设置 isQuitting(true)，不被最小化到托盘拦截', () => {

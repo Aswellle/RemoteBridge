@@ -351,6 +351,8 @@ export interface ClientJoinedPayload {
   clientId: string;
   clientLabel: string;
   timestamp: number;
+  /** Host 重连时 Relay 补发的在线客户端快照（非新加入事件，Host 不弹通知） */
+  resync?: boolean;
 }
 
 export interface ClientLeftPayload {

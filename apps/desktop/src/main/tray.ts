@@ -5,7 +5,8 @@ import { describeHostRelayState, type HostRelayConnectionState } from '@remotebr
 
 let tray: Tray | null = null;
 let currentState: HostRelayConnectionState = 'connecting';
-let onlineClients = 0;
+// 在线客户端集合：按 clientId 去重，重连替换（4002）与重同步快照不会重复计数
+const onlineClients = new Set<string>();
 
 // 托盘状态文案与桌面/Web 端共用同一套连接状态词汇
 function statusLineFor(state: HostRelayConnectionState): string {
@@ -37,7 +38,7 @@ function buildContextMenu(): Electron.Menu {
   const statusLine = statusLineFor(currentState);
   return Menu.buildFromTemplate([
     {
-      label: canPair ? `状态：${statusLine} · ${onlineClients} 个在线设备` : `状态：${statusLine}`,
+      label: canPair ? `状态：${statusLine} · ${onlineClients.size} 个在线设备` : `状态：${statusLine}`,
       enabled: false,
     },
     { type: 'separator' },
@@ -69,8 +70,8 @@ function buildContextMenu(): Electron.Menu {
 function refreshTray(): void {
   if (!tray || tray.isDestroyed()) return;
   tray.setContextMenu(buildContextMenu());
-  const suffix = currentState === 'connected' && onlineClients > 0
-    ? `${statusLineFor(currentState)}（${onlineClients} 个在线）`
+  const suffix = currentState === 'connected' && onlineClients.size > 0
+    ? `${statusLineFor(currentState)}（${onlineClients.size} 个在线）`
     : statusLineFor(currentState);
   tray.setToolTip(`RemoteBridge Host — ${suffix}`);
 }
@@ -91,14 +92,21 @@ export function initTray(): Tray {
 // ===== 更新托盘连接状态（重建上下文菜单的可用项与状态摘要） =====
 export function updateTrayStatus(status: HostRelayConnectionState): void {
   currentState = status;
-  if (status !== 'connected') onlineClients = 0;
+  // 离开 connected 后清空在线集合；重连成功时由 Relay 的 resync 快照或新的 CLIENT_JOINED 重建
+  if (status !== 'connected') onlineClients.clear();
   refreshTray();
 }
 
-// ===== 更新托盘上的在线会话数（供后台运行时快速查看） =====
-export function updateTrayClientCount(count: number): void {
-  if (!Number.isFinite(count) || count < 0) return;
-  onlineClients = Math.floor(count);
+// ===== 更新托盘上的在线会话集合（按 clientId 去重，供后台运行时快速查看） =====
+export function trayClientJoined(clientId: string): void {
+  if (!clientId) return;
+  const sizeBefore = onlineClients.size;
+  onlineClients.add(clientId);
+  if (onlineClients.size !== sizeBefore && tray && !tray.isDestroyed()) refreshTray();
+}
+
+export function trayClientLeft(clientId: string): void {
+  if (!onlineClients.delete(clientId)) return;
   if (tray && !tray.isDestroyed()) refreshTray();
 }
 

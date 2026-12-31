@@ -260,10 +260,23 @@ export function setupWebSocket(app: FastifyInstance): void {
         const clientMeta = getConnMeta(clientWs);
         if (clientMeta?.hostId === meta.id) {
           rebindClientToHost(clientId, meta.id);
+          const now = Date.now();
           sendWSMessage(clientWs, {
             type: WSMessageType.HOST_ONLINE,
-            payload: { hostId: meta.id, timestamp: Date.now() },
-            timestamp: Date.now(),
+            payload: { hostId: meta.id, timestamp: now },
+            timestamp: now,
+          });
+          // Host 重连/重启后需要重建在线客户端视图（托盘计数等）：向 Host 补发带 resync 标记的
+          // CLIENT_JOINED 快照，Host 端只同步本地状态，不触发「新客户端已连接」通知
+          sendWSMessage(socket, {
+            type: WSMessageType.CLIENT_JOINED,
+            payload: {
+              clientId,
+              clientLabel: clientMeta.clientLabel ?? '',
+              timestamp: now,
+              resync: true,
+            },
+            timestamp: now,
           });
         }
       });
