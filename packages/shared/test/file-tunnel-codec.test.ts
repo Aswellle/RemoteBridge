@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { encodeFileChunkFrame, decodeFileChunkFrame } from '../src/file-tunnel-codec';
+import {
+  encodeFileChunkFrame,
+  decodeFileChunkFrame,
+  encodeUploadChunkFrame,
+  decodeUploadChunkFrame,
+} from '../src/file-tunnel-codec';
 
 describe('encodeFileChunkFrame / decodeFileChunkFrame', () => {
   it('round-trips a first chunk (seq === 0) carrying file metadata', () => {
@@ -164,5 +169,28 @@ describe('decodeFileChunkFrame — length validation (SEC)', () => {
     o += 24;                                  // meta fixed fields (totalSize/rangeStart/rangeEnd)
     buf.writeUInt16BE(1000, o);              // contentTypeLen = 1000 (超出缓冲区)
     expect(() => decodeFileChunkFrame(buf)).toThrow(/截断/);
+  });
+
+  it('rejects unknown flag bits on file tunnel frames', () => {
+    const buf = Buffer.alloc(8);
+    buf.writeUInt8(1, 0);
+    buf.writeUInt8(0b100, 1); // 未知 flag 位
+    buf.writeUInt16BE(0, 2);
+    buf.writeUInt32BE(0, 4);
+    expect(() => decodeFileChunkFrame(buf)).toThrow(/flags/);
+  });
+});
+
+describe('upload chunk frame codec — fail closed', () => {
+  it('rejects unknown flag bits', () => {
+    const frame = encodeUploadChunkFrame({ transferId: 'u-1', seq: 0, eof: true }, Buffer.from('x'));
+    frame.writeUInt8(0b10, 1);
+    expect(() => decodeUploadChunkFrame(frame)).toThrow(/flags/);
+  });
+
+  it('rejects trailing bytes after declared payload', () => {
+    const frame = encodeUploadChunkFrame({ transferId: 'u-1', seq: 0, eof: false }, Buffer.from('abc'));
+    const withTrailing = Buffer.concat([frame, Buffer.from([0])]);
+    expect(() => decodeUploadChunkFrame(withTrailing)).toThrow(/trailing/);
   });
 });

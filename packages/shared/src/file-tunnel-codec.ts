@@ -142,6 +142,9 @@ export function decodeFileChunkFrame(buf: Buffer): DecodedFileChunkFrame {
 
   const flags = buf.readUInt8(offset);
   offset += 1;
+  if ((flags & ~(FLAG_EOF | FLAG_HAS_META)) !== 0) {
+    throw new Error(`文件隧道帧包含未知 flags 位: ${flags}`);
+  }
   const eof = (flags & FLAG_EOF) !== 0;
   const hasMeta = (flags & FLAG_HAS_META) !== 0;
 
@@ -275,6 +278,9 @@ export function decodeUploadChunkFrame(buf: Buffer): DecodedUploadChunkFrame {
 
   const flags = buf.readUInt8(offset);
   offset += 1;
+  if ((flags & ~UPLOAD_FLAG_EOF) !== 0) {
+    throw new Error(`upload chunk frame has unknown flags: ${flags}`);
+  }
   const eof = (flags & UPLOAD_FLAG_EOF) !== 0;
 
   const transferIdLen = buf.readUInt16BE(offset);
@@ -294,6 +300,9 @@ export function decodeUploadChunkFrame(buf: Buffer): DecodedUploadChunkFrame {
 
   if (offset + dataLen > buf.length) {
     throw new Error(`upload chunk frame truncated: expected ${dataLen} bytes, got ${buf.length - offset}`);
+  }
+  if (offset + dataLen !== buf.length) {
+    throw new Error(`upload chunk frame has trailing bytes: ${buf.length - offset - dataLen}`);
   }
   const data = buf.subarray(offset, offset + dataLen);
 

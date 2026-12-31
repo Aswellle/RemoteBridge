@@ -155,7 +155,11 @@ export interface CmdRequestPreviewPayload extends RelayRoutingFields {
 
 export interface RespPreviewReadyPayload extends RelayRoutingFields {
   requestId: string;
-  previewUrl: string;
+  /**
+   * Host 本机文件服务器地址（含单次令牌）。仅 Relay 侧代理使用；
+   * Relay 转发给 Client 前会剥离该字段，浏览器应使用 resourceId 走代理。
+   */
+  previewUrl?: string;
   fileName: string;
   fileSize: number;
   extension: string;
@@ -184,7 +188,11 @@ export interface CmdRequestDownloadPayload extends RelayRoutingFields {
 
 export interface RespDownloadReadyPayload extends RelayRoutingFields {
   requestId: string;
-  downloadUrl: string;
+  /**
+   * Host 本机文件服务器地址（含单次令牌）。仅 Relay 侧代理使用；
+   * Relay 转发给 Client 前会剥离该字段，浏览器应使用 resourceId 走代理。
+   */
+  downloadUrl?: string;
   fileName: string;
   fileSize: number;
   expiresAt: number;
