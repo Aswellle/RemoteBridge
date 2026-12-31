@@ -152,6 +152,8 @@ export class P2pTransferClient {
   private readonly waiters = new Set<ControlWaiter>();
   private readonly downloads = new Map<string, DownloadState>();
   private readonly uploads = new Set<string>();
+  /** 流式上传期间到达的终态错误（在 completion waiter 创建前先缓存） */
+  private readonly uploadErrors = new Map<string, WSMessage>();
 
   constructor(options: P2pTransferClientOptions) {
     this.options = options;
@@ -178,6 +180,13 @@ export class P2pTransferClient {
       } else if (this.uploads.has(key)) {
         const payloadAny = payload as any;
         if (
+          message.type === WSMessageType.RESP_UPLOAD_ERROR ||
+          message.type === WSMessageType.RESP_P2P_TRANSFER_ERROR
+        ) {
+          // 流式阶段先缓存终态错误，避免错误在 completion waiter 建立前丢失
+          this.uploadErrors.set(key, message);
+          handled = true;
+        } else if (
           message.type === WSMessageType.RESP_P2P_TRANSFER_PROGRESS ||
           message.type === WSMessageType.RESP_UPLOAD_PROGRESS
         ) {
@@ -258,6 +267,10 @@ export class P2pTransferClient {
 
     const unsubscribe = transport.onFrame((raw) => {
       if (download.rejected) return;
+      if (download.eof) {
+        this.rejectDownload(download, new P2pTransferError('P2P 下载在 EOF 后收到多余帧', 'download', 'protocol'));
+        return;
+      }
       let frame;
       try {
         frame = decodeP2pFrame(raw);
@@ -281,13 +294,32 @@ export class P2pTransferClient {
           return;
         }
         download.meta = frame.meta;
+        const expectedRangeStart = params.rangeStart ?? 0;
         if (
-          params.expectedEtag !== undefined &&
-          frame.meta.etag !== undefined &&
-          params.expectedEtag !== frame.meta.etag
+          !Number.isInteger(frame.meta.rangeStart) ||
+          !Number.isInteger(frame.meta.rangeEnd) ||
+          !Number.isInteger(frame.meta.totalSize) ||
+          frame.meta.rangeStart! < 0 ||
+          frame.meta.totalSize! < 0
         ) {
+          this.rejectDownload(download, new P2pTransferError('P2P 下载区间元数据非法', 'download', 'protocol'));
+          return;
+        }
+        if ((frame.meta.rangeStart ?? 0) !== expectedRangeStart) {
           this.rejectDownload(download, new P2pTransferError(
-            'P2P 下载文件与授权时不一致（ETag 已变化）',
+            'P2P 下载区间起点与请求不一致',
+            'download',
+            'protocol',
+          ));
+          return;
+        }
+        if (frame.meta.rangeEnd < frame.meta.rangeStart) {
+          this.rejectDownload(download, new P2pTransferError('P2P 下载区间元数据非法', 'download', 'protocol'));
+          return;
+        }
+        if (params.expectedEtag !== undefined && frame.meta.etag !== params.expectedEtag) {
+          this.rejectDownload(download, new P2pTransferError(
+            'P2P 下载文件与授权时不一致（ETag 缺失或已变化）',
             'download',
             'protocol',
           ));
@@ -393,6 +425,9 @@ export class P2pTransferClient {
     upload: UploadStartPayload;
     signal?: AbortSignal;
   }): Promise<void> {
+    if (params.signal?.aborted) {
+      throw new P2pTransferError('上传已取消', 'start', 'aborted');
+    }
     const channel = this.requireChannel();
     const transport = new DataChannelTransport(channel, {
       sessionId: this.options.sessionId,
@@ -423,21 +458,6 @@ export class P2pTransferClient {
         timeoutMs,
         params.signal,
       );
-      const completion = this.waitForControl(
-        (msg) => {
-          const payload = msg.payload as any;
-          if (payload?.uploadId !== transferId && payload?.transferId !== transferId) return false;
-          return msg.type === WSMessageType.RESP_UPLOAD_ACK
-            || msg.type === WSMessageType.RESP_UPLOAD_ERROR
-            || msg.type === WSMessageType.RESP_P2P_TRANSFER_COMPLETE
-            || msg.type === WSMessageType.RESP_P2P_TRANSFER_ERROR;
-        },
-        timeoutMs,
-        params.signal,
-      );
-      // completion waiter 可能先于 accepted 命中终态错误；吞掉它的 rejection，
-      // 由 acceptedOrError 统一抛出
-      completion.catch(() => {});
 
       this.options.sendControl({
         type: WSMessageType.CMD_P2P_TRANSFER_START,
@@ -471,6 +491,12 @@ export class P2pTransferClient {
           this.cancel(transferId, 'user_cancel');
           throw new P2pTransferError('上传已取消', phase, 'aborted');
         }
+        const earlyError = this.uploadErrors.get(transferId);
+        if (earlyError) {
+          this.uploadErrors.delete(transferId);
+          const p = earlyError.payload as any;
+          throw new P2pTransferError(p?.message || 'P2P 上传失败', phase, 'channel');
+        }
         const slice = params.file.slice(offset, Math.min(offset + chunkSize, params.file.size));
         const data = new Uint8Array(await slice.arrayBuffer());
         const eof = offset + data.byteLength >= params.file.size;
@@ -495,6 +521,27 @@ export class P2pTransferClient {
       }
 
       phase = 'finalizing';
+      const earlyError = this.uploadErrors.get(transferId);
+      if (earlyError) {
+        this.uploadErrors.delete(transferId);
+        const p = earlyError.payload as any;
+        throw new P2pTransferError(p?.message || 'P2P 上传失败', phase, 'channel');
+      }
+      // 完成等待者的超时从进入 finalizing 才开始计时，避免大文件流式发送
+      // 超过 controlTimeoutMs 后必然在收尾阶段被误判超时
+      const completion = this.waitForControl(
+        (msg) => {
+          const payload = msg.payload as any;
+          if (payload?.uploadId !== transferId && payload?.transferId !== transferId) return false;
+          return msg.type === WSMessageType.RESP_UPLOAD_ACK
+            || msg.type === WSMessageType.RESP_UPLOAD_ERROR
+            || msg.type === WSMessageType.RESP_P2P_TRANSFER_COMPLETE
+            || msg.type === WSMessageType.RESP_P2P_TRANSFER_ERROR;
+        },
+        timeoutMs,
+        params.signal,
+      );
+      completion.catch(() => {});
       const done = await Promise.race([completion, closed]);
       const payload = done.payload as any;
       if (done.type === WSMessageType.RESP_UPLOAD_ERROR || done.type === WSMessageType.RESP_P2P_TRANSFER_ERROR) {
@@ -513,6 +560,7 @@ export class P2pTransferClient {
       );
     } finally {
       this.uploads.delete(transferId);
+      this.uploadErrors.delete(transferId);
       unsubscribeClose();
       await transport.close('upload finished');
     }

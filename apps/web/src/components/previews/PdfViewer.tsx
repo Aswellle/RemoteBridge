@@ -28,7 +28,8 @@ import { looksLikePdf } from '@remotebridge/shared';
  *   `verified` 传进来；
  * - 回退路径：拿到的是本地 `blob:` URL，读取它不经过 Relay、不计入限流。
  *
- * 确认失败时退化为「下载后查看」，而不是留一个空白页。
+ * 确认失败（包括探测请求失败/非 2xx）时一律退化为「下载后查看」（fail-closed），
+ * 而不是把无法确认的内容交给 iframe 或留一个空白页。
  */
 
 interface PdfViewerProps {
@@ -110,17 +111,17 @@ export default function PdfViewer({ url, fileName, verified, downloadAllowed = t
           signal: controller.signal,
         });
         if (cancelled) return;
-        // 拿不到内容时按「放行」处理：Host 侧已校验过，这里只是纵深防御，
-        // 不能因为探测失败让本来能看的文件变成不可看。
+        // 拿不到内容时按「不可信」处理（fail-closed）：无法确认字节确实是 PDF 时
+        // 不把未知内容交给未设 sandbox 的 iframe 内联渲染，退化为下载入口。
         if (!response.ok && response.status !== 206) {
-          setProbed('ok');
+          setProbed('rejected');
           return;
         }
         const head = await readHead(response, HEADER_BYTES);
         if (cancelled) return;
         setProbed(looksLikePdf(head) ? 'ok' : 'rejected');
       } catch {
-        if (!cancelled) setProbed('ok');
+        if (!cancelled) setProbed('rejected');
       }
     })();
 

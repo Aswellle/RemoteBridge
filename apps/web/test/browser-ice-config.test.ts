@@ -195,6 +195,19 @@ describe('getBrowserIceConfigAsync rollout', () => {
       vi.resetModules();
     }
   });
+
+  it('fails closed (p2pAllowed=false) when the ICE-config request fails', async () => {
+    vi.resetModules();
+    vi.stubGlobal('fetch', vi.fn(async () => response({ success: false }, 503)));
+    try {
+      const mod = await import('../src/lib/peer/ice-config');
+      const result = await mod.getBrowserIceConfigAsync();
+      expect(result.p2pAllowed).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
 });
 
 describe('TURN region failover', () => {

@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import type { RespDownloadReadyPayload, RespDownloadErrorPayload } from '@remotebridge/shared';
 import { useAppStore } from '@/store/app-store';
 import { RELAY_API_URL as RELAY_API_BASE } from './env';
-import { anchorDownload, createDownloadSink, type DownloadSink } from './download/download-sink';
+import { createDownloadSink, type DownloadSink } from './download/download-sink';
 import {
   clearPersistedDownloads,
   persistDownload,
@@ -16,6 +16,7 @@ import {
   getOpfsRoot,
   getStagingUsage,
   isOpfsAvailable,
+  isSameIdentity,
   openStaging,
   pruneStaging,
   type StagingEnv,
@@ -183,6 +184,8 @@ function failDownload(downloadId: string, message: string): void {
   if (state) void state.sink.abort(message).catch(() => {});
   clearResumeState(downloadId);
   settledDownloads.add(downloadId);
+  // 失败后清除持久化恢复记录，避免刷新页面时自动重试已失败的下载
+  removePersistedDownload(downloadId);
   const ctrl = downloadControllers.get(downloadId);
   if (ctrl) {
     ctrl.abort();
@@ -238,25 +241,8 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
     });
   }
 
-  // Host 返回的是它本机文件服务器的地址（127.0.0.1）。浏览器与 Host 不在同一台
-  // 机器时该地址不可达，必须改走 Relay 代理（代理会向 Host 转发并流式传回）。
-  const isHostLocalUrl = /127\.0\.0\.1|localhost/.test(payload.downloadUrl);
-
-  if (!isHostLocalUrl) {
-    // 直连可达的 URL（同机部署等场景）：交给浏览器原生下载，无法在此做完整性校验
-    store.updateDownload(download.id, { downloadUrl: payload.downloadUrl });
-    if (!anchorDownload(payload.downloadUrl, fileName)) {
-      failDownload(download.id, '服务器返回的下载地址不是合法的 http(s) 链接');
-      return;
-    }
-    useAppStore.getState().updateDownload(download.id, {
-      status: 'completed',
-      progress: 100,
-      eta: 0,
-    });
-    return;
-  }
-
+  // Relay 会在转发前剥离 Host 本机 URL（含单次令牌），下载统一走 opaque resourceId 代理；
+  // 浏览器不再直接访问 Host 的 127.0.0.1 地址，也不再接触令牌。
   if (!payload.resourceId || !RESOURCE_ID_PATTERN.test(payload.resourceId)) {
     failDownload(download.id, '服务器响应缺少有效的 resourceId');
     return;
@@ -322,18 +308,33 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
     state.watchdog = undefined;
   }
 
-  // 新的一次授权带回了文件当前身份：文件大小或 ETag 变化时，
-  // 之前收到的片段不能与新文件拼接，必须从头下载
-  const identityChanged =
-    state.sink.bytesWritten > 0 &&
-    ((payload.etag !== undefined && state.etag !== undefined && payload.etag !== state.etag) ||
-      (payload.fileSize > 0 && state.expectedSize > 0 && payload.fileSize !== state.expectedSize));
-  if (identityChanged) {
-    await state.sink.reset();
-  }
-  // 没有可用校验器就无法安全续传：丢弃已有片段，改发完整请求
-  if (state.sink.bytesWritten > 0 && !payload.etag && !payload.lastModified) {
-    await state.sink.reset();
+  // 新的一次授权带回了文件当前身份：用严格身份比较（大小 + 全部校验器，
+  // 包含校验器类型切换/缺失）判断能否拼接；无法证明同一文件就重置从头下载。
+  try {
+    const identityChanged = state.sink.bytesWritten > 0 && !isSameIdentity(
+      {
+        fileName: state.fileName,
+        totalBytes: state.expectedSize,
+        etag: state.etag,
+        lastModified: state.lastModified,
+      },
+      {
+        fileName,
+        totalBytes: payload.fileSize || 0,
+        etag: payload.etag,
+        lastModified: payload.lastModified,
+      },
+    );
+    if (identityChanged) {
+      await state.sink.reset();
+    }
+    // 没有可用校验器就无法安全续传：丢弃已有片段，改发完整请求
+    if (state.sink.bytesWritten > 0 && !payload.etag && !payload.lastModified) {
+      await state.sink.reset();
+    }
+  } catch (err) {
+    failDownload(download.id, err instanceof Error ? err.message : '重置下载暂存失败');
+    return;
   }
   state.expectedSize = payload.fileSize || state.expectedSize;
   state.etag = payload.etag;
@@ -387,7 +388,8 @@ export async function handleDownloadReady(payload: RespDownloadReadyPayload): Pr
         });
       },
       onProgress: ({ transferredBytes, totalBytes, speed }) => {
-        if (totalBytes > 0) state!.expectedSize = totalBytes;
+        // 已授权的大小是权威值，不允许被响应头覆盖；仅在授权时未知(0)才补全
+        if (state!.expectedSize === 0 && totalBytes > 0) state!.expectedSize = totalBytes;
         const progress = totalBytes > 0
           ? Math.min(99, Math.round((transferredBytes / totalBytes) * 100))
           : 0;
@@ -481,6 +483,7 @@ export function handleDownloadError(payload: RespDownloadErrorPayload): void {
   if (state) void state.sink.abort(message).catch(() => {});
   clearResumeState(download.id);
   settledDownloads.add(download.id);
+  removePersistedDownload(download.id);
   store.updateDownload(download.id, { status: 'error', error: message });
   toast.error(`下载失败: ${download.fileName}`, { description: message });
 }

@@ -259,10 +259,23 @@ describe('OPFS download staging', () => {
     expect(stagingFileName('ok-1_x')).toBe('ok-1_x.part');
   });
 
-  it('treats missing validators as compatible', () => {
+  it('requires size and the full validator set to match (fail closed)', () => {
+    // 任一侧缺失校验器或大小不同都不能证明是同一文件，必须重新下载
     expect(isSameIdentity(
       { fileName: 'a', totalBytes: 0 },
       { fileName: 'a', totalBytes: 10, etag: '"v1"' },
+    )).toBe(false);
+    expect(isSameIdentity(
+      { fileName: 'a', totalBytes: 10 },
+      { fileName: 'a', totalBytes: 10, etag: '"v1"' },
+    )).toBe(false);
+    expect(isSameIdentity(
+      { fileName: 'a', totalBytes: 10, etag: '"v1"' },
+      { fileName: 'a', totalBytes: 10, lastModified: 'Tue, 01 Jan 2030 00:00:00 GMT' },
+    )).toBe(false);
+    expect(isSameIdentity(
+      { fileName: 'a', totalBytes: 10, etag: '"v1"', lastModified: 'Tue, 01 Jan 2030 00:00:00 GMT' },
+      { fileName: 'a', totalBytes: 10, etag: '"v1"', lastModified: 'Tue, 01 Jan 2030 00:00:00 GMT' },
     )).toBe(true);
     expect(isSameIdentity(
       { fileName: 'a', totalBytes: 10 },

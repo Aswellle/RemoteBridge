@@ -106,12 +106,16 @@ export function stagingFileName(downloadId: string): string {
   return `${downloadId.replace(/[^A-Za-z0-9_-]/g, '_')}.part`;
 }
 
-/** 身份是否一致：文件名、总大小与 ETag/Last-Modified 都必须匹配 */
+/**
+ * 身份是否一致：文件名、总大小与 ETag/Last-Modified 必须全部匹配。
+ * 任何一侧存在的校验器缺失/类型切换（ETag ↔ Last-Modified）都视为不一致：
+ * 只有“无法证明是同一个文件”就不能续传拼接，必须从头下载。
+ */
 export function isSameIdentity(a: StagingIdentity, b: StagingIdentity): boolean {
   if (a.fileName !== b.fileName) return false;
-  if (a.totalBytes > 0 && b.totalBytes > 0 && a.totalBytes !== b.totalBytes) return false;
-  if (a.etag && b.etag && a.etag !== b.etag) return false;
-  if (a.lastModified && b.lastModified && a.lastModified !== b.lastModified) return false;
+  if (a.totalBytes !== b.totalBytes) return false;
+  if ((a.etag ?? '') !== (b.etag ?? '')) return false;
+  if ((a.lastModified ?? '') !== (b.lastModified ?? '')) return false;
   return true;
 }
 

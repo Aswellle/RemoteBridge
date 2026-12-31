@@ -368,31 +368,10 @@ export class BrowserPeerManager {
   }
 
   private async handleOffer(payload: RtcSignalPayload): Promise<void> {
-    const sdp = payload.description?.sdp;
-    if (!sdp) return;
-
-    if (!this.pc) {
-      const pc = (this.options.createPeerConnection ?? defaultFactory)({
-        iceServers: this.options.iceConfig?.iceServers ?? [],
-        ...(this.options.iceConfig?.iceTransportPolicy
-          ? { iceTransportPolicy: this.options.iceConfig.iceTransportPolicy }
-          : {}),
-      });
-      this.pc = pc;
-      this.attachPeer(pc);
-    }
-
-    const pc = this.pc!;
-    await pc.setRemoteDescription({ type: 'offer', sdp });
-    this.remoteDescriptionSet = true;
-    this.lifecycle.transition('checking');
-    await this.flushCandidates();
-
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    this.sendSignal('answer', {
-      description: { type: 'answer', sdp: answer.sdp ?? '' },
-    });
+    // 协议只允许浏览器发起 offer / Host 应答 answer。Host 主动 offer 没有
+    // 身份证明，且会绕过挑战-签名流程，直接拒绝。
+    void payload;
+    this.options.onError?.(new Error('拒绝 Host 主动发起的 offer：协议仅支持浏览器发起协商'));
   }
 
   private async handleAnswer(payload: RtcSignalPayload): Promise<void> {
@@ -400,7 +379,12 @@ export class BrowserPeerManager {
     if (!sdp || !this.pc) return;
     // M8：校验 Host 指纹签名并 TOFU 固定；失败则拒绝 answer（P2P 不可用，
     // 文件传输继续留在 Legacy WSS，不影响既有功能）。
-    if (this.options.hostId && this.challenge) {
+    if (this.options.hostId) {
+      if (!this.challenge) {
+        this.options.onError?.(new Error('Host 身份校验失败: 缺少 challenge'));
+        await this.close('host identity missing-challenge');
+        return;
+      }
       const check = await verifyAndPinHostIdentity({
         hostId: this.options.hostId,
         sessionId: this.options.sessionId,
