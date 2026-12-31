@@ -398,7 +398,7 @@ export default function App() {
 
   // 监听连接状态
   useEffect(() => {
-    window.electronAPI.onConnectionStatus((data: any) => {
+    const unsubConnection = window.electronAPI.onConnectionStatus((data: any) => {
       const raw: string = data?.status ?? 'disconnected';
       let next: HostConnectionStatus;
       if (raw === 'connected') next = 'connected';
@@ -430,11 +430,11 @@ export default function App() {
       }
     });
 
-    window.electronAPI.onClientJoined(() => {
+    const unsubClientJoined = window.electronAPI.onClientJoined(() => {
       refreshClients();
     });
 
-    window.electronAPI.onNewMessage((data: any) => {
+    const unsubNewMessage = window.electronAPI.onNewMessage((data: any) => {
       incomingSeqRef.current += 1;
       setLatestIncoming({ seq: incomingSeqRef.current, data });
       // 只有带发送方标识的会话消息计未读；系统消息不进入任何会话未读
@@ -451,9 +451,10 @@ export default function App() {
     });
 
     return () => {
-      window.electronAPI.removeAllListeners('event:connection-status');
-      window.electronAPI.removeAllListeners('event:client-joined');
-      window.electronAPI.removeAllListeners('event:new-message');
+      // 使用返回的取消函数精确移除自身监听，避免抹掉其它组件的同频道订阅
+      if (typeof unsubConnection === 'function') unsubConnection();
+      if (typeof unsubClientJoined === 'function') unsubClientJoined();
+      if (typeof unsubNewMessage === 'function') unsubNewMessage();
     };
   }, []);
 
@@ -498,8 +499,10 @@ export default function App() {
   // 订阅更新状态推送 + 启动时同步当前状态
   useEffect(() => {
     window.electronAPI.getUpdateStatus?.().then(setUpdateStatus).catch(() => {});
-    window.electronAPI.onUpdateStatus?.((s: UpdateStatus) => setUpdateStatus(s));
-    return () => { window.electronAPI.removeAllListeners('event:update-status'); };
+    const unsubscribe = window.electronAPI.onUpdateStatus?.((s: UpdateStatus) => setUpdateStatus(s));
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
   }, []);
 
   const handleDownloadUpdate = () => { window.electronAPI.downloadUpdate?.().catch(() => {}); };
