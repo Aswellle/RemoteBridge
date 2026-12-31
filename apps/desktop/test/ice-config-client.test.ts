@@ -175,4 +175,11 @@ describe('host P2P rollout', () => {
     expect(result.p2pAllowed).toBe(false);
     expect(isHostP2pEnabled()).toBe(false);
   });
+
+  it('fails closed when the server ICE config cannot be fetched', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => response({ success: false }, 503)));
+    expect(isHostP2pEnabled()).toBe(false);
+    await resolveHostIceConfig();
+    expect(isHostP2pEnabled()).toBe(false);
+  });
 });

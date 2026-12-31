@@ -243,3 +243,60 @@ export function resetTrustStateForTests(): void {
   lastSnapshot = null;
   baselineCaCerts = null;
 }
+
+/** 解析 Relay 端点的主机名与有效端口（用于 TLS 验证目标白名单比较） */
+function endpointOf(raw: string): { hostname: string; port: number } | null {
+  try {
+    const url = new URL(raw);
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) return null;
+    if (url.username || url.password) return null;
+    const defaultPort = url.protocol === 'https:' || url.protocol === 'wss:' ? 443 : 80;
+    const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return { hostname, port: Number(url.port) || defaultPort };
+  } catch {
+    return null;
+  }
+}
+
+export type RelayTlsVerifyTarget =
+  | { ok: true; target: string }
+  | { ok: false; error: string };
+
+/**
+ * 校验 `tls:verify-relay` 的探测目标，防止渲染进程把它当作任意内网 TLS 探针。
+ * 只允许验证当前已保存的 Relay API/WS 端点（相同主机与端口）；草稿地址需先保存。
+ */
+export function resolveRelayTlsVerifyTarget(
+  requested: string | undefined,
+  configured: { apiUrl: string; wsUrl: string },
+): RelayTlsVerifyTarget {
+  const target = typeof requested === 'string' && requested.trim()
+    ? requested.trim()
+    : configured.apiUrl;
+  let parsed: URL;
+  try {
+    parsed = new URL(target);
+  } catch {
+    return { ok: false, error: 'Relay 地址格式无效' };
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'wss:') {
+    return { ok: false, error: '当前 Relay 地址不是 HTTPS/WSS，无需证书' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'Relay 地址不能包含用户名或密码' };
+  }
+  const targetEndpoint = endpointOf(target);
+  if (!targetEndpoint) {
+    return { ok: false, error: 'Relay 地址格式无效' };
+  }
+  const allowed = [configured.apiUrl, configured.wsUrl]
+    .map(endpointOf)
+    .filter((e): e is { hostname: string; port: number } => e !== null);
+  const matches = allowed.some(
+    (e) => e.hostname === targetEndpoint.hostname && e.port === targetEndpoint.port,
+  );
+  if (!matches) {
+    return { ok: false, error: '只能验证当前已保存的 Relay 地址；如需验证新地址请先保存连接设置' };
+  }
+  return { ok: true, target };
+}

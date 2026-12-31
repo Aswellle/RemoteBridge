@@ -43,9 +43,17 @@ module.exports = {
         target: 'dmg',
         arch: ['arm64'],   // macos-latest runner is Apple Silicon (arm64)
       },
+      {
+        target: 'zip',
+        arch: ['arm64'],
+      },
     ],
     icon: 'resources/icon.png',  // electron-builder auto-converts PNG→ICNS on macOS runner
     artifactName: '${productName}-${version}-${arch}.${ext}',
+    // 代码签名/公证依赖外部证书与 Apple 凭据（CSC_LINK/CSC_KEY_PASSWORD、
+    // APPLE_ID/APPLE_APP_SPECIFIC_PASSWORD/APPLE_TEAM_ID）。未配置时 release
+    // 流程通过 CSC_IDENTITY_AUTO_DISCOVERY=false 产出未签名包；配置好凭据后
+    // 移除该环境变量并设置 mac.notarize = true 即可启用签名与公证。
   },
   linux: {
     target: [

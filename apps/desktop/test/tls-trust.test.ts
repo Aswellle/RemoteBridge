@@ -29,6 +29,7 @@ import {
   getTrustSnapshot,
   isCaApiAvailable,
   resetTrustStateForTests,
+  resolveRelayTlsVerifyTarget,
   validateCertificateFile,
 } from '../src/main/security/tls-trust';
 
@@ -252,5 +253,41 @@ describe('导入前校验', () => {
     const result = await validateCertificateFile(path.join(workDir, 'nope.crt'));
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain('读取文件失败');
+  });
+});
+
+describe('tls:verify-relay 探测目标白名单', () => {
+  const configured = {
+    apiUrl: 'https://relay.example.com:8443/api/v1',
+    wsUrl: 'wss://relay.example.com:8443/ws',
+  };
+
+  it('允许当前已保存的 API 端点', () => {
+    const result = resolveRelayTlsVerifyTarget('https://relay.example.com:8443/api/v1', configured);
+    expect(result).toEqual({ ok: true, target: 'https://relay.example.com:8443/api/v1' });
+  });
+
+  it('缺省目标回退到已保存的 API 地址', () => {
+    const result = resolveRelayTlsVerifyTarget(undefined, configured);
+    expect(result.ok).toBe(true);
+  });
+
+  it('拒绝未保存的其他主机或端口（防止任意 TLS 探测）', () => {
+    expect(resolveRelayTlsVerifyTarget('https://evil.example.com/api/v1', configured).ok).toBe(false);
+    expect(resolveRelayTlsVerifyTarget('https://relay.example.com:9443/api/v1', configured).ok).toBe(false);
+  });
+
+  it('拒绝明文协议与带凭证的 URL', () => {
+    expect(resolveRelayTlsVerifyTarget('http://relay.example.com:8443/api/v1', configured).ok).toBe(false);
+    expect(resolveRelayTlsVerifyTarget('https://user:pw@relay.example.com:8443/api/v1', configured).ok).toBe(false);
+  });
+
+  it('http 配置下验证 https 同主机端口可以放行（本地调试常见）', () => {
+    const local = {
+      apiUrl: 'http://127.0.0.1:3002/api/v1',
+      wsUrl: 'ws://127.0.0.1:3002/ws',
+    };
+    expect(resolveRelayTlsVerifyTarget('https://127.0.0.1:3002/api/v1', local).ok).toBe(true);
+    expect(resolveRelayTlsVerifyTarget('https://127.0.0.1:3999/api/v1', local).ok).toBe(false);
   });
 });

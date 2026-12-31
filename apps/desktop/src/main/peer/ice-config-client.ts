@@ -27,8 +27,8 @@ interface CacheEntry {
 
 let cached: CacheEntry | null = null;
 let inflight: Promise<RtcIceConfig> | null = null;
-/** 最近一次服务端灰度结论；未拿到时视为允许 */
-let lastP2pAllowed = true;
+/** 最近一次服务端灰度结论；尚未拿到成功响应时 fail-closed（不允许 P2P） */
+let lastP2pAllowed = false;
 let refreshTimer: NodeJS.Timeout | null = null;
 let refreshTarget: ((config: RtcIceConfig) => void) | null = null;
 
@@ -150,5 +150,5 @@ export function resetHostIceConfigForTests(): void {
   stopHostIceRefresh();
   cached = null;
   inflight = null;
-  lastP2pAllowed = true;
+  lastP2pAllowed = false;
 }

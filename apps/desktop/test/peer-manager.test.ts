@@ -516,7 +516,7 @@ describe('PeerManager', () => {
       manager.handleSignal(offerPayload());
       pcs[0].triggerState('connected');
       pcs[0].triggerState('disconnected');
-      manager.noteFailure('ICE_FAILED');
+      manager.noteFailure('session-1', 'ICE_FAILED');
 
       vi.advanceTimersByTime(5000);
       expect(manager.size).toBe(0);

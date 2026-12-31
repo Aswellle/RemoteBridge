@@ -250,6 +250,88 @@ describe('P2pTransferManager', () => {
     ]);
   });
 
+  it('rejects an upload whose transferId does not match uploadId', async () => {
+    const beginUpload = vi.fn(async () => true);
+    const { manager, controls, processed } = createManager({ beginUpload });
+    const dc = new FakeDataChannel();
+    manager.attachChannel('session-1', dc);
+
+    manager.handleStart({ ...uploadStart(), transferId: 'u-other' });
+    await vi.waitFor(() => {
+      expect(controls.some((m) => m.type === WSMessageType.RESP_P2P_TRANSFER_ERROR)).toBe(true);
+    });
+    const error = controls.find((m) => m.type === WSMessageType.RESP_P2P_TRANSFER_ERROR);
+    expect(error?.payload.code).toBe('INVALID_P2P_START');
+    expect(beginUpload).not.toHaveBeenCalled();
+
+    // 帧以原 uploadId 到达也不会被接受
+    dc.emitMessage(encodeP2pFrame({
+      kind: 'upload',
+      transferId: 'u-1',
+      seq: 0,
+      eof: true,
+      data: new Uint8Array([1]),
+    }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(processed).toHaveLength(0);
+  });
+
+  it('does not let another session hijack or stop an active P2P upload', async () => {
+    const beginUpload = vi.fn(async () => true);
+    const { manager, controls, processed, cancelled } = createManager({ beginUpload });
+    const dc1 = new FakeDataChannel();
+    const dc2 = new FakeDataChannel();
+    manager.attachChannel('session-1', dc1);
+    manager.attachChannel('session-2', dc2);
+
+    manager.handleStart(uploadStart());
+    await vi.waitFor(() => {
+      expect(controls.some(
+        (m) => m.type === WSMessageType.RESP_P2P_TRANSFER_ACCEPTED && m.payload.sessionId === 'session-1',
+      )).toBe(true);
+    });
+
+    // 另一会话尝试用同一 transferId 启动上传 → 被拒绝且不覆盖所有权
+    manager.handleStart({ ...uploadStart(), sessionId: 'session-2', clientId: 'client-2' });
+    await vi.waitFor(() => {
+      expect(controls.some(
+        (m) => m.type === WSMessageType.RESP_P2P_TRANSFER_ERROR && m.payload.code === 'TRANSFER_BUSY',
+      )).toBe(true);
+    });
+    expect(beginUpload).toHaveBeenCalledTimes(1);
+
+    // 另一会话的 DataChannel 帧被丢弃
+    dc2.emitMessage(encodeP2pFrame({
+      kind: 'upload',
+      transferId: 'u-1',
+      seq: 0,
+      eof: false,
+      data: new Uint8Array([1]),
+    }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(processed).toHaveLength(0);
+
+    // 另一会话的 STOP 被拒绝，不会删除原会话的活动上传
+    manager.handleStop({ transferId: 'u-1', sessionId: 'session-2', clientId: 'client-2' });
+    await vi.waitFor(() => {
+      expect(controls.some(
+        (m) => m.type === WSMessageType.RESP_P2P_TRANSFER_ERROR && m.payload.code === 'TRANSFER_FORBIDDEN',
+      )).toBe(true);
+    });
+    expect(cancelled).toHaveLength(0);
+
+    // 原会话的帧仍正常处理
+    dc1.emitMessage(encodeP2pFrame({
+      kind: 'upload',
+      transferId: 'u-1',
+      seq: 0,
+      eof: true,
+      data: new Uint8Array([1, 2]),
+    }));
+    await vi.waitFor(() => expect(processed).toHaveLength(1));
+    expect(processed[0]).toEqual(['u-1', 0, true, 2]);
+  });
+
   it('ignores upload frames without a matching start', () => {
     const { manager, processed } = createManager();
     const dc = new FakeDataChannel();

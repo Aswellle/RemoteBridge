@@ -22,6 +22,7 @@ import { registerLogsHandlers } from './ipc/logs';
 import { registerTlsHandlers } from './ipc/tls';
 import { registerLocalRelayHandlers, stopLocalRelay, onRelayReady } from './local-relay';
 import { cleanupOrphanUploadParts, restorePausedUploadsFromDisk } from './ws-client/handlers';
+import { getTransferJournal } from './transfer/journal-instance';
 import { shutdownPeerManager } from './peer/setup';
 import { applyTrustConfiguration } from './security/tls-trust';
 // ===== Relay 配置（从 config store 加载） =====
@@ -90,6 +91,19 @@ if (!app.requestSingleInstanceLock()) {
     }, 60 * 60 * 1000);
     tokenCleaner.unref?.();
 
+    // 清理过期/终态传输 Journal 记录（此前 purgeExpired 从未被调用，表会无限增长）
+    const purgeTransferJournal = () => {
+      try {
+        const removed = getTransferJournal()?.purgeExpired() ?? 0;
+        if (removed > 0) log.info(`已清理过期传输 Journal 记录: ${removed}`);
+      } catch (err) {
+        log.warn('清理传输 Journal 记录失败:', err);
+      }
+    };
+    purgeTransferJournal();
+    const journalCleaner = setInterval(purgeTransferJournal, 60 * 60 * 1000);
+    journalCleaner.unref?.();
+
     // 初始化自动更新（注册 updater IPC + 延迟静默检查）
     setupAutoUpdater(getMainWindow);
 
@@ -140,16 +154,21 @@ if (!app.requestSingleInstanceLock()) {
 
 app.on('before-quit', () => {
   setAppQuitting(true);
+  stopTokenRotator();
+  stopLocalRelay();
+  void stopFileServer();
   shutdownPeerManager('app quit');
 });
 
 app.on('window-all-closed', async () => {
+  // macOS：关闭窗口不退出应用，保留 Host 后台服务（文件服务器、本地 Relay、
+  // token 轮换），Dock 激活时只需恢复窗口；此前在这里停掉这些服务后 activate
+  // 不会重新启动它们，导致关闭一次窗口后后台能力永久失效。
+  if (process.platform === 'darwin') return;
   stopTokenRotator();
   stopLocalRelay();
   await stopFileServer();
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
+  app.quit();
 });
 
 // ===== IPC 处理器注册 =====
