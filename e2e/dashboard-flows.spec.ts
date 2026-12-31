@@ -87,6 +87,7 @@ test.describe('messages — outbox 投递状态', () => {
     await mockRest(page, {
       history: Array.from({ length: 60 }, (_, i) => ({
         id: `hist-${i}`,
+        sessionId: 'e2e-session-0001',
         content: `历史消息 ${i}`,
         direction: 'host_to_client',
         type: 'text',

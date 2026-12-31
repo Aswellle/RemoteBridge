@@ -13,8 +13,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 var handlers = new Map<string, (...args: any[]) => any>();
 var hostToken = 'token-1';
-var renewResult = 'token-2';
-var renewRejects = false;
 var relayApiUrl = 'http://127.0.0.1:3002/api/v1';
 
 vi.mock('electron', () => ({
@@ -86,8 +84,6 @@ describe('logs:security IPC', () => {
     get.mockReset();
     post.mockReset();
     hostToken = 'token-1';
-    renewResult = 'token-2';
-    renewRejects = false;
     relayApiUrl = 'http://127.0.0.1:3002/api/v1';
     registerLogsHandlers();
   });

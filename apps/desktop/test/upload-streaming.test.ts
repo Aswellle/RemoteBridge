@@ -311,7 +311,6 @@ describe('V2 Upload Binary Streaming (P1-01)', () => {
       const isEof = end >= FILE_SIZE;
       const frame = encodeUploadChunkFrame({ transferId: uploadId, seq, eof: isEof }, chunk);
       for (const handler of binaryHandlers) {
-        // eslint-disable-next-line no-await-in-loop
         await handler(frame);
       }
       offset = end;

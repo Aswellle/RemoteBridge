@@ -29,18 +29,10 @@ import type {
 } from './pages/HostStatus';
 import { getPlatformName } from './format';
 import {
-  Badge,
   Button,
   ConfirmDialog,
   Dialog,
-  DataList,
-  DataRow,
-  EmptyState,
-  IconButton,
-  Input,
-  PageHeader,
   Skeleton,
-  StatusDot,
   ToastContainer,
   showToast,
 } from './components/ui';
@@ -644,7 +636,7 @@ export default function App() {
     return () => {
       if (typeof unsub === 'function') unsub();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // 仅在挂载时订阅一次托盘事件；回调通过 ref 读取最新处理函数
   }, []);
 
   const handleGeneratePinRef = useRef(handleGeneratePin);

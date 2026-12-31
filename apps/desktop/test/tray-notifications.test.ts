@@ -104,7 +104,7 @@ describe('Desktop 系统托盘生命周期与动态菜单', () => {
   it('后台通知只在窗口未聚焦且系统支持时弹出，点击通知恢复并聚焦窗口，正文不含完整路径', () => {
     const show = vi.fn();
     const handlers: Record<string, () => void> = {};
-    const create = vi.fn(() => ({
+    const create = vi.fn((_options: { title: string; body: string }) => ({
       on: (evt: string, cb: () => void) => { handlers[evt] = cb; },
       show,
     }));

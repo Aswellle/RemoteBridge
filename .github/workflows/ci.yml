@@ -28,22 +28,18 @@ jobs:
       - name: Build shared package
         run: pnpm --filter @remotebridge/shared build
 
+      # turbo build 已覆盖 desktop（electron-vite 主进程/preload/renderer），无需重复构建
       - name: Build all packages
         run: pnpm build
-
-      # CH2: 明确构建 desktop 包，确保 electron-vite 打包错误在 CI 中可见
-      - name: Build desktop package
-        run: pnpm --filter @remotebridge/desktop build
 
       - name: Lint all packages
         run: pnpm lint
 
       - name: Typecheck
         run: |
-          pnpm --filter @remotebridge/shared exec tsc --noEmit
-          pnpm --filter @remotebridge/server exec tsc --noEmit
+          pnpm --filter @remotebridge/shared typecheck
           pnpm --filter @remotebridge/server typecheck
-          pnpm --filter @remotebridge/desktop exec tsc --noEmit
+          pnpm --filter @remotebridge/desktop typecheck
           pnpm --filter @remotebridge/web exec tsc --noEmit
 
       # 覆盖率门禁：shared / desktop / web 的阈值分别配置在各自 vitest 配置中。

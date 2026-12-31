@@ -175,7 +175,7 @@ test.describe('preview — 区间流式', () => {
     // 默认是浅色主题，视频画面与控制条背景始终是深色，控制组件必须使用固定浅色
     const playButton = page.getByRole('button', { name: '播放', exact: true });
     await expect(playButton).toBeVisible({ timeout: 20_000 });
-    const colors = await playButton.evaluate((el) => {
+    const readColors = () => playButton.evaluate((el) => {
       const progress = document.querySelector('[role="slider"][aria-label="播放进度"]') as HTMLElement | null;
       const playBar = progress?.lastElementChild as HTMLElement | null;
       return {
@@ -184,10 +184,12 @@ test.describe('preview — 区间流式', () => {
         progressValue: progress?.getAttribute('aria-valuemax') ?? '',
       };
     });
+    const colors = await readColors();
     expect(colors.button).toBe('rgb(255, 255, 255)');
     expect(colors.progressFill).toBe('rgb(255, 255, 255)');
-    // 素材可解析：进度条上限是真实时长而不是 0
-    expect(Number(colors.progressValue)).toBeGreaterThan(0);
+    // 素材可解析：进度条上限是真实时长而不是 0；video 元数据加载完成前
+    // aria-valuemax 可能仍为 0，轮询等待时长解析完成而不是立刻断言。
+    await expect.poll(async () => Number((await readColors()).progressValue), { timeout: 10_000 }).toBeGreaterThan(0);
   });
 
   test('plays video inline inside the file preview modal and fits the viewport', async ({ page }) => {

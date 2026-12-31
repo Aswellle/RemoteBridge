@@ -45,7 +45,6 @@ export function FileHandlingSettings({
   paths,
   defaults,
   onPathsChange,
-  onSelectPath,
   onOpenPath,
   onResetPath,
   isSaving,

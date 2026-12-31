@@ -133,7 +133,7 @@ describe('Desktop 设置内联校验与危险操作防护', () => {
   it('非法 Relay URL 草稿内联报错并禁用保存，改回合法后可保存', async () => {
     const container = await mount(<SettingsShell />);
     await act(async () => {
-      Array.from(container.querySelectorAll('nav button')).find((b) => b.textContent?.trim() === '连接')!.click();
+      (Array.from(container.querySelectorAll('nav button')).find((b) => b.textContent?.trim() === '连接') as HTMLElement).click();
     });
     const input = container.querySelector<HTMLInputElement>('#relay-url')!;
     await setInput(input, 'not-a-url');
@@ -150,7 +150,7 @@ describe('Desktop 设置内联校验与危险操作防护', () => {
   it('传输策略非 auto 时不展示 P2P 恐吓警告，本地中继状态用词区分「运行中」', async () => {
     const container = await mount(<SettingsShell />);
     await act(async () => {
-      Array.from(container.querySelectorAll('nav button')).find((b) => b.textContent?.trim() === '连接')!.click();
+      (Array.from(container.querySelectorAll('nav button')).find((b) => b.textContent?.trim() === '连接') as HTMLElement).click();
     });
     expect(container.textContent).not.toContain('若不想暴露，选择');
     expect(container.textContent).toContain('不会向对端暴露本机直连 IP');

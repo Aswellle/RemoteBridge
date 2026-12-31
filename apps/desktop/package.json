@@ -12,9 +12,10 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.check.json",
     "preview": "electron-vite preview",
     "clean": "rm -rf dist",
-    "lint": "eslint src/main src/preload --max-warnings=0",
+    "lint": "eslint src/main src/preload src/renderer test --max-warnings=0",
     "bundle:relay": "node scripts/bundle-relay.mjs",
     "check:packaging": "node scripts/assert-package-excludes-relay.mjs",
     "package:win": "electron-vite build && electron-builder --win --config=electron-builder.config.js",
@@ -37,7 +38,7 @@
     "fastify": "^5.12.9",
     "nanoid": "^5.1.16",
     "node-datachannel": "0.33.7",
-    "ws": "^8.23.2"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
