@@ -38,6 +38,11 @@ export interface HostOwnerStore {
   set(hostId: string, instanceId: string, ttlMs: number): Promise<void> | void;
   get(hostId: string): Promise<HostOwnerRecord | null> | HostOwnerRecord | null;
   delete(hostId: string): Promise<void> | void;
+  /**
+   * 仅当当前归属仍属于 instanceId 时才删除（compare-and-delete）。
+   * 防止旧实例退出时把新实例刚写入的归属删掉。
+   */
+  deleteIfOwner?(hostId: string, instanceId: string): Promise<boolean> | boolean;
   close(): Promise<void> | void;
 }
 
@@ -58,6 +63,13 @@ export class LocalHostOwnerStore implements HostOwnerStore {
     this.owners.delete(hostId);
   }
 
+  deleteIfOwner(hostId: string, instanceId: string): boolean {
+    const current = this.owners.get(hostId);
+    if (!current || current.instanceId !== instanceId) return false;
+    this.owners.delete(hostId);
+    return true;
+  }
+
   close(): void {
     this.owners.clear();
   }
@@ -68,9 +80,18 @@ interface RedisOwnerClient {
   set(key: string, value: string, ...args: unknown[]): Promise<unknown> | unknown;
   get(key: string): Promise<string | null> | string | null;
   del(key: string): Promise<number> | number;
+  eval?(script: string, numKeys: number, ...args: unknown[]): Promise<unknown> | unknown;
   disconnect(): void;
   on(event: string, listener: (...args: unknown[]) => void): unknown;
 }
+
+const DELETE_IF_OWNER_LUA = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 0 end
+local ok, rec = pcall(cjson.decode, raw)
+if not ok or type(rec) ~= 'table' or rec.instanceId ~= ARGV[1] then return 0 end
+return redis.call('DEL', KEYS[1])
+`;
 
 function defaultCreateRedisClient(url: string): RedisOwnerClient {
   const RedisModule = require('ioredis');
@@ -114,6 +135,17 @@ export class RedisHostOwnerStore implements HostOwnerStore {
 
   async delete(hostId: string): Promise<void> {
     await this.client.del(KEY_PREFIX + hostId);
+  }
+
+  async deleteIfOwner(hostId: string, instanceId: string): Promise<boolean> {
+    if (typeof this.client.eval === 'function') {
+      const result = await this.client.eval(DELETE_IF_OWNER_LUA, 1, KEY_PREFIX + hostId, instanceId);
+      return Number(result) > 0;
+    }
+    // 极简测试替身未实现 EVAL：退化为先读后删（真实 ioredis 始终有 eval）
+    const current = await this.get(hostId);
+    if (!current || current.instanceId !== instanceId) return false;
+    return Number(await this.client.del(KEY_PREFIX + hostId)) > 0;
   }
 
   async close(): Promise<void> {
@@ -167,11 +199,15 @@ export async function claimHostOwner(hostId: string, ttlMs = HOST_OWNER_TTL_MS):
   }
 }
 
-/** 清除 Host 归属。Host 断开时调用。 */
+/** 清除 Host 归属。Host 断开时调用；只删除仍属于本实例的条目。 */
 export async function releaseHostOwner(hostId: string): Promise<void> {
   localHosts.delete(hostId);
   try {
-    await activeStore.delete(hostId);
+    if (typeof activeStore.deleteIfOwner === 'function') {
+      await activeStore.deleteIfOwner(hostId, CLUSTER_INSTANCE_ID);
+    } else {
+      await activeStore.delete(hostId);
+    }
   } catch (err) {
     logger.warn({ err, hostId }, '清除 Host 归属失败');
   }

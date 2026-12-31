@@ -24,6 +24,7 @@ import {
 import { isSessionRevoked } from '../db/client';
 import { MessageTokenBucket } from './message-rate-limit';
 import { logger } from '../utils/logger';
+import { getRolloutOptions, resolveRollout } from '../rtc/rollout';
 
 function positiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
@@ -44,6 +45,20 @@ export const RTC_SIGNAL_MAX_CANDIDATES_PER_SESSION = positiveInt(
 const SEEN_TTL_MS = 60_000;
 const SEEN_MAX_ENTRIES = 2048;
 const CANDIDATE_WINDOW_MS = 60_000;
+const RTC_SIGNAL_MAX_CANDIDATE_SESSIONS = 256;
+
+/**
+ * 信令层灰度门禁：与 /network/ice-config 使用同一身份分桶
+ * (`${role}:${identity}`)，服务端作为权威开关，即使客户端拿不到
+ * ICE 配置或忽略 p2pEnabled，也不能绕过 kill switch / rollout。
+ */
+export function isRtcRolloutEnabled(
+  role: 'host' | 'client',
+  identity: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return resolveRollout(`${role}:${identity}`, getRolloutOptions(env)).enabled;
+}
 
 interface SignalingState {
   bucket: MessageTokenBucket;
@@ -81,6 +96,18 @@ function pruneSeen(state: SignalingState, now: number): void {
 function takeCandidateSlot(state: SignalingState, sessionId: string, now: number): boolean {
   const existing = state.candidates.get(sessionId);
   if (!existing || now - existing.windowStart >= CANDIDATE_WINDOW_MS) {
+    // 单连接可能参与多个会话：清理过期窗口，仍超上限时淘汰最旧条目，
+    // 防止 candidates Map 随会话数无界增长。
+    if (!existing && state.candidates.size >= RTC_SIGNAL_MAX_CANDIDATE_SESSIONS) {
+      for (const [sid, rec] of state.candidates) {
+        if (now - rec.windowStart >= CANDIDATE_WINDOW_MS) state.candidates.delete(sid);
+      }
+      while (state.candidates.size >= RTC_SIGNAL_MAX_CANDIDATE_SESSIONS) {
+        const oldest = state.candidates.keys().next().value;
+        if (oldest === undefined) break;
+        state.candidates.delete(oldest);
+      }
+    }
     state.candidates.set(sessionId, { count: 1, windowStart: now });
     return true;
   }
@@ -132,6 +159,11 @@ export function handleRtcSignal(
 ): void {
   if (!RTC_SIGNALING_ENABLED) {
     reject(socket, meta, payload.kind, 'RTC_DISABLED', 'signaling disabled', payload.sessionId);
+    return;
+  }
+
+  if (!isRtcRolloutEnabled(meta.type === 'host' ? 'host' : 'client', meta.id)) {
+    reject(socket, meta, payload.kind, 'RTC_DISABLED', 'rollout disabled', payload.sessionId);
     return;
   }
 
