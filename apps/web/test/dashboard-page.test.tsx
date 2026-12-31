@@ -12,6 +12,9 @@ import { flushSync } from 'react-dom';
 
 const mocks = vi.hoisted(() => {
   const connect = vi.fn();
+  const wsDisconnect = vi.fn();
+  const disconnectSession = vi.fn();
+  const routerPush = vi.fn();
   const setConnectionStatus = vi.fn();
   const state = {
     connectionStatus: 'disconnected' as 'disconnected' | 'connecting' | 'connected' | 'error',
@@ -30,13 +33,16 @@ const mocks = vi.hoisted(() => {
     setConnectionStatus,
     connect,
   };
-  return { connect, setConnectionStatus, state };
+  return { connect, wsDisconnect, disconnectSession, routerPush, setConnectionStatus, state };
 });
 
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children?: ReactNode } & Record<string, unknown>) => (
     <a href={href} {...rest}>{children}</a>
   ),
+}));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: mocks.routerPush, replace: vi.fn() }),
 }));
 
 vi.mock('framer-motion', async () => {
@@ -68,12 +74,12 @@ vi.mock('framer-motion', async () => {
 });
 
 vi.mock('@/hooks/useWebSocket', () => ({
-  useWebSocket: () => ({ connect: mocks.connect, disconnect: vi.fn(), send: vi.fn() }),
+  useWebSocket: () => ({ connect: mocks.connect, disconnect: mocks.wsDisconnect, send: vi.fn() }),
 }));
 
 vi.mock('@/store/app-store', () => {
   const useAppStore = (selector: (s: typeof mocks.state) => unknown) => selector(mocks.state);
-  useAppStore.getState = () => mocks.state;
+  useAppStore.getState = () => ({ ...mocks.state, disconnect: mocks.disconnectSession });
   return { useAppStore };
 });
 
@@ -139,8 +145,14 @@ describe('DashboardPage 未连接状态', () => {
     const container = await renderPage();
     expect(container.textContent).toContain('正在连接中继服务器…');
     expect(findButton(container, '重试连接')).toBeUndefined();
-    const link = Array.from(container.querySelectorAll('a')).find((a) => a.textContent?.includes('返回连接页'));
-    expect(link?.getAttribute('href')).toBe('/');
+    const back = findButton(container, '返回连接页');
+    expect(back).toBeTruthy();
+    expect(container.querySelector('a[href="/"]')).toBeNull();
+    // 返回连接页需先结束会话，避免 / 因 sessionId 立刻跳回 /dashboard
+    await act(async () => { back!.click(); });
+    expect(mocks.wsDisconnect).toHaveBeenCalledTimes(1);
+    expect(mocks.disconnectSession).toHaveBeenCalledTimes(1);
+    expect(mocks.routerPush).toHaveBeenCalledWith('/');
   });
 
   it('断线时展示自动重连说明，重试按钮会先切到连接中再触发重连', async () => {

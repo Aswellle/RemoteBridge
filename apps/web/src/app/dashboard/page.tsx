@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useShallow } from 'zustand/react/shallow';
 import { useEffect } from 'react';
 import { motion } from 'framer-motion';
@@ -51,7 +52,8 @@ export default function DashboardPage() {
       sessionId: s.sessionId,
     })),
   );
-  const { connect } = useWebSocket();
+  const router = useRouter();
+  const { connect, disconnect: wsDisconnect } = useWebSocket();
   // sessionId 由 store 从 localStorage 同步恢复，服务端预渲染时为 null；
   // 水合前按无会话渲染，避免首帧与预渲染 HTML 不一致
   const hydrated = useHydrated();
@@ -65,6 +67,13 @@ export default function DashboardPage() {
 
   // 最近 5 条消息
   const recentMessages = messages.slice(-5);
+
+  // 返回连接页需要先真正结束当前会话（/ 检测到 sessionId 会立即跳回 /dashboard）
+  const handleReturnToConnect = () => {
+    wsDisconnect();
+    useAppStore.getState().disconnect();
+    router.push('/');
+  };
 
   const handleRetry = () => {
     // 立即发起重连并把状态切到连接中，避免点击后界面停在「已断开」没有任何反馈；
@@ -122,12 +131,22 @@ export default function DashboardPage() {
                     重试连接
                   </button>
                 )}
-                <Link
-                  href="/"
-                  className="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg border border-border text-foreground hover:bg-secondary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {hasSession ? '返回连接页' : '前往连接页'}
-                </Link>
+                {hasSession ? (
+                  <button
+                    type="button"
+                    onClick={handleReturnToConnect}
+                    className="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg border border-border text-foreground hover:bg-secondary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    返回连接页
+                  </button>
+                ) : (
+                  <Link
+                    href="/"
+                    className="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg border border-border text-foreground hover:bg-secondary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    前往连接页
+                  </Link>
+                )}
               </div>
             </div>
           </div>

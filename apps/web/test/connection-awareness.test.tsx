@@ -12,6 +12,9 @@ import { flushSync } from 'react-dom';
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(),
+  wsDisconnect: vi.fn(),
+  disconnectSession: vi.fn(),
+  routerPush: vi.fn(),
   setConnectionStatus: vi.fn(),
   pathname: '/dashboard/files',
   state: {
@@ -33,7 +36,7 @@ vi.mock('next/link', () => ({
 }));
 vi.mock('next/navigation', () => ({
   usePathname: () => mocks.pathname,
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ push: mocks.routerPush, replace: vi.fn() }),
 }));
 vi.mock('framer-motion', async () => {
   const React = await import('react');
@@ -51,11 +54,15 @@ vi.mock('framer-motion', async () => {
   return { motion, AnimatePresence: ({ children }: { children?: ReactNode }) => children };
 });
 vi.mock('@/hooks/useWebSocket', () => ({
-  useWebSocket: () => ({ connect: mocks.connect, disconnect: vi.fn(), send: vi.fn() }),
+  useWebSocket: () => ({ connect: mocks.connect, disconnect: mocks.wsDisconnect, send: vi.fn() }),
 }));
 vi.mock('@/store/app-store', () => {
   const useAppStore = (selector?: (s: unknown) => unknown) => selector ? selector(mocks.state) : mocks.state;
-  useAppStore.getState = () => ({ ...mocks.state, setConnectionStatus: mocks.setConnectionStatus });
+  useAppStore.getState = () => ({
+    ...mocks.state,
+    setConnectionStatus: mocks.setConnectionStatus,
+    disconnect: mocks.disconnectSession,
+  });
   return { useAppStore };
 });
 vi.mock('@/lib/theme', () => ({ initTheme: vi.fn() }));
@@ -107,8 +114,13 @@ describe('Web 连接状态分层与透明度', () => {
     const container = await render(<NotConnected />);
     expect(container.textContent).not.toContain('前往连接');
     expect(container.textContent).toContain('无需重新输入连接码');
-    const links = Array.from(container.querySelectorAll('a'));
-    expect(links.some((a) => a.getAttribute('href') === '/' && a.textContent?.includes('重新输入连接码'))).toBe(true);
+    // 「重新输入连接码」必须是结束会话的动作而不是指向 / 的链接（/ 会因 sessionId 立刻弹回）
+    const reenter = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('重新输入连接码'))!;
+    expect(reenter).toBeTruthy();
+    await act(async () => { reenter.click(); });
+    expect(mocks.wsDisconnect).toHaveBeenCalledTimes(1);
+    expect(mocks.disconnectSession).toHaveBeenCalledTimes(1);
+    expect(mocks.routerPush).toHaveBeenCalledWith('/');
 
     const retry = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('立即重试连接'))!;
     expect(retry).toBeTruthy();

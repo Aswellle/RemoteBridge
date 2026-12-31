@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { WifiOff, RefreshCw, Loader2, AlertTriangle, MonitorOff, type LucideIcon } from 'lucide-react';
 import { deriveWebConnectionView } from '@remotebridge/shared';
 import { useAppStore } from '@/store/app-store';
@@ -30,7 +31,8 @@ export default function NotConnected({
   const sessionId = useAppStore((s) => s.sessionId);
   const hostInfo = useAppStore((s) => s.hostInfo);
   const setConnectionStatus = useAppStore((s) => s.setConnectionStatus);
-  const { connect } = useWebSocket();
+  const router = useRouter();
+  const { connect, disconnect: wsDisconnect } = useWebSocket();
   // SSR 预渲染 HTML 没有 localStorage 会话；首帧 hydrate 必须与 SSR 渲染同一个分支，
   // 否则触发 hydration mismatch 导致 React 卸载重建整棵页面树（首屏卡顿并打断列表请求）
   const hydrated = useHydrated();
@@ -70,6 +72,14 @@ export default function NotConnected({
   const isConnecting = view.key === 'connecting';
   const isOfflineHost = view.key === 'host_offline';
   const StatusIcon = isConnecting ? Loader2 : isOfflineHost ? MonitorOff : view.key === 'error' ? AlertTriangle : WifiOff;
+
+  // 「重新输入连接码」必须真正结束当前会话：/ 检测到 sessionId 会立刻跳回 /dashboard，
+  // 只做路由跳转会形成死循环；断开 WS 并清除本地会话后再跳转。
+  const handleReenterPin = () => {
+    wsDisconnect();
+    useAppStore.getState().disconnect();
+    router.push('/');
+  };
 
   const handleRetry = () => {
     const ws = useAppStore.getState().wsInstance;
@@ -124,12 +134,13 @@ export default function NotConnected({
                   自动重连进行中…
                 </span>
               )}
-              <Link
-                href="/"
+              <button
+                type="button"
+                onClick={handleReenterPin}
                 className="inline-flex min-h-[44px] items-center rounded-lg border border-border px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
               >
                 重新输入连接码
-              </Link>
+              </button>
             </div>
           </div>
         </div>
