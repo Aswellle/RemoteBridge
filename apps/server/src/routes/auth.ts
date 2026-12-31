@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { db, rotateHostTokenVersion } from '../db/client';
 import { hosts, sessions, securityLogs } from '../db/schema';
-import { eq, and, gt, isNull, ne, or } from 'drizzle-orm';
+import { eq, and, gt, isNull, or } from 'drizzle-orm';
 import { generatePinWithHash, isValidPinFormat } from '../utils/pin';
 import { computePinHmac } from '../utils/pin';
 import { compare } from '@node-rs/bcrypt';
@@ -19,6 +19,7 @@ import { resourceRegistry } from './resource-registry';
 import { dropPendingResourcesForSession } from '../ws/pending-resources';
 import { rejectPendingRequestsForSession } from '../ws/pending-requests';
 import { RATE_LIMIT_CONFIG, WSMessageType } from '@remotebridge/shared';
+import { authOrIpRateLimitKey } from '../utils/rate-limit-key';
 import { publishClusterSessionRevoke } from '../cluster/cluster-bus';
 import { SESSION_LIMITS } from '../config/session-limits';
 import {
@@ -97,6 +98,7 @@ async function revokeSessionForRefreshReuse(params: {
       { sessionId, reason: 'refresh_token_reuse', timestamp: Date.now() },
       4003,
       'Session revoked',
+      sessionId,
     );
   } catch {
     // 客户端可能已离线
@@ -389,12 +391,19 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
     // PIN 验证成功，创建会话。
     // 先原子消费 PIN 再插会话：并发请求在消费阶段即以 409 退出，
     // 不会先留下无凭据的孤儿 session 行
-    // 原子消费：仅当 pinHash 仍非空时才清除，防止并发请求重复使用同一 PIN
+    // 原子消费：只有 pinHash/pinHmac 仍与本次校验时一致才清除。
+    // 仅判断 pinHash != '' 会在并发 generate-pin 覆盖为新 PIN 时误消费掉新 PIN
+    // （旧 PIN 校验已通过、随后把新 PIN 清空）；CAS 比较旧 hash 可同时挡住这两种竞态。
     // drizzle better-sqlite3 的 update 返回 RunResult {changes,lastInsertRowid}（恒 truthy），
     // 必须判 .changes 而非对象本身，否则并发场景下 409 分支永远不会触发（PIN 可被重复使用）
     const pinConsumed = await db.update(hosts)
       .set({ pinHash: '', pinHmac: '', pinExpiresAt: null })
-      .where(and(eq(hosts.id, matchedHost.id), ne(hosts.pinHash, '')));
+      .where(and(
+        eq(hosts.id, matchedHost.id),
+        eq(hosts.pinHash, matchedHost.pinHash),
+        eq(hosts.pinHmac, pinHmac),
+        or(isNull(hosts.pinExpiresAt), gt(hosts.pinExpiresAt, now)),
+      ));
 
     if (!pinConsumed.changes) {
       // 另一个并发请求已消费此 PIN
@@ -706,7 +715,15 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
 
   // --- POST /auth/logout ---
   // Web 客户端主动登出时清除 httpOnly cookie（02a-S11）
-  fastify.post('/auth/logout', async (_request, reply) => {
+  fastify.post('/auth/logout', {
+    config: {
+      rateLimit: {
+        max: 60,
+        timeWindow: '1 minute',
+        keyGenerator: authOrIpRateLimitKey,
+      },
+    },
+  }, async (_request, reply) => {
     clearCookies(reply);
     return reply.send({
       success: true,
@@ -820,6 +837,7 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
         { sessionId, reason: 'revoked_by_host', timestamp: Date.now() },
         4003,
         'Session revoked',
+        sessionId,
       );
       if (!notified) {
         request.log.warn({ clientId: session[0].clientId, sessionId }, 'revoke: client not connected, WS notify/disconnect skipped');

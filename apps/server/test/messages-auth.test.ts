@@ -59,9 +59,11 @@ function extractCookie(setCookie: string | string[] | undefined, name: string): 
 
 describe('GET/POST /messages/:sessionId — 鉴权边界 (P0-1)', () => {
   let hostToken = '';
+  let hostId = '';
   let accessToken = '';
   let refreshToken = '';
   let sessionId = '';
+  let clientId = '';
 
   beforeAll(async () => {
     const reg = await request('POST', '/auth/register-host', {
@@ -70,6 +72,7 @@ describe('GET/POST /messages/:sessionId — 鉴权边界 (P0-1)', () => {
       version: '1.0.0',
     });
     hostToken = reg.data.data.token;
+    hostId = reg.data.data.hostId;
 
     const pinRes = await request(
       'POST',
@@ -79,14 +82,51 @@ describe('GET/POST /messages/:sessionId — 鉴权边界 (P0-1)', () => {
     );
     const pin = pinRes.data.data.pin;
 
+    clientId = 'messages-auth-test-client-' + Date.now();
     const connectRes = await request('POST', '/auth/connect', {
       pin,
-      clientId: 'messages-auth-test-client-' + Date.now(),
+      clientId,
       clientLabel: 'Messages Auth Test',
     });
     accessToken = extractCookie(connectRes.headers['set-cookie'], 'rb_access');
     refreshToken = extractCookie(connectRes.headers['set-cookie'], 'rb_refresh');
     sessionId = connectRes.data.data.sessionId;
+  });
+
+  it('自建 Host 冒用 victim clientId 连接后，不能读写 victim 的会话', async () => {
+    // 攻击者注册自己的 Host，并用 victim 的 clientId 连接拿到合法令牌
+    const attackerReg = await request('POST', '/auth/register-host', {
+      name: 'MessagesAuthAttackerHost',
+      os: 'linux',
+      version: '1.0.0',
+    });
+    const attackerHostToken = attackerReg.data.data.token;
+    const attackerPin = (await request('POST', '/auth/generate-pin', { expiresIn: 300 }, {
+      Authorization: `Bearer ${attackerHostToken}`,
+    })).data.data.pin;
+    const attackerConnect = await request('POST', '/auth/connect', {
+      pin: attackerPin,
+      clientId,
+      clientLabel: 'Attacker',
+    });
+    expect(attackerConnect.status).toBe(200);
+    const attackerAccess = extractCookie(attackerConnect.headers['set-cookie'], 'rb_access');
+
+    const getVictim = await request('GET', `/messages/${sessionId}`, undefined, {
+      Authorization: `Bearer ${attackerAccess}`,
+    });
+    expect(getVictim.status).toBe(403);
+    expect(getVictim.data.error?.code).toBe('FORBIDDEN');
+
+    const postVictim = await request('POST', `/messages/${sessionId}`, { content: 'injected' }, {
+      Authorization: `Bearer ${attackerAccess}`,
+    });
+    expect(postVictim.status).toBe(403);
+
+    const readVictim = await request('POST', `/messages/${sessionId}/read`, {}, {
+      Authorization: `Bearer ${attackerAccess}`,
+    });
+    expect(readVictim.status).toBe(403);
   });
 
   it('合法 access token 可正常读取消息历史', async () => {
@@ -135,6 +175,24 @@ describe('GET/POST /messages/:sessionId — 鉴权边界 (P0-1)', () => {
     });
     expect(res.status).toBe(403);
     expect(res.data.error?.code).toBe('SESSION_REVOKED');
+  });
+
+  it('会话吊销后，旧 access token 不能继续访问历史/安全日志/主机状态', async () => {
+    const history = await request('GET', '/messages/client/history', undefined, {
+      Authorization: `Bearer ${accessToken}`,
+    });
+    expect(history.status).toBe(403);
+    expect(history.data.error?.code).toBe('SESSION_REVOKED');
+
+    const logs = await request('GET', '/security-logs', undefined, {
+      Authorization: `Bearer ${accessToken}`,
+    });
+    expect(logs.status).toBe(401);
+
+    const status = await request('GET', `/hosts/${hostId}/status`, undefined, {
+      Authorization: `Bearer ${accessToken}`,
+    });
+    expect(status.status).toBe(401);
   });
 });
 

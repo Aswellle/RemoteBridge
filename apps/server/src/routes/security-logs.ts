@@ -10,6 +10,8 @@ import { securityLogs } from '../db/schema';
 import { eq, and, or, desc, gte, lte, count } from 'drizzle-orm';
 import { verifyAccessToken, extractTokenFromHeader, extractTokenFromRequest } from '../utils/jwt';
 import { verifyHostTokenActive } from '../utils/host-token-check';
+import { checkClientSession } from '../utils/session-auth';
+import { authOrIpRateLimitKey } from '../utils/rate-limit-key';
 import type { ApiResponse, SecurityLog, AccessLog } from '@remotebridge/shared';
 
 // ===== POST /security-logs 合法事件类型 =====
@@ -43,13 +45,18 @@ interface CreateSecurityLogBody {
 // Host 与 Client token 均可查询安全日志，但都只能看自己关联主机的数据：
 // host → 自己（sub）；client → token 中绑定的 hostId。
 // 用 verifyAccessToken（拒绝 refresh token），与其他路由一致。
-function resolveScopedHostId(token: string): string {
+async function resolveScopedHostId(token: string): Promise<string> {
   const payload = verifyAccessToken(token);
   if (payload.type === 'host') {
     verifyHostTokenActive(token);
     return payload.sub;
   }
-  if (payload.type === 'client' && payload.hostId) return payload.hostId;
+  if (payload.type === 'client' && payload.hostId) {
+    // 已吊销/过期会话的访问令牌不能继续查询安全日志
+    const status = await checkClientSession(payload);
+    if (status !== 'active') throw new Error('Client session is not active');
+    return payload.hostId;
+  }
   throw new Error('Invalid token type');
 }
 
@@ -99,7 +106,7 @@ export async function securityLogsRoutes(fastify: FastifyInstance): Promise<void
 
         let hostId: string;
         try {
-          hostId = resolveScopedHostId(token);
+          hostId = await resolveScopedHostId(token);
         } catch {
           return reply.code(401).send({
             success: false,
@@ -194,7 +201,15 @@ export async function securityLogsRoutes(fastify: FastifyInstance): Promise<void
   // --- POST /security-logs ---
   // Host 上报安全/访问事件（仅限 Host JWT）。
   // apps/desktop 的 audit-logger.ts 在每次文件访问和安全事件后调用此接口。
-  fastify.post<{ Body: CreateSecurityLogBody }>('/security-logs', async (request, reply) => {
+  fastify.post<{ Body: CreateSecurityLogBody }>('/security-logs', {
+    config: {
+      rateLimit: {
+        max: 600,
+        timeWindow: '1 minute',
+        keyGenerator: authOrIpRateLimitKey,
+      },
+    },
+  }, async (request, reply) => {
     const token = extractTokenFromHeader(request.headers.authorization);
     if (!token) {
       return reply.code(401).send({
@@ -277,7 +292,7 @@ export async function securityLogsRoutes(fastify: FastifyInstance): Promise<void
 
       let hostId: string;
       try {
-        hostId = resolveScopedHostId(token);
+        hostId = await resolveScopedHostId(token);
       } catch {
         return reply.code(401).send({
           success: false,
@@ -328,7 +343,7 @@ export async function securityLogsRoutes(fastify: FastifyInstance): Promise<void
 
     let hostId: string;
     try {
-      hostId = resolveScopedHostId(token);
+      hostId = await resolveScopedHostId(token);
     } catch {
       return reply.code(401).send({
         success: false,

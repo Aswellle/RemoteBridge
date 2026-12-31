@@ -69,10 +69,19 @@ export function registerClient(clientId: string, ws: WebSocket, hostId?: string,
   // 必须清掉上一次的残留值，否则界面会显示已失效的版本号
   if (version) clientVersions.set(clientId, version);
   else clientVersions.delete(clientId);
+  // 同一 clientId 改连到另一个 Host 时，先清掉旧 Host 的反向索引，
+  // 否则旧 Host 的 getHostClients/clearHostClients 会误操作这个客户端。
+  const previousHostId = sessionRooms.get(clientId);
+  if (previousHostId && previousHostId !== hostId) {
+    hostClients.get(previousHostId)?.delete(clientId);
+    if (hostClients.get(previousHostId)?.size === 0) hostClients.delete(previousHostId);
+  }
   if (hostId) {
     sessionRooms.set(clientId, hostId);
     if (!hostClients.has(hostId)) hostClients.set(hostId, new Set());
     hostClients.get(hostId)!.add(clientId);
+  } else {
+    sessionRooms.delete(clientId);
   }
 }
 
@@ -144,7 +153,10 @@ export function forEachClientOfHost(hostId: string, fn: (clientId: string, ws: W
 // Host 下线：移除其所有 Client 的房间映射，返回受影响的 clientId 列表
 export function clearHostClients(hostId: string): string[] {
   const clients = getHostClients(hostId);
-  clients.forEach((clientId) => sessionRooms.delete(clientId));
+  // 仅清理仍指向本 Host 的映射，避免误删已改连到其他 Host 的同名 clientId
+  clients.forEach((clientId) => {
+    if (sessionRooms.get(clientId) === hostId) sessionRooms.delete(clientId);
+  });
   hostClients.delete(hostId);
   return clients;
 }

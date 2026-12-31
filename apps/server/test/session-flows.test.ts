@@ -77,6 +77,8 @@ describe('会话内多场景验证 (P1-14)', () => {
     const FILE = buildTestFile(FILE_SIZE);
     let tokenSeq = 0;
     const issuedTokens = new Map<string, string>();
+    // 模拟代理兑换阶段 Host 一次性失败：失败路径不应消耗单次资源授权
+    let failNextProxyDownload = false;
 
     beforeAll(() => {
       // 模拟桌面端 Host：签发单次令牌 + 响应 CMD_FETCH_FILE 分块
@@ -85,6 +87,18 @@ describe('会话内多场景验证 (P1-14)', () => {
 
         if (msg.type === 'CMD_REQUEST_DOWNLOAD' || msg.type === 'CMD_REQUEST_PREVIEW') {
           const { requestId, filePath } = msg.payload;
+          if (msg.type === 'CMD_REQUEST_DOWNLOAD' && failNextProxyDownload) {
+            failNextProxyDownload = false;
+            hostWs.send(
+              JSON.stringify({
+                id: 'err-' + requestId,
+                type: 'RESP_DOWNLOAD_ERROR',
+                payload: { requestId, code: 'FILE_NOT_FOUND', message: '模拟临时失败' },
+                timestamp: Date.now(),
+              }),
+            );
+            return;
+          }
           const token = `tk-${++tokenSeq}`;
           issuedTokens.set(token, filePath);
           const isPreview = msg.type === 'CMD_REQUEST_PREVIEW';
@@ -284,6 +298,9 @@ describe('会话内多场景验证 (P1-14)', () => {
 
       const ready = await readyPromise;
       expect(ready.resourceId).toBeTruthy();
+      // Host 本机令牌 URL 必须在转发给 Client 前被剥离，浏览器只拿 resourceId
+      expect(ready.downloadUrl).toBeUndefined();
+      expect(ready.previewUrl).toBeUndefined();
       // 服务端签发的是 UUID；先固定格式再做 URL 拼接，避免把 Host 返回的
       // 任意字符串直接当成路径拼进测试请求。
       const resourceId = String(ready.resourceId);
@@ -303,6 +320,37 @@ describe('会话内多场景验证 (P1-14)', () => {
       expect(second.status).toBe(404);
       const secondBody = await second.json();
       expect(secondBody.error?.code).toBe('RESOURCE_NOT_FOUND');
+    });
+
+    it('opaque resourceId：Host 拒绝/失败不消耗单次授权，重试仍可成功下载', async () => {
+      const requestId = `res-retry-${Date.now()}`;
+      const ready = await requestDownload(clientWs, requestId, session.sessionId, '/data/retry.bin');
+      const resourceId = String(ready.resourceId);
+      expect(resourceId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      const resourceUrl = `${API_BASE}/proxy/resource/${encodeURIComponent(resourceId)}`;
+
+      // 第一次兑换：Host 返回错误 → 502，但资源授权不应被消费
+      failNextProxyDownload = true;
+      const failed = await fetch(resourceUrl, {
+        headers: { Cookie: `rb_access=${session.accessToken}` },
+      });
+      expect(failed.status).toBe(502);
+      const failedBody = await failed.json();
+      expect(failedBody.error?.code).toBe('FILE_NOT_FOUND');
+
+      // 第二次兑换同一 resourceId：Host 恢复正常 → 200 且内容完整
+      const retried = await fetch(resourceUrl, {
+        headers: { Cookie: `rb_access=${session.accessToken}` },
+      });
+      expect(retried.status).toBe(200);
+      const body = Buffer.from(await retried.arrayBuffer());
+      expect(body.equals(FILE)).toBe(true);
+
+      // 成功消费后再次兑换 → 404
+      const afterConsumed = await fetch(resourceUrl, {
+        headers: { Cookie: `rb_access=${session.accessToken}` },
+      });
+      expect(afterConsumed.status).toBe(404);
     });
 
     it('opaque resourceId + Range：206 + Content-Range + 字节切片一致（下载续传走同一路由）', async () => {
