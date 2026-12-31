@@ -65,47 +65,69 @@ beforeEach(() => {
     requestedPath: null,
     dirError: null,
     dirEntries: [],
-    isLoadingDir: true,
+    isLoadingDir: false,
   });
 });
 
 describe('Relay ERROR 消息 — 文件列表加载态收敛', () => {
-  it('PEER_OFFLINE 会清掉 isLoadingDir，避免文件页卡在“加载中”', () => {
+  it('目录请求在途时 PEER_OFFLINE 会清掉 isLoadingDir 并写入 dirError', () => {
+    useAppStore.setState({ isLoadingDir: true, requestedPath: '/home/b' });
     dispatch({
       type: WSMessageType.ERROR,
       payload: { code: 'PEER_OFFLINE', message: '对方不在线' },
     });
 
     expect(useAppStore.getState().isLoadingDir).toBe(false);
+    expect(useAppStore.getState().dirError).toEqual({ path: '/home/b', message: '对方不在线' });
     expect(mocks.toastError).toHaveBeenCalledWith(
       '远程主机未连接',
       expect.objectContaining({ id: 'peer-offline' }),
     );
   });
 
-  it('RATE_LIMITED 同样结束加载态并提示稍后重试', () => {
+  it('RATE_LIMITED 不会污染 dirError（非目录请求）并提示稍后重试', () => {
     dispatch({
       type: WSMessageType.ERROR,
       payload: { code: 'RATE_LIMITED', message: '消息发送过于频繁，请稍后再试' },
     });
 
     expect(useAppStore.getState().isLoadingDir).toBe(false);
+    expect(useAppStore.getState().dirError).toBeNull();
     expect(mocks.toastWarning).toHaveBeenCalledWith(
       '操作过于频繁',
       expect.objectContaining({ id: 'rate-limited' }),
     );
   });
 
-  it('未知错误码也会结束加载态，不让请求悬空', () => {
+  it('未知错误码也会结束加载态并写入 dirError，不让请求悬空', () => {
+    useAppStore.setState({ isLoadingDir: true });
     dispatch({
       type: WSMessageType.ERROR,
       payload: { code: 'SOMETHING_ELSE', message: '内部错误' },
     });
 
     expect(useAppStore.getState().isLoadingDir).toBe(false);
+    expect(useAppStore.getState().dirError).toEqual({ path: null, message: '内部错误' });
     expect(mocks.toastError).toHaveBeenCalledWith(
       '操作失败',
       expect.objectContaining({ id: 'ws-error' }),
     );
+  });
+
+  it('非目录加载期间的无关 ERROR 不会让文件页进入目录错误态', () => {
+    useAppStore.setState({
+      currentPath: '/home/a',
+      dirEntries: [{ name: 'keep.txt', path: '/home/a/keep.txt', type: 'file', size: 1, modifiedAt: 1, extension: 'txt', isPreviewable: true }],
+      isLoadingDir: false,
+    });
+    dispatch({
+      type: WSMessageType.ERROR,
+      payload: { code: 'MESSAGE_PERSIST_FAILED', message: '消息保存失败' },
+    });
+
+    expect(useAppStore.getState().isLoadingDir).toBe(false);
+    expect(useAppStore.getState().dirError).toBeNull();
+    expect(useAppStore.getState().currentPath).toBe('/home/a');
+    expect(useAppStore.getState().dirEntries).toHaveLength(1);
   });
 });

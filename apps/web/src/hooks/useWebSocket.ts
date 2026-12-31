@@ -318,6 +318,7 @@ export class WebSocketManager {
           this.store.getState().setSharedRoots?.(entries);
         }
         this.store.getState().setDirError?.(null);
+        this.store.getState().setRequestedPath?.(null);
         this.store.getState().setIsLoadingDir(false);
         break;
       }
@@ -442,10 +443,15 @@ export class WebSocketManager {
         // 消息停在「已保存」。Host 回来后补投一次，幂等键保证不会重复落库
         this.store.getState().redeliverMessageOutbox();
         // 主机离线期间发出的目录请求只会收到 PEER_OFFLINE，列表仍是空的；
-        // 主机回来后自动补一次，用户不用手动刷新页面
+        // 主机回来后自动补一次，用户不用手动刷新页面。
+        // 若离线前目录请求失败留下了 dirError，按失败目标（根列表 path 为 null）重试并清错
         {
-          const { isLoadingDir, currentPath, dirEntries, listAllowed, listDir } = this.store.getState();
-          if (currentPath) {
+          const { isLoadingDir, currentPath, dirEntries, dirError, listAllowed, listDir } =
+            this.store.getState();
+          if (dirError) {
+            if (dirError.path) listDir(dirError.path);
+            else listAllowed();
+          } else if (currentPath) {
             if (isLoadingDir || dirEntries.length === 0) listDir(currentPath);
           } else if (isLoadingDir || dirEntries.length === 0) {
             listAllowed();
@@ -557,9 +563,12 @@ export class WebSocketManager {
       case WSMessageType.ERROR: {
         // Relay 无法投递（PEER_OFFLINE）或限流时只会回 ERROR，不会回 RESP_DIR_ERROR。
         // 之前这里没有分支，目录请求的 loading 态就永远清不掉，文件页停在“加载中…”。
+        // 只有确有目录请求在途（isLoadingDir）时才把 ERROR 记成目录错误：
+        // 消息限流/上传失败等无关 ERROR 不应让文件页显示「无法打开该目录」。
         const p = message.payload as { code?: string; message?: string };
+        const wasLoadingDir = this.store.getState().isLoadingDir;
         this.store.getState().setIsLoadingDir(false);
-        if (this.store.getState().requestedPath !== undefined) {
+        if (wasLoadingDir) {
           this.store.getState().setDirError?.({
             path: this.store.getState().requestedPath ?? this.store.getState().currentPath,
             message: p?.message || (p?.code === 'PEER_OFFLINE' ? '远程主机未连接，暂时无法打开目录' : '目录请求失败，请稍后重试'),

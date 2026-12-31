@@ -97,8 +97,44 @@ describe('目录导航非乐观提交与权限闸门', () => {
       payload: { path: '/home/b', entries: [], parentPath: '/home', requestId: 'r1' } as never,
     });
     expect(useAppStore.getState().currentPath).toBe('/home/b');
+    expect(useAppStore.getState().requestedPath).toBeNull();
     expect(useAppStore.getState().dirError).toBeNull();
     expect(useAppStore.getState().isLoadingDir).toBe(false);
+  });
+
+  it('主机离线导致目录请求失败后，HOST_ONLINE 自动重试失败路径并清除 dirError', () => {
+    const ws = makeFakeWs();
+    useAppStore.setState({
+      wsInstance: ws,
+      currentPath: '/home/a',
+      dirEntries: [{
+        name: 'keep.txt', path: '/home/a/keep.txt', type: 'file', size: 1, modifiedAt: 1, extension: 'txt', isPreviewable: true,
+      }],
+      hostInfo: { hostId: 'h1', name: 'Office-PC', online: false } as never,
+    });
+
+    useAppStore.getState().listDir('/home/b');
+    dispatchWs({
+      type: WSMessageType.ERROR,
+      payload: { code: 'PEER_OFFLINE', message: '对方不在线' },
+    });
+    expect(useAppStore.getState().dirError).toEqual({ path: '/home/b', message: '对方不在线' });
+    ws.send.mockClear();
+
+    dispatchWs({ type: WSMessageType.HOST_ONLINE, payload: {} });
+    expect(useAppStore.getState().dirError).toBeNull();
+    expect(useAppStore.getState().requestedPath).toBe('/home/b');
+    const sent = JSON.parse(ws.send.mock.calls[0][0] as string);
+    expect(sent.type).toBe(WSMessageType.CMD_LIST_DIR);
+    expect(sent.payload.path).toBe('/home/b');
+
+    dispatchWs({
+      type: WSMessageType.RESP_DIR_LIST,
+      payload: { path: '/home/b', entries: [], parentPath: '/home', requestId: 'r3' } as never,
+    });
+    expect(useAppStore.getState().currentPath).toBe('/home/b');
+    expect(useAppStore.getState().requestedPath).toBeNull();
+    expect(useAppStore.getState().dirError).toBeNull();
   });
 
   it('RESP_DIR_ERROR 保留原 currentPath 与列表，并记录 dirError 供页内重试', () => {

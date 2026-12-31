@@ -242,6 +242,7 @@ export interface AppState {
   clearSession: () => void;
   setWsInstance: (ws: WebSocket | null) => void;
   setCurrentPath: (path: string | null) => void;
+  setRequestedPath: (path: string | null) => void;
   setDirError: (error: { path: string | null; message: string } | null) => void;
   setDirEntries: (entries: FileEntry[]) => void;
   setAllowedDirs: (dirs: AllowedDirectory[]) => void;
@@ -786,6 +787,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // 设置当前路径
   setCurrentPath: (path) => set({ currentPath: path }),
+
+  setRequestedPath: (path) => set({ requestedPath: path }),
 
   setDirError: (error) => set({ dirError: error }),
 

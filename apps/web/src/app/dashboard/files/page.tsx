@@ -425,7 +425,7 @@ export default function FilesPage() {
           )}
 
           <div className="mt-4 overflow-hidden rounded-lg border border-border bg-card">
-            {dirError ? (
+            {dirError && (
               <div role="alert" className="flex flex-col items-center gap-3 px-6 py-10 text-center">
                 <AlertCircle className="h-8 w-8 text-danger-text" aria-hidden="true" />
                 <p className="text-base font-medium text-foreground">无法打开该目录</p>
@@ -456,7 +456,8 @@ export default function FilesPage() {
                   )}
                 </div>
               </div>
-            ) : isLoadingDir ? (
+            )}
+            {dirError && dirEntries.length === 0 ? null : isLoadingDir && !dirError ? (
               <div role="status" className="py-3">
                 <span className="sr-only">正在加载目录…</span>
                 <FileList
