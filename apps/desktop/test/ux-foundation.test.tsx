@@ -140,7 +140,7 @@ describe('Desktop 状态透明与桌面交互习惯', () => {
     await emitStatus({ status: 'auth_recovering' });
     await act(async () => { presence.click(); });
     await settle();
-    expect(container.querySelector('#host-availability-heading')?.textContent).toContain('重新验证主机身份');
+    expect(container.querySelector('#host-availability-heading')?.textContent).toBe('连接凭证需要更新，正在恢复…');
 
     await emitStatus({ status: 'connected' });
     expect(container.querySelector('#host-availability-heading')?.textContent).toBe('主机已就绪，可远程访问');
