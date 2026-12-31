@@ -23,10 +23,12 @@ describe('file-permission 权限推算', () => {
     expect(isPathWithinRoot('/a/b', 'D:\\a')).toBe(false);
   });
 
-  it('浏览权限取最长匹配的白名单根', () => {
+  it('目录有效权限与 Host 下载授权同源：任一可下载根覆盖即为可下载', () => {
     expect(resolveBrowsePermission('/home/user/public/sub', ROOTS)).toBe('readonly');
     expect(resolveBrowsePermission('/home/user/public/uploads', ROOTS)).toBe('download');
     expect(resolveBrowsePermission('/home/user/public/uploads/deep', ROOTS)).toBe('download');
+    // 外层可下载根覆盖内层只读根：Host 下载授权允许，目录徽章不再误报只读
+    expect(resolveBrowsePermission('D:\\Share\\Readonly\\sub', ROOTS)).toBe('download');
     expect(resolveBrowsePermission(null, ROOTS)).toBeUndefined();
     expect(resolveBrowsePermission('/etc', ROOTS)).toBeUndefined();
   });
@@ -40,8 +42,13 @@ describe('file-permission 权限推算', () => {
     expect(canDownloadFile({ path: '/home/user/public/a.pdf', type: 'file' }, ROOTS)).toBe(false);
     expect(canDownloadFile({ path: '/home/user/docs/a.pdf', type: 'dir' }, ROOTS)).toBe(false);
 
-    // 未拉到根白名单时回退到条目 permission
-    expect(canDownloadFile({ path: '/x/a.txt', type: 'file' }, [])).toBe(true);
+    // 条目自带 Host 有效权限时优先（覆盖符号链接/嵌套根等 Host 侧判定结果）
+    expect(canDownloadFile({ path: '/home/user/public/a.pdf', type: 'file', permission: 'download' }, ROOTS)).toBe(true);
+    expect(canDownloadFile({ path: 'D:\\Share\\a.txt', type: 'file', permission: 'readonly' }, ROOTS)).toBe(false);
+
+    // 未携带权限且根白名单为空时 fail-closed，不再默认放行
+    expect(canDownloadFile({ path: '/x/a.txt', type: 'file' }, [])).toBe(false);
+    expect(canDownloadFile({ path: '/x/a.txt', type: 'file', permission: 'download' }, [])).toBe(true);
     expect(canDownloadFile({ path: '/x/a.txt', type: 'file', permission: 'readonly' }, [])).toBe(false);
   });
 });

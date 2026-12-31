@@ -113,11 +113,11 @@ export default function FilePreview({ filePath, fileName, fileExtension, onClose
   const handleDownload = useCallback(() => {
     try {
       const { requestDownload } = useAppStore.getState();
-      requestDownload(filePath);
+      requestDownload(filePath, { permission: downloadAllowed ? 'download' : 'readonly' });
     } catch (err) {
       logger.error('下载请求失败:', err);
     }
-  }, [filePath]);
+  }, [filePath, downloadAllowed]);
 
   // 在新标签页全屏打开文件 — 跳转到独立预览页
   const handleOpenNewTab = useCallback(() => {

@@ -307,16 +307,20 @@ export class WebSocketManager {
 
       case WSMessageType.RESP_DIR_LIST: {
         // path 为 null 表示白名单根列表；只有成功返回才提交 currentPath
-        const dirPayload = message.payload as { path?: string | null; entries?: unknown };
-        this.store.getState().setCurrentPath(dirPayload.path ?? null);
+        const dirPayload = message.payload as { path?: string | null; entries?: unknown; requestId?: string };
         // 异常响应（entries 缺失/非数组）不得进 store——FileList .map 会白屏
         const entries = Array.isArray(dirPayload.entries) ? dirPayload.entries : [];
-        this.store.getState().setDirEntries(entries);
         // 根白名单（path === null）条目携带各共享目录的 permission，同步到 sharedRoots
-        // 供子目录（FileEntry.permission 为 undefined）推算只读/可下载权限
+        // 供缺少条目权限（旧版 Host）时推算只读/可下载权限
         if (dirPayload.path == null) {
           this.store.getState().setSharedRoots?.(entries);
+          // 后台静默刷新（HOST_DIRS_UPDATED）：只同步根权限，不覆盖当前正在浏览的目录与错误态
+          if (this.store.getState().consumeRootsRefresh?.(dirPayload.requestId)) {
+            break;
+          }
         }
+        this.store.getState().setCurrentPath(dirPayload.path ?? null);
+        this.store.getState().setDirEntries(entries);
         this.store.getState().setDirError?.(null);
         this.store.getState().setRequestedPath?.(null);
         this.store.getState().setIsLoadingDir(false);
@@ -324,8 +328,13 @@ export class WebSocketManager {
       }
 
       case WSMessageType.RESP_DIR_ERROR: {
+        const errPayload = message.payload as { requestId?: string; code?: string; message?: string };
+        // 后台静默刷新根白名单失败：保持现有权限与目录视图，不弹错也不影响 loading 态
+        if (this.store.getState().consumeRootsRefresh?.(errPayload.requestId)) {
+          break;
+        }
         this.store.getState().setIsLoadingDir(false);
-        const rawMsg = (message.payload as any).message || '目录访问被拒绝';
+        const rawMsg = errPayload.message || '目录访问被拒绝';
         const failedPath = this.store.getState().requestedPath ?? this.store.getState().currentPath;
         this.store.getState().setDirError?.({ path: failedPath, message: rawMsg });
         logger.error('目录访问错误:', rawMsg);
@@ -552,10 +561,13 @@ export class WebSocketManager {
       }
 
       case WSMessageType.HOST_DIRS_UPDATED: {
-        // Host 目录/权限发生变更：若当前正在浏览根白名单列表则立即刷新，否则静默记录
-        const { currentPath, listAllowed } = this.store.getState();
+        // Host 目录/权限发生变更：根视图直接重新拉取；浏览子目录时静默刷新根白名单，
+        // 让权限徽章与下载/只读入口立即与 Host 最新权限同步，且不打断当前目录
+        const { currentPath, listAllowed, refreshSharedRoots } = this.store.getState();
         if (currentPath === null) {
           listAllowed();
+        } else {
+          refreshSharedRoots?.();
         }
         break;
       }

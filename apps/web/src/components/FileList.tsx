@@ -5,7 +5,7 @@ import { Folder, File, FileText, FileCode, FileImage, FileVideo, FileAudio, File
 import { toast } from 'sonner';
 import type { LucideIcon } from 'lucide-react';
 import { Skeleton } from '@/components/ui/Skeleton';
-import { buildDownloadRootPrefixes, canDownloadFile, canDownloadFileWithPrefixes, type SharedRootEntry } from '@/lib/file-permission';
+import { buildDownloadRootPrefixes, canDownloadFileWithPrefixes, type SharedRootEntry } from '@/lib/file-permission';
 import { FileEntry } from '@remotebridge/shared';
 import { formatFileSize, formatRelativeTime, getFileCategory } from '@remotebridge/shared';
 import {
@@ -404,7 +404,7 @@ export default function FileList({ entries, onDirClick, onFileClick, onBulkDownl
                   onDirClick={onDirClick}
                   onFileClick={onFileClick}
                   onDownload={onDownload}
-                  sharedRoots={sharedRoots}
+                  downloadable={canDownloadCached(entry)}
                   isRootView={isRootView}
                   selected={selectedPaths.has(entry.path)}
                   selectionDisabled={!selectedPaths.has(entry.path) && selectedPaths.size >= MAX_BULK_DOWNLOAD}
@@ -451,7 +451,8 @@ interface FileRowProps {
   onDirClick: (path: string) => void;
   onFileClick: (entry: FileEntry) => void;
   onDownload?: (entry: FileEntry) => void;
-  sharedRoots?: SharedRootEntry[];
+  /** 是否可下载（由 FileList 用预归一化前缀统一计算后传入，避免每行重复归一化） */
+  downloadable?: boolean;
   isRootView?: boolean;
   selected?: boolean;
   selectionDisabled?: boolean;
@@ -469,7 +470,7 @@ const FileRow = memo(function FileRow({
   onDirClick,
   onFileClick,
   onDownload,
-  sharedRoots = EMPTY_SHARED_ROOTS,
+  downloadable = false,
   isRootView,
   selected = false,
   selectionDisabled = false,
@@ -495,8 +496,6 @@ const FileRow = memo(function FileRow({
     ? 'text-danger-text'
     : 'text-muted-foreground';
 
-  // 子目录条目 permission 为 undefined，结合共享根白名单推算（与 Host 下载授权一致）
-  const downloadable = canDownloadFile(entry, sharedRoots);
   const canDownload = Boolean(onDownload) && downloadable;
   const canSelect = downloadable && Boolean(onToggleSelected);
   const menuId = useMemo(() => `row-menu-${entry.path.replace(/[^a-zA-Z0-9_-]/g, '_').slice(-40)}`, [entry.path]);

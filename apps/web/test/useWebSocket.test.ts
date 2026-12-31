@@ -80,8 +80,10 @@ interface MockState {
   setCurrentPath: ReturnType<typeof vi.fn>;
   setDirError?: ReturnType<typeof vi.fn>;
   setSharedRoots?: ReturnType<typeof vi.fn>;
+  consumeRootsRefresh?: ReturnType<typeof vi.fn>;
   requestedPath?: string | null;
   listAllowed: ReturnType<typeof vi.fn>;
+  refreshSharedRoots: ReturnType<typeof vi.fn>;
   listDir: ReturnType<typeof vi.fn>;
   /** HOST_ONLINE 的补拉条件要读它；缺了会让整条分支抛异常并被 onmessage 的 catch 吞掉 */
   dirEntries: Array<{ name: string }>;
@@ -114,8 +116,10 @@ function createMockStore(sessionId: string | null = 'test-session') {
     setCurrentPath: vi.fn(),
     setDirError: vi.fn(),
     setSharedRoots: vi.fn(),
+    consumeRootsRefresh: vi.fn(() => false),
     requestedPath: null,
     listAllowed: vi.fn(),
+    refreshSharedRoots: vi.fn(),
     listDir: vi.fn(),
     dirEntries: [],
     isLoadingDir: false,
@@ -658,6 +662,50 @@ describe('WebSocketManager', () => {
       });
 
       expect(store.state.listAllowed).toHaveBeenCalled();
+    });
+
+    it('silently refreshes shared roots on HOST_DIRS_UPDATED while browsing a subdirectory', async () => {
+      const { store, ws } = await openConnectedSocket();
+      store.state.currentPath = '/share/sub';
+
+      dispatchMessage(ws, {
+        id: 'dir2',
+        type: 'HOST_DIRS_UPDATED',
+        payload: {},
+        timestamp: 1700000000000,
+        sessionId: 'test-session',
+      });
+
+      expect(store.state.refreshSharedRoots).toHaveBeenCalledTimes(1);
+      expect(store.state.listAllowed).not.toHaveBeenCalled();
+    });
+
+    it('does not overwrite the current directory when a background roots refresh responds', async () => {
+      const { store, ws } = await openConnectedSocket();
+      store.state.currentPath = '/share/sub';
+      store.state.setCurrentPath.mockClear();
+      store.state.setDirEntries.mockClear();
+      store.state.setSharedRoots!.mockClear();
+      store.state.consumeRootsRefresh!.mockReturnValueOnce(true);
+
+      dispatchMessage(ws, {
+        id: 'dir3',
+        type: 'RESP_DIR_LIST',
+        payload: {
+          path: null,
+          requestId: 'bg-1',
+          entries: [{ name: 'share', path: '/share', type: 'dir', permission: 'readonly' }],
+          parentPath: null,
+        },
+        timestamp: 1700000000000,
+        sessionId: 'test-session',
+      });
+
+      expect(store.state.setSharedRoots).toHaveBeenCalledWith([
+        { name: 'share', path: '/share', type: 'dir', permission: 'readonly' },
+      ]);
+      expect(store.state.setCurrentPath).not.toHaveBeenCalled();
+      expect(store.state.setDirEntries).not.toHaveBeenCalled();
     });
   });
 

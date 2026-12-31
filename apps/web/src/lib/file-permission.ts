@@ -53,9 +53,12 @@ export function canDownloadFileWithPrefixes(
   hasAnyRoots: boolean,
 ): boolean {
   if (entry.type !== 'file') return false;
+  // Host 下发的有效权限（已按 realpath 与可下载根计算）优先，保证嵌套根与符号链接判定与 Host 一致
   if (entry.permission === 'readonly') return false;
-  if (!hasAnyRoots) return true;
-  if (downloadPrefixes.length === 0) return false;
+  if (entry.permission === 'download') return true;
+  // 条目未携带权限（旧版 Host 或非列表来源路径）时按根白名单推算；
+  // 根白名单也未加载时按不可下载处理（fail-closed，最终授权仍由 Host 把关）
+  if (!hasAnyRoots || downloadPrefixes.length === 0) return false;
   const target = normalizeForMatch(entry.path);
   for (const root of downloadPrefixes) {
     if (isWithinNormalized(target, root)) return true;
@@ -63,37 +66,37 @@ export function canDownloadFileWithPrefixes(
   return false;
 }
 
-/** 当前目录的浏览权限（最长前缀根匹配）；无法从已知白名单判定时返回 undefined */
+/**
+ * 当前目录的有效下载权限（与 Host 下载授权同源：任一可下载根覆盖即为 download，
+ * 否则匹配到只读根为 readonly）；无法从已知白名单判定时返回 undefined。
+ */
 export function resolveBrowsePermission(
   currentPath: string | null | undefined,
   sharedRoots: readonly SharedRootEntry[],
 ): 'readonly' | 'download' | undefined {
   if (!currentPath) return undefined;
-  let best: { len: number; permission: 'readonly' | 'download' } | null = null;
+  const target = normalizeForMatch(currentPath);
+  let matched = false;
   for (const root of sharedRoots) {
-    if (!root.path || !root.permission) continue;
-    if (!isPathWithinRoot(currentPath, root.path)) continue;
-    const len = normalizeForMatch(root.path).value.length;
-    if (!best || len > best.len) {
-      best = { len, permission: root.permission };
-    }
+    if (!root.path) continue;
+    if (!isWithinNormalized(target, normalizeForMatch(root.path))) continue;
+    if (root.permission === 'download') return 'download';
+    if (root.permission) matched = true;
   }
-  return best?.permission;
+  return matched ? 'readonly' : undefined;
 }
 
 /**
- * 文件是否可下载：
- * - 已有根白名单时按 Host 规则（任一可下载根覆盖即可）判定；
- * - 尚未拉到根白名单时退回条目自带 permission（根列表响应中文件自带 permission）。
+ * 文件是否可下载（单入口实现，供未预计算前缀的调用方使用）：
+ * 优先信任条目自带的 Host 权限，其次按根白名单推算，无法判定时 fail-closed。
  */
 export function canDownloadFile(
   entry: Pick<FileEntry, 'path' | 'type' | 'permission'>,
   sharedRoots: readonly SharedRootEntry[],
 ): boolean {
-  if (entry.type !== 'file') return false;
-  if (entry.permission === 'readonly') return false;
-  if (sharedRoots.length === 0) return true;
-  return sharedRoots.some(
-    (root) => root.permission === 'download' && isPathWithinRoot(entry.path, root.path),
+  return canDownloadFileWithPrefixes(
+    entry,
+    buildDownloadRootPrefixes(sharedRoots),
+    sharedRoots.length > 0,
   );
 }

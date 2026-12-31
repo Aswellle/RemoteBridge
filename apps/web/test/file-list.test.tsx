@@ -32,6 +32,7 @@ const ENTRIES: FileEntry[] = [
     size: 2048,
     extension: 'pdf',
     isPreviewable: true,
+    permission: 'download',
   }),
   makeEntry({
     name: 'notes.txt',
@@ -40,6 +41,7 @@ const ENTRIES: FileEntry[] = [
     size: 12,
     extension: 'txt',
     isPreviewable: true,
+    permission: 'download',
   }),
 ];
 
@@ -298,7 +300,13 @@ describe('FileList', () => {
       { path: '/docs', type: 'dir' as const, permission: 'readonly' as const },
       { path: '/media', type: 'dir' as const, permission: 'download' as const },
     ];
-    await renderList({ sharedRoots: roots, onDownload: vi.fn(), onBulkDownload: vi.fn() });
+    // 旧版 Host 条目不带 permission，回退到根白名单推算
+    await renderList({
+      entries: [makeEntry({ name: 'report.pdf', path: '/docs/report.pdf', type: 'file', extension: 'pdf' })],
+      sharedRoots: roots,
+      onDownload: vi.fn(),
+      onBulkDownload: vi.fn(),
+    });
 
     // docs 根目录下的文件均不可下载也不可勾选；只有文件类型为 file 才涉及
     expect(document.querySelector('button[aria-label="下载 report.pdf"]')).toBeNull();
@@ -343,9 +351,9 @@ describe('FileList', () => {
 
   it('支持 Shift 连续选择、全选半选状态、取消选择、方向键移动焦点与 Escape 清空', async () => {
     const entries = [
-      makeEntry({ name: 'a.txt', path: '/a.txt', type: 'file', extension: 'txt', modifiedAt: 1700000000000 }),
-      makeEntry({ name: 'b.txt', path: '/b.txt', type: 'file', extension: 'txt', modifiedAt: 1700000001000 }),
-      makeEntry({ name: 'c.txt', path: '/c.txt', type: 'file', extension: 'txt', modifiedAt: 1700000002000 }),
+      makeEntry({ name: 'a.txt', path: '/a.txt', type: 'file', extension: 'txt', modifiedAt: 1700000000000, permission: 'download' }),
+      makeEntry({ name: 'b.txt', path: '/b.txt', type: 'file', extension: 'txt', modifiedAt: 1700000001000, permission: 'download' }),
+      makeEntry({ name: 'c.txt', path: '/c.txt', type: 'file', extension: 'txt', modifiedAt: 1700000002000, permission: 'download' }),
     ];
     const onBulkDownload = vi.fn();
     await renderList({ entries, onBulkDownload });
@@ -387,7 +395,7 @@ describe('FileList', () => {
 
   it('Shift 点选触发 selectRange 连续选中中间文件', async () => {
     const entries = [1, 2, 3, 4].map((i) =>
-      makeEntry({ name: `f${i}.txt`, path: `/f${i}.txt`, type: 'file', extension: 'txt' }),
+      makeEntry({ name: `f${i}.txt`, path: `/f${i}.txt`, type: 'file', extension: 'txt', permission: 'download' }),
     );
     await renderList({ entries, onBulkDownload: vi.fn() });
     const cb1 = document.querySelector('input[aria-label="选择 f1.txt"]') as HTMLInputElement;

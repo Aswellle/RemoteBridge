@@ -172,6 +172,8 @@ export interface AppState {
   allowedDirs: AllowedDirectory[];
   /** 主机共享白名单根列表（由 CMD_LIST_ALLOWED 响应的 FileEntry 同步；用于子目录权限推算与面包屑边界） */
   sharedRoots: FileEntry[];
+  /** 后台静默刷新根白名单的在途 requestId 列表；匹配的响应只更新 sharedRoots，不覆盖当前目录 */
+  pendingRootsRefreshIds: string[];
   isLoadingDir: boolean;
 
   // 消息
@@ -286,14 +288,22 @@ export interface AppState {
   connect: (pin: string, clientLabel: string) => Promise<void>;
   disconnect: () => void;
   listAllowed: () => void;
+  /** 浏览子目录时静默刷新根白名单（HOST_DIRS_UPDATED），只更新 sharedRoots 不切换当前目录 */
+  refreshSharedRoots: () => void;
+  /** 消费后台静默刷新请求；requestId 不匹配返回 false */
+  consumeRootsRefresh: (requestId?: string) => boolean;
   listDir: (path: string) => void;
   /**
    * 请求下载。
    *
    * `promptSaveTarget` 为 true（默认）时在本次调用栈内同步弹出保存位置选择，
    * 拿到可在刷新后复用的目标句柄；批量下载应传 false，避免连续弹出多个对话框。
+   * `permission` 为列表条目携带的 Host 有效权限，用于根白名单尚未加载时仍能正确放行/拦截。
    */
-  requestDownload: (filePath: string, options?: { promptSaveTarget?: boolean }) => void;
+  requestDownload: (
+    filePath: string,
+    options?: { promptSaveTarget?: boolean; permission?: FileEntry['permission'] },
+  ) => void;
   /** 以原 downloadId 作为 requestId 重新申请下载授权，用于断点续传 */
   requestDownloadResume: (downloadId: string) => boolean;
   /** 页面刷新后把未完成的下载放回列表并重新申请授权 */
@@ -749,6 +759,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   dirEntries: [],
   allowedDirs: [],
   sharedRoots: [],
+  pendingRootsRefreshIds: [],
   isLoadingDir: false,
   messages: [],
   unreadCount: 0,
@@ -779,6 +790,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       hostInfo: null,
       connectionStatus: 'disconnected',
       sharedRoots: [],
+      pendingRootsRefreshIds: [],
     });
   },
 
@@ -1451,6 +1463,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       dirEntries: [],
       allowedDirs: [],
       sharedRoots: [],
+      pendingRootsRefreshIds: [],
       currentPath: null,
       requestedPath: null,
       dirError: null,
@@ -1486,6 +1499,30 @@ export const useAppStore = create<AppState>((set, get) => ({
     wsInstance.send(JSON.stringify(message));
   },
 
+  // 浏览子目录时静默刷新根白名单：只同步 sharedRoots，不触碰 currentPath / dirEntries / dirError
+  refreshSharedRoots: () => {
+    const { wsInstance, sessionId } = get();
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) return;
+    const requestId = crypto.randomUUID();
+    set({ pendingRootsRefreshIds: [...get().pendingRootsRefreshIds, requestId] });
+    const message: WSMessage = {
+      id: crypto.randomUUID(),
+      type: WSMessageType.CMD_LIST_ALLOWED,
+      payload: { requestId },
+      timestamp: Date.now(),
+      sessionId: sessionId || undefined,
+    };
+    wsInstance.send(JSON.stringify(message));
+  },
+
+  consumeRootsRefresh: (requestId) => {
+    if (!requestId) return false;
+    const pending = get().pendingRootsRefreshIds;
+    if (!pending.includes(requestId)) return false;
+    set({ pendingRootsRefreshIds: pending.filter((id) => id !== requestId) });
+    return true;
+  },
+
   // 列出目录
   listDir: (path) => {
     const { wsInstance, sessionId } = get();
@@ -1519,9 +1556,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       showErrorToast('下载失败', '未连接到远程主机');
       return;
     }
-    // 权限闸门：只读目录下的文件不发出注定被 Host 拒绝的请求（对任意入口统一兜底）
-    if (sharedRoots.length > 0 && !canDownloadFile({ path: filePath, type: 'file' }, sharedRoots)) {
-      showErrorToast('无法下载此文件', '该文件所在的共享目录为只读权限，仅支持在线预览');
+    // 权限闸门：只读目录下的文件不发出注定被 Host 拒绝的请求（对任意入口统一兜底）。
+    // 条目携带的 Host 权限优先；既无权限又无根白名单时 fail-closed，避免误放行。
+    const entryPermission = options?.permission;
+    if (!canDownloadFile({ path: filePath, type: 'file', permission: entryPermission }, sharedRoots)) {
+      showErrorToast(
+        '无法下载此文件',
+        sharedRoots.length === 0 && !entryPermission
+          ? '尚未获取共享目录权限，请稍后重试'
+          : '该文件所在的共享目录为只读权限，仅支持在线预览',
+      );
       return;
     }
 

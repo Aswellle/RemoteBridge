@@ -60,6 +60,7 @@ export default function FilesPage() {
     path: string;
     name: string;
     extension: string;
+    permission?: FileEntry['permission'];
   } | null>(null);
 
   // 上传：拖拽投放与按钮选择都先进入确认框，由用户确认保存位置与同名策略
@@ -147,6 +148,7 @@ export default function FilesPage() {
       path: entry.path,
       name: entry.name,
       extension: entry.extension,
+      permission: entry.permission,
     });
   };
 
@@ -157,7 +159,7 @@ export default function FilesPage() {
     const allowed = entries.filter((entry) => canDownloadFile(entry, sharedRoots));
     const skipped = entries.length - allowed.length;
     for (const entry of allowed) {
-      requestDownload(entry.path, { promptSaveTarget: false });
+      requestDownload(entry.path, { promptSaveTarget: false, permission: entry.permission });
     }
     if (allowed.length > 0) {
       toast.success('已加入下载队列', {
@@ -173,7 +175,7 @@ export default function FilesPage() {
   // 行内下载：用户明确点了某一个文件，保留保存位置选择器；
   // 只有批量下载才跳过（连续弹窗会被浏览器拦截）
   const handleDownload = (entry: FileEntry) => {
-    requestDownload(entry.path);
+    requestDownload(entry.path, { permission: entry.permission });
   };
 
   // 选中文件后先进入确认框：拖拽投放与按钮选择共用同一条流程
@@ -329,6 +331,8 @@ export default function FilesPage() {
     return <NotConnected icon={FolderOpen} description="连接后可浏览远程主机的共享目录和文件" />;
   }
 
+  const browsePermission = resolveBrowsePermission(currentPath, sharedRoots);
+
   return (
     <>
       {/* 桌面端（xl+）：固定双栏，左右各自在自己的区域内滚动，互不带动整页滚动 */}
@@ -399,22 +403,22 @@ export default function FilesPage() {
           </div>
 
           {/* 文件列表：用扁平边框建立边界，不再使用悬浮阴影卡片 */}
-          {/* 目录权限透明：进入子目录后 FileEntry.permission 为空，这里根据共享白名单根常显权限 */}
+          {/* 目录权限透明：按与 Host 下载授权同源的规则常显当前目录权限（新 Host 条目自带权限，旧 Host 由根白名单推算） */}
           {currentPath && (
             <div
               className={`mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-3 py-2 text-xs ${
-                resolveBrowsePermission(currentPath, sharedRoots) === 'readonly'
+                browsePermission === 'readonly'
                   ? 'bg-secondary text-foreground'
                   : 'bg-secondary/50 text-muted-foreground'
               }`}
             >
-              {resolveBrowsePermission(currentPath, sharedRoots) === 'readonly' ? (
+              {browsePermission === 'readonly' ? (
                 <>
                   <Eye className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="font-medium">只读目录</span>
                   <span className="text-muted-foreground">可浏览与在线预览，不支持下载原文件</span>
                 </>
-              ) : resolveBrowsePermission(currentPath, sharedRoots) === 'download' ? (
+              ) : browsePermission === 'download' ? (
                 <>
                   <Download className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="font-medium text-foreground">可下载目录</span>
@@ -540,7 +544,10 @@ export default function FilesPage() {
           filePath={previewFile.path}
           fileName={previewFile.name}
           fileExtension={previewFile.extension}
-          canDownload={canDownloadFile({ path: previewFile.path, type: 'file' }, sharedRoots)}
+          canDownload={canDownloadFile(
+            { path: previewFile.path, type: 'file', permission: previewFile.permission },
+            sharedRoots,
+          )}
           onClose={() => setPreviewFile(null)}
         />
       )}
