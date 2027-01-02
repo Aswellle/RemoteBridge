@@ -9,6 +9,9 @@
  * 无障碍语义：info / success / warning 使用 polite 的 role="status"，只有
  * error 这类需要立即处理的阻断性错误才使用 assertive 的 role="alert"；
  * 容器本身不再声明 live 区域，避免与子项重复播报。
+ *
+ * 停留时长：普通提示 8 秒自动消失；错误提示与带动作（重试/去设置）的提示
+ * 必须保留到用户主动关闭——自动消失会让失败原因和补救入口悄悄错过。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { X, Info, AlertTriangle, CheckCircle2 } from 'lucide-react';
@@ -47,6 +50,11 @@ function toastKey(t: Pick<ToastMessage, 'variant' | 'title' | 'description'>): s
   return `${t.variant}\u0000${t.title}\u0000${t.description ?? ''}`;
 }
 
+/** 只有普通提示才自动消失；错误与带动作的提示需用户处理 */
+function isDismissible(t: Pick<ToastMessage, 'variant' | 'action'>): boolean {
+  return t.variant !== 'error' && !t.action;
+}
+
 export function ToastContainer() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   /** 与 toasts 同步的镜像，供同一事件循环内连续触发的 showToast 合并/限流 */
@@ -82,8 +90,8 @@ export function ToastContainer() {
       const key = toastKey(t);
       const existing = toastsRef.current.find((x) => toastKey(x) === key);
       if (existing) {
-        // 重复提示合并为同一条，并重新计时
-        scheduleDismiss(existing.id);
+        // 重复提示合并为同一条；只有可自动消失的才重新计时
+        if (isDismissible(existing)) scheduleDismiss(existing.id);
         return;
       }
       let next = [...toastsRef.current, t];
@@ -94,7 +102,7 @@ export function ToastContainer() {
       }
       toastsRef.current = next;
       setToasts(next);
-      scheduleDismiss(t.id);
+      if (isDismissible(t)) scheduleDismiss(t.id);
     };
     listeners.push(handler);
     return () => {
@@ -129,7 +137,7 @@ function ToastItem({ toast, onClose }: { toast: ToastMessage; onClose: () => voi
 
   return (
     <div
-      className={`flex w-80 items-start gap-3 rounded-lg border p-3 shadow-lg ${v.box}`}
+      className={`flex w-80 max-w-[calc(100vw-3rem)] items-start gap-3 rounded-lg border p-3 shadow-lg ${v.box}`}
       role={isError ? 'alert' : 'status'}
       aria-live={isError ? 'assertive' : 'polite'}
       aria-atomic="true"
