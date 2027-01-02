@@ -93,7 +93,7 @@ export default function NotConnected({
   };
 
   return (
-    <div className="flex h-full items-center justify-center p-6 sm:p-8" role="status" aria-live="polite">
+    <div className="flex h-full items-center justify-center p-6 sm:p-8">
       <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 text-left">
         <div className="flex items-start gap-4">
           <div
@@ -109,14 +109,18 @@ export default function NotConnected({
             <StatusIcon className={`h-5 w-5 ${isConnecting ? 'animate-spin' : ''}`} />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-base font-semibold text-foreground">{view.title}</p>
-            {hostInfo?.name && (
-              <p className="mt-0.5 text-xs text-muted-foreground">目标主机：{hostInfo.name}</p>
-            )}
-            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{view.description}</p>
-            <p className="mt-2 text-xs text-muted-foreground">
-              会话仍然保留，恢复后本页会自动更新，无需重新输入连接码。
-            </p>
+            {/* 实时区域只包状态文案：扩到按钮上会把按钮名称当成状态一起播报，
+                重新连接时还会重复念一遍操作入口 */}
+            <div role="status" aria-live="polite">
+              <p className="text-base font-semibold text-foreground">{view.title}</p>
+              {hostInfo?.name && (
+                <p className="mt-0.5 text-xs text-muted-foreground">目标主机：{hostInfo.name}</p>
+              )}
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{view.description}</p>
+              <p className="mt-2 text-xs text-muted-foreground">
+                会话仍然保留，恢复后本页会自动更新，无需重新输入连接码。
+              </p>
+            </div>
 
             <div className="mt-5 flex flex-wrap items-center gap-2">
               {view.canRetry && (
