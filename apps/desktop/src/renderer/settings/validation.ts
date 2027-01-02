@@ -5,14 +5,15 @@
  * 的校验口径保持一致，让用户在输入时就知道哪里不合法，而不是点「保存」后才弹错误。
  */
 
+import {
+  isLoopbackHostname,
+  isSystemProtectedPath,
+  type ProtectedPathPlatform,
+} from '@remotebridge/shared';
+
 export interface FieldValidation {
   valid: boolean;
   error?: string;
-}
-
-function isLoopbackHost(hostname: string): boolean {
-  const h = hostname.toLowerCase();
-  return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1' || h.startsWith('127.');
 }
 
 export function validateWsUrl(value: string | undefined | null): FieldValidation {
@@ -58,7 +59,7 @@ export function validateRelayUrlForMode(
   const base = validateWsUrl(value);
   if (!base.valid || mode !== 'local') return base;
   const hostname = new URL(value.trim()).hostname;
-  if (!isLoopbackHost(hostname)) {
+  if (!isLoopbackHostname(hostname)) {
     return { valid: false, error: '本机模式只允许 127.0.0.1 或 localhost 地址' };
   }
   return { valid: true };
@@ -71,7 +72,7 @@ export function validateRelayApiForMode(
   const base = validateHttpUrl(value);
   if (!base.valid || mode !== 'local') return base;
   const hostname = new URL(value.trim()).hostname;
-  if (!isLoopbackHost(hostname)) {
+  if (!isLoopbackHostname(hostname)) {
     return { valid: false, error: '本机模式只允许 127.0.0.1 或 localhost 地址' };
   }
   return { valid: true };
@@ -84,7 +85,11 @@ export function validateRelayPort(port: number): FieldValidation {
   return { valid: true };
 }
 
-export function validateAbsoluteDirectoryPath(value: string | undefined | null, allowEmptyForDefault = true): FieldValidation {
+export function validateAbsoluteDirectoryPath(
+  value: string | undefined | null,
+  allowEmptyForDefault = true,
+  platform?: ProtectedPathPlatform,
+): FieldValidation {
   const trimmed = (value ?? '').trim();
   if (!trimmed) {
     return allowEmptyForDefault
@@ -99,15 +104,8 @@ export function validateAbsoluteDirectoryPath(value: string | undefined | null, 
   if (!isAbsolute) {
     return { valid: false, error: '请输入绝对路径（如 D:\\Files 或 /home/user/files）' };
   }
-  const lower = trimmed.toLowerCase().replace(/\//g, '\\').replace(/\\+$/, '');
-  if (
-    /^[a-z]:\\windows(\\|$)/.test(lower) ||
-    /^[a-z]:\\program files( \(x86\))?(\\|$)/.test(lower) ||
-    lower === '/etc' || lower.startsWith('/etc\\') ||
-    lower === '/usr' || lower.startsWith('/usr\\') ||
-    lower === '/bin' || lower.startsWith('/bin\\') ||
-    lower === '/system' || lower.startsWith('/system\\')
-  ) {
+  // 与主进程 isSystemDirectory 共用同一份系统目录黑名单（APPDATA 与符号链接真实路径由主进程权威校验）
+  if (isSystemProtectedPath(trimmed, platform)) {
     return { valid: false, error: '不能将系统目录作为文件接收路径' };
   }
   return { valid: true };

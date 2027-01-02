@@ -17,8 +17,11 @@ import type { UploadPaths } from './types';
 import { CATEGORY_LABELS } from './types';
 import { SaveModelHint } from './SaveModelHint';
 import { validateAbsoluteDirectoryPath } from './validation';
+import type { ProtectedPathPlatform } from '@remotebridge/shared';
 
 export interface FileHandlingSettingsProps {
+  /** 当前平台（win32/darwin/linux），用于按平台系统目录黑名单校验；缺省同时覆盖 Windows 与 POSIX 规则 */
+  platform?: string;
   paths: UploadPaths;
   /** 平台默认路径，用于标记"默认"状态与一键恢复 */
   defaults: UploadPaths | null;
@@ -38,10 +41,10 @@ export interface FileHandlingSettingsProps {
 }
 
 export function FileHandlingSettings({
+  platform,
   paths,
   defaults,
   onPathsChange,
-  onSelectPath,
   onOpenPath,
   onResetPath,
   isSaving,
@@ -52,7 +55,7 @@ export function FileHandlingSettings({
 }: FileHandlingSettingsProps) {
   const categories = Object.keys(CATEGORY_LABELS) as (keyof UploadPaths)[];
   const invalidCategories = categories.filter(
-    (cat) => !validateAbsoluteDirectoryPath(paths[cat] ?? '').valid,
+    (cat) => !validateAbsoluteDirectoryPath(paths[cat] ?? '', true, platform as ProtectedPathPlatform | undefined).valid,
   );
   const hasInvalidPath = invalidCategories.length > 0;
 
@@ -71,7 +74,7 @@ export function FileHandlingSettings({
           {categories.map((cat, idx) => {
             const value = paths[cat] ?? '';
             const isDefault = !!defaults && value === defaults[cat];
-            const pathCheck = validateAbsoluteDirectoryPath(value);
+            const pathCheck = validateAbsoluteDirectoryPath(value, true, platform as ProtectedPathPlatform | undefined);
             return (
               <div key={cat}>
                 {idx > 0 && <Divider className="my-1" />}
@@ -83,7 +86,7 @@ export function FileHandlingSettings({
                     {CATEGORY_LABELS[cat]}
                     {isDefault && (
                       <span
-                        className="rounded-xs bg-surface-subtle px-1 py-0.5 text-[10px] leading-none text-muted-foreground"
+                        className="rounded-xs bg-surface-subtle px-1 py-0.5 text-xs leading-none text-muted-foreground"
                         title="当前使用平台默认路径"
                       >
                         默认

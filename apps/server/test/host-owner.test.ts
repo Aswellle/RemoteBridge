@@ -139,6 +139,37 @@ describe('Host 归属记录', () => {
     expect(fake.deleteCalls).toContain('host-2');
   });
 
+  it('release 不会删除已被其他实例接管的归属（compare-and-delete）', async () => {
+    const records = new Map<string, HostOwnerRecord>();
+    const store: HostOwnerStore = {
+      enabled: true,
+      set(hostId, instanceId) {
+        records.set(hostId, { hostId, instanceId, updatedAt: Date.now() });
+      },
+      get(hostId) {
+        return records.get(hostId) ?? null;
+      },
+      delete(hostId) {
+        records.delete(hostId);
+      },
+      deleteIfOwner(hostId, instanceId) {
+        const current = records.get(hostId);
+        if (!current || current.instanceId !== instanceId) return false;
+        records.delete(hostId);
+        return true;
+      },
+      close() {
+        records.clear();
+      },
+    };
+    setHostOwnerStoreForTests(store);
+    records.set('host-other', { hostId: 'host-other', instanceId: 'other-instance', updatedAt: Date.now() });
+
+    await releaseHostOwner('host-other');
+    expect(records.has('host-other')).toBe(true);
+    expect(await lookupHostOwner('host-other')).toBe('other-instance');
+  });
+
   it('归属指向其他实例时 lookup 返回该实例 ID', async () => {
     const fake = getHostOwnerStore() as FakeStore;
     fake.records.set('host-3', { hostId: 'host-3', instanceId: 'other-instance', updatedAt: Date.now() });

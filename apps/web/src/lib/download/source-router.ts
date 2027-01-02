@@ -222,13 +222,25 @@ async function downloadViaHttp(
       throw new DownloadRangeMismatchError('服务端返回的 Range 与已下载内容不匹配');
     }
     if (match[3] !== '*') {
-      totalBytes = parseInt(match[3], 10) || totalBytes;
+      const rangeTotal = parseInt(match[3], 10);
+      if (Number.isFinite(rangeTotal) && rangeTotal > 0) {
+        // 授权时已知大小是权威值：响应声明的总大小变化说明文件被替换/截断
+        if (request.fileSize > 0 && rangeTotal !== request.fileSize) {
+          throw new DownloadRangeMismatchError('响应文件大小与授权不一致');
+        }
+        totalBytes = rangeTotal;
+      }
     }
   } else {
     // 200：完整响应（首次下载，或 If-Range 不匹配导致服务器忽略 Range）
-    if (sink.bytesWritten > 0) await sink.reset();
     const declared = Number(response.headers.get('content-length'));
-    if (declared > 0) totalBytes = declared;
+    if (Number.isFinite(declared) && declared > 0) {
+      if (request.fileSize > 0 && declared !== request.fileSize) {
+        throw new DownloadRangeMismatchError('响应文件大小与授权不一致');
+      }
+      totalBytes = declared;
+    }
+    if (sink.bytesWritten > 0) await sink.reset();
   }
 
   if (totalBytes > 0) {

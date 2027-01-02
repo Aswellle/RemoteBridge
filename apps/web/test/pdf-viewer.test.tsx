@@ -11,8 +11,8 @@ import PdfViewer from '@/components/previews/PdfViewer';
  * Chrome 的内置 PDF 阅读器是扩展，任何 sandbox 都会让它无法加载，所以安全边界
  * 不能靠 iframe 属性，只能靠「确认字节确实是 PDF」。这个测试锁定两件事：
  * 1. 内容不是 PDF 时不渲染 iframe，而是给出下载入口；
- * 2. 探测失败（网络错误）时不能误判为恶意内容——Host 已校验过，这里只是
- *    纵深防御，不能因为探测失败让本来能看的文件变成不可看。
+ * 2. 探测失败（网络错误/非 2xx）时按 fail-closed 处理：无法确认字节是 PDF
+ *    就不把未知内容交给未设 sandbox 的 iframe 内联渲染，同样给出下载入口。
  */
 
 let container: HTMLDivElement;
@@ -93,20 +93,23 @@ describe('PdfViewer — 内容确认', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('does not block a real PDF when the probe request fails', async () => {
-    // 探测失败不等于内容有问题：Host 侧已经校验过，这里只是纵深防御
+  it('fails closed when the probe request fails', async () => {
+    // 无法确认字节是 PDF 时不能把未知内容交给未设 sandbox 的 iframe
     vi.stubGlobal('fetch', vi.fn(async () => {
       throw new Error('network down');
     }));
     await renderAndSettle({ url: 'blob:fake-pdf', fileName: 'a.pdf' });
 
-    expect(container.querySelector('iframe')).not.toBeNull();
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.textContent).toContain('文件内容不是有效的 PDF');
+    expect(container.querySelector('a[download]')?.getAttribute('href')).toBe('blob:fake-pdf');
   });
 
-  it('treats a non-2xx probe response as inconclusive rather than malicious', async () => {
+  it('fails closed on a non-2xx probe response', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) })));
     await renderAndSettle({ url: 'blob:fake-pdf', fileName: 'a.pdf' });
 
-    expect(container.querySelector('iframe')).not.toBeNull();
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.querySelector('a[download]')).not.toBeNull();
   });
 });

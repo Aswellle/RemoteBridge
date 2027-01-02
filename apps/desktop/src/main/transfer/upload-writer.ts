@@ -44,6 +44,8 @@ export function uploadWriteErrorCode(err: unknown): UploadWriteErrorCode | undef
 
 /**
  * 写入一块数据；缓冲区满时等待 drain。
+ * 无论 write() 返回值如何，都必须等待写入回调确认数据已交给内核，
+ * 否则后续 syncWriteStream + journal 的 durableOffset 可能领先于实际写入。
  * drain 超时、流关闭或流错误都会 reject，调用方必须停止后续写入。
  */
 export async function writeChunkToStream(
@@ -54,12 +56,11 @@ export async function writeChunkToStream(
   if (!stream || stream.destroyed) {
     throw new UploadWriteError('WRITE_STREAM_CLOSED', '上传写入流不可用');
   }
-  if (stream.write(chunk)) {
-    return;
-  }
 
   await new Promise<void>((resolve, reject) => {
     let settled = false;
+    let writeDone = false;
+    let drainDone = false;
 
     const cleanup = () => {
       clearTimeout(timer);
@@ -75,6 +76,10 @@ export async function writeChunkToStream(
       fn();
     };
 
+    const maybeResolve = () => {
+      if (writeDone && drainDone) settle(resolve);
+    };
+
     const timer = setTimeout(() => {
       settle(() => reject(new UploadWriteError(
         'WRITE_BACKPRESSURE_TIMEOUT',
@@ -82,7 +87,10 @@ export async function writeChunkToStream(
       )));
     }, options.drainTimeoutMs ?? DRAIN_TIMEOUT_MS);
 
-    const onDrain = () => settle(resolve);
+    const onDrain = () => {
+      drainDone = true;
+      maybeResolve();
+    };
 
     const onError = (err: Error) => {
       settle(() => reject(new UploadWriteError(
@@ -99,6 +107,18 @@ export async function writeChunkToStream(
     stream.once('drain', onDrain);
     stream.once('error', onError);
     stream.once('close', onClose);
+
+    // 监听器先挂载再调用 write：同步/异步错误都不会漏掉。
+    const flushed = stream.write(chunk, (err?: Error | null) => {
+      if (err) {
+        onError(err);
+        return;
+      }
+      writeDone = true;
+      maybeResolve();
+    });
+    drainDone = flushed;
+    maybeResolve();
   });
 }
 

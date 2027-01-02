@@ -45,6 +45,15 @@ import { P2pTransferManager } from './p2p-transfer';
 let manager: PeerManager | null = null;
 let p2pManager: P2pTransferManager | null = null;
 let setupGeneration = 0;
+/** setupPeerManager 每次重建时先撤销上一次注册的追加消息监听器 */
+let listenerDisposers: Array<() => void> = [];
+
+function disposePeerListeners(): void {
+  for (const dispose of listenerDisposers) {
+    try { dispose(); } catch { /* ignore */ }
+  }
+  listenerDisposers = [];
+}
 
 function positiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
@@ -73,6 +82,7 @@ function resolveHostIdentitySigner(): HostIdentitySigner | null {
 
 /** 每次创建/替换 RelayClient 后调用；重复调用会先清理旧 manager。 */
 export function setupPeerManager(): void {
+  disposePeerListeners();
   manager?.dispose('relay client replaced');
   manager = null;
   p2pManager?.dispose('relay client replaced');
@@ -173,32 +183,38 @@ async function initializePeerManager(generation: number): Promise<void> {
       },
     });
 
-    client.on(WSMessageType.RTC_SIGNAL, (payload: RtcSignalPayload) => {
-      current.handleSignal(payload);
-    });
-    client.on(WSMessageType.CMD_P2P_TRANSFER_START, (payload: CmdP2pTransferStartPayload) => {
-      p2p.handleStart(payload);
-    });
-    client.on(WSMessageType.CMD_P2P_TRANSFER_CANCEL, (payload: CmdP2pTransferCancelPayload) => {
-      p2p.handleCancel(payload);
-    });
-    client.on(WSMessageType.CMD_P2P_UPLOAD_STOP, (payload: CmdP2pUploadStopPayload) => {
-      p2p.handleStop(payload);
-    });
-    client.on(WSMessageType.SESSION_REVOKED, (payload: SessionRevokedPayload) => {
-      current.closePeer(payload.sessionId, 'session revoked');
-      p2p.detachChannel(payload.sessionId, 'session revoked');
-    });
+    // 使用追加监听器：SESSION_REVOKED 等类型 handlers.ts 已注册主处理器，
+    // 直接 client.on 会把上传中止/渲染进程通知覆盖掉。
+    listenerDisposers.push(
+      client.addMessageListener(WSMessageType.RTC_SIGNAL, (payload: RtcSignalPayload) => {
+        current.handleSignal(payload);
+      }),
+      client.addMessageListener(WSMessageType.CMD_P2P_TRANSFER_START, (payload: CmdP2pTransferStartPayload) => {
+        p2p.handleStart(payload);
+      }),
+      client.addMessageListener(WSMessageType.CMD_P2P_TRANSFER_CANCEL, (payload: CmdP2pTransferCancelPayload) => {
+        p2p.handleCancel(payload);
+      }),
+      client.addMessageListener(WSMessageType.CMD_P2P_UPLOAD_STOP, (payload: CmdP2pUploadStopPayload) => {
+        p2p.handleStop(payload);
+      }),
+      client.addMessageListener(WSMessageType.SESSION_REVOKED, (payload: SessionRevokedPayload) => {
+        current.closePeer(payload.sessionId, 'session revoked');
+        p2p.detachChannel(payload.sessionId, 'session revoked');
+      }),
+    );
     // 控制面断开时先保留 P2P 通道：DataChannel 是独立链路，短暂抖动不应
     // 打断正在传输的文件。宽限期结束仍未恢复才清理。
-    client.onConnectionClose(() => {
-      current.handleControlClosed('control connection closed');
-      p2p.handleControlClosed('control connection closed');
-    });
-    client.onConnectionOpen(() => {
-      current.handleControlOpened();
-      p2p.handleControlOpened();
-    });
+    listenerDisposers.push(
+      client.onConnectionClose(() => {
+        current.handleControlClosed('control connection closed');
+        p2p.handleControlClosed('control connection closed');
+      }),
+      client.onConnectionOpen(() => {
+        current.handleControlOpened();
+        p2p.handleControlOpened();
+      }),
+    );
 
     manager = current;
     setP2pDownloadAuthorizationEnabled(true);

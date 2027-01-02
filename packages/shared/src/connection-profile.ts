@@ -16,6 +16,15 @@ export type ConnectionMode = 'local' | 'custom' | 'connect' | 'cloud';
 
 export type TransferPolicy = 'auto' | 'relay-only' | 'legacy-ws';
 
+/**
+ * 是否为本机回环主机名（渲染层与主进程共用同一口径）。
+ * 仅接受 127.0.0.1 / localhost / ::1（含 URL.hostname 的 [::1] 形式），不接受 127.* 其他地址。
+ */
+export function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return normalized === '127.0.0.1' || normalized === 'localhost' || normalized === '::1';
+}
+
 export interface ConnectionProfile {
   mode: ConnectionMode;
   /** REST API 基址，例如 http(s)://host/api/v1 */

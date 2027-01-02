@@ -90,6 +90,15 @@ const defaults: ConfigSchema = {
 // ===== safeStorage 加密工具 =====
 const ENCRYPTED_PREFIX = 'enc:';
 
+/** 密文存在但当前无法解密（密钥链未解锁/不可用或密文损坏）。 */
+export class ConfigDecryptError extends Error {
+  readonly code = 'CONFIG_DECRYPT_FAILED';
+  constructor() {
+    super('无法解密已保存的敏感配置：系统密钥链不可用或密文已损坏；原配置已保留，未被覆盖');
+    this.name = 'ConfigDecryptError';
+  }
+}
+
 function encryptField(value: string): string {
   if (safeStorage.isEncryptionAvailable()) {
     const encrypted = safeStorage.encryptString(value);
@@ -105,16 +114,17 @@ function decryptField(value: string): string {
   if (!value.startsWith(ENCRYPTED_PREFIX)) {
     return value; // 兼容旧版明文或加密不可用时的回退
   }
-  // 加密可用性可能在运行期变化（如密钥链尚未解锁）：此时 decryptString 会抛错。
-  // 读取凭证是热路径，不能在系统密钥链不可用时把整个调用链带崩，故降级为空值。
+  // 加密可用性可能在运行期变化（如密钥链尚未解锁）。这里必须抛错而不是返回空串：
+  // 调用方（注册身份、设备密钥、本地 Relay 密钥）把空串当成“首次启动”，
+  // 会直接生成新身份覆盖掉原密文，导致 hostId 轮换、已配对客户端全部失联。
   if (!safeStorage.isEncryptionAvailable()) {
-    return '';
+    throw new ConfigDecryptError();
   }
   try {
     const buf = Buffer.from(value.slice(ENCRYPTED_PREFIX.length), 'base64');
     return safeStorage.decryptString(buf);
   } catch {
-    return '';
+    throw new ConfigDecryptError();
   }
 }
 

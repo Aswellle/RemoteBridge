@@ -4,6 +4,7 @@ import {
   getRolloutOptions,
   resolveRollout,
 } from '../src/rtc/rollout';
+import { isRtcRolloutEnabled } from '../src/ws/rtc-signaling';
 
 describe('RTC rollout', () => {
   it('defaults to fully enabled with no kill switch', () => {
@@ -66,5 +67,16 @@ describe('RTC rollout', () => {
       expect(getRolloutOptions({ RTC_KILL_SWITCH: value }).killSwitch).toBe(true);
     }
     expect(getRolloutOptions({ RTC_KILL_SWITCH: '0' }).killSwitch).toBe(false);
+  });
+
+  it('gates signaling by role:identity with the same rollout env', () => {
+    expect(isRtcRolloutEnabled('client', 'c1', {})).toBe(true);
+    expect(isRtcRolloutEnabled('client', 'c1', { RTC_KILL_SWITCH: '1' })).toBe(false);
+    expect(isRtcRolloutEnabled('host', 'h1', { RTC_KILL_SWITCH: '1' })).toBe(false);
+    expect(isRtcRolloutEnabled('client', 'c1', { RTC_ROLLOUT_PERCENT: '0' })).toBe(false);
+    // 与 /network/ice-config 使用相同的身份前缀
+    const env = { RTC_ROLLOUT_PERCENT: '50' };
+    expect(isRtcRolloutEnabled('client', 'same-id', env))
+      .toBe(resolveRollout('client:same-id', getRolloutOptions(env)).enabled);
   });
 });

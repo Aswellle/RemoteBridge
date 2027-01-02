@@ -87,6 +87,8 @@ describe('TransferReceiverV2', () => {
     expect(r.accept(frame({ payload: new Uint8Array(2), eof: true }))).toMatchObject({
       accepted: false, code: 'OFFSET_OUT_OF_RANGE',
     });
+    // 被拒绝的 eof 不能推进序号/偏移或设置 eofSeen，否则后续正确帧也会被拒
+    expect(r.state).toMatchObject({ expectedSeq: 0, receivedOffset: 0, eofSeen: false });
     const ok = receiver(4);
     ok.accept(frame({ payload: new Uint8Array(4), eof: true }));
     expect(ok.accept(frame({ chunkSeq: 1, offset: 4, payload: new Uint8Array(0), eof: true })))

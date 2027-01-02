@@ -250,9 +250,9 @@ export default function MessagesPage({
   useEffect(() => {
     if (controlledIncoming) return;
     const handler = (data: any) => appendIncomingMessage(data);
-    window.electronAPI.onNewMessage(handler);
+    const unsubscribe = window.electronAPI.onNewMessage(handler);
     return () => {
-      window.electronAPI.removeAllListeners('event:new-message');
+      if (typeof unsubscribe === 'function') unsubscribe();
     };
   }, [controlledIncoming, appendIncomingMessage]);
 

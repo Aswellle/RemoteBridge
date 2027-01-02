@@ -32,6 +32,7 @@ const ENTRIES: FileEntry[] = [
     size: 2048,
     extension: 'pdf',
     isPreviewable: true,
+    permission: 'download',
   }),
   makeEntry({
     name: 'notes.txt',
@@ -40,6 +41,7 @@ const ENTRIES: FileEntry[] = [
     size: 12,
     extension: 'txt',
     isPreviewable: true,
+    permission: 'download',
   }),
 ];
 
@@ -298,7 +300,13 @@ describe('FileList', () => {
       { path: '/docs', type: 'dir' as const, permission: 'readonly' as const },
       { path: '/media', type: 'dir' as const, permission: 'download' as const },
     ];
-    await renderList({ sharedRoots: roots, onDownload: vi.fn(), onBulkDownload: vi.fn() });
+    // 旧版 Host 条目不带 permission，回退到根白名单推算
+    await renderList({
+      entries: [makeEntry({ name: 'report.pdf', path: '/docs/report.pdf', type: 'file', extension: 'pdf' })],
+      sharedRoots: roots,
+      onDownload: vi.fn(),
+      onBulkDownload: vi.fn(),
+    });
 
     // docs 根目录下的文件均不可下载也不可勾选；只有文件类型为 file 才涉及
     expect(document.querySelector('button[aria-label="下载 report.pdf"]')).toBeNull();
@@ -343,9 +351,9 @@ describe('FileList', () => {
 
   it('支持 Shift 连续选择、全选半选状态、取消选择、方向键移动焦点与 Escape 清空', async () => {
     const entries = [
-      makeEntry({ name: 'a.txt', path: '/a.txt', type: 'file', extension: 'txt', modifiedAt: 1700000000000 }),
-      makeEntry({ name: 'b.txt', path: '/b.txt', type: 'file', extension: 'txt', modifiedAt: 1700000001000 }),
-      makeEntry({ name: 'c.txt', path: '/c.txt', type: 'file', extension: 'txt', modifiedAt: 1700000002000 }),
+      makeEntry({ name: 'a.txt', path: '/a.txt', type: 'file', extension: 'txt', modifiedAt: 1700000000000, permission: 'download' }),
+      makeEntry({ name: 'b.txt', path: '/b.txt', type: 'file', extension: 'txt', modifiedAt: 1700000001000, permission: 'download' }),
+      makeEntry({ name: 'c.txt', path: '/c.txt', type: 'file', extension: 'txt', modifiedAt: 1700000002000, permission: 'download' }),
     ];
     const onBulkDownload = vi.fn();
     await renderList({ entries, onBulkDownload });
@@ -387,7 +395,7 @@ describe('FileList', () => {
 
   it('Shift 点选触发 selectRange 连续选中中间文件', async () => {
     const entries = [1, 2, 3, 4].map((i) =>
-      makeEntry({ name: `f${i}.txt`, path: `/f${i}.txt`, type: 'file', extension: 'txt' }),
+      makeEntry({ name: `f${i}.txt`, path: `/f${i}.txt`, type: 'file', extension: 'txt', permission: 'download' }),
     );
     await renderList({ entries, onBulkDownload: vi.fn() });
     const cb1 = document.querySelector('input[aria-label="选择 f1.txt"]') as HTMLInputElement;
@@ -401,6 +409,66 @@ describe('FileList', () => {
       (n) => (document.querySelector(`input[aria-label="选择 ${n}"]`) as HTMLInputElement).checked,
     );
     expect(checked).toEqual(['f1.txt', 'f2.txt', 'f3.txt']);
+  });
+
+  it('翻页后 Shift 点选不会沿用上一页锚点下标', async () => {
+    const many = Array.from({ length: 105 }, (_, i) =>
+      makeEntry({
+        name: `file-${String(i).padStart(3, '0')}.txt`,
+        path: `/file-${i}.txt`,
+        type: 'file',
+        extension: 'txt',
+        permission: 'download',
+      }),
+    );
+    await renderList({ entries: many, onBulkDownload: vi.fn() });
+
+    const cb = (name: string) =>
+      document.querySelector(`input[aria-label="选择 ${name}"]`) as HTMLInputElement;
+    await act(async () => { cb('file-000.txt').click(); });
+    expect(cb('file-000.txt').checked).toBe(true);
+
+    await act(async () => {
+      (document.querySelector('button[aria-label="下一页"]') as HTMLButtonElement).click();
+    });
+    expect(document.body.textContent).toContain('第 2/2 页');
+
+    await act(async () => {
+      cb('file-102.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
+    });
+    const checkedOnSecondPage = ['file-100.txt', 'file-101.txt', 'file-102.txt', 'file-103.txt', 'file-104.txt']
+      .filter((name) => cb(name).checked);
+    expect(checkedOnSecondPage).toEqual(['file-102.txt']);
+  });
+
+  it('更改排序后 Shift 点选不会沿用旧锚点下标', async () => {
+    const entries = [
+      makeEntry({ name: 'a.txt', path: '/a.txt', type: 'file', extension: 'txt', permission: 'download' }),
+      makeEntry({ name: 'b.txt', path: '/b.txt', type: 'file', extension: 'txt', permission: 'download' }),
+      makeEntry({ name: 'c.txt', path: '/c.txt', type: 'file', extension: 'txt', permission: 'download' }),
+      makeEntry({ name: 'd.txt', path: '/d.txt', type: 'file', extension: 'txt', permission: 'download' }),
+    ];
+    await renderList({ entries, onBulkDownload: vi.fn() });
+
+    const cb = (name: string) =>
+      document.querySelector(`input[aria-label="选择 ${name}"]`) as HTMLInputElement;
+    await act(async () => { cb('a.txt').click(); });
+    expect(cb('a.txt').checked).toBe(true);
+
+    const sortSelect = document.querySelector('select[aria-label="排序方式"]') as HTMLSelectElement;
+    await act(async () => {
+      sortSelect.value = 'name:desc';
+      sortSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    // 倒序后 a.txt 位于最后一位；旧锚点 0 会误选 b/c/d，重置后仅取消 a.txt 本身
+    await act(async () => {
+      cb('a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
+    });
+    expect(cb('a.txt').checked).toBe(false);
+    expect(cb('b.txt').checked).toBe(false);
+    expect(cb('c.txt').checked).toBe(false);
+    expect(cb('d.txt').checked).toBe(false);
   });
 
   it('更多操作菜单与右键菜单提供预览、下载、新标签打开与复制路径，Escape 关闭归还焦点', async () => {
@@ -439,6 +507,7 @@ describe('FileList', () => {
       const tabBtn = Array.from(document.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === '在新标签页打开') as HTMLButtonElement;
       await act(async () => { tabBtn.click(); });
       expect(openSpy).toHaveBeenCalledWith(expect.stringContaining('/preview?path='), '_blank', 'noopener');
+      expect(openSpy).toHaveBeenLastCalledWith(expect.stringContaining('download=1'), '_blank', 'noopener');
 
       // 右键打开同一菜单，预览项回传 entry
       const nameBtn = document.querySelector('button[aria-label="更多操作：report.pdf"]')!.closest('li')!.querySelector('button[data-file-primary]') as HTMLButtonElement;
@@ -459,6 +528,10 @@ describe('FileList', () => {
       await act(async () => { roMore.click(); });
       expect(document.body.textContent).not.toContain('下载文件');
       expect(document.body.textContent).toContain('预览文件');
+      const roTabBtn = Array.from(document.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent === '在新标签页打开') as HTMLButtonElement;
+      await act(async () => { roTabBtn.click(); });
+      expect(openSpy).toHaveBeenLastCalledWith(expect.stringContaining('/preview?'), '_blank', 'noopener');
+      expect(openSpy.mock.calls.at(-1)?.[0]).not.toContain('download=1');
     } finally {
       openSpy.mockRestore();
     }

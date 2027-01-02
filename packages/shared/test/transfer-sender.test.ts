@@ -141,8 +141,11 @@ describe('TransferSenderV2', () => {
 
   it('sends a single empty eof frame for an empty file', () => {
     const s = sender(0);
+    // 零字节文件仍需发送末尾空 eof 帧，因此 hasPendingBytes 必须为 true
+    expect(s.hasPendingBytes).toBe(true);
     const frame = s.nextFrame(new Uint8Array(0));
     expect(frame).toMatchObject({ ok: true, eof: true });
+    expect(s.hasPendingBytes).toBe(false);
     expect(s.nextFrame(new Uint8Array(0))).toMatchObject({ ok: false, code: 'FRAME_OUT_OF_ORDER' });
   });
 });

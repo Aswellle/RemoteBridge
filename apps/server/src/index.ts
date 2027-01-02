@@ -28,6 +28,7 @@ import { initHostOwnerStore, closeHostOwnerStore } from './cluster/host-owner';
 import { transferRegistry } from './ws/transfer-registry';
 import { startTicketCleaner } from './ws/tickets';
 import { CORS_OPTIONS, validateOrigin } from './utils/cors';
+import { isTrustedProxyAddress } from './utils/trust-proxy';
 // ===== 环境变量 =====
 const PORT = parseInt(process.env.RELAY_PORT || '3002', 10);
 const HOST = process.env.RELAY_HOST || '0.0.0.0';
@@ -60,8 +61,9 @@ const app = Fastify({
       },
     },
   },
-  // 部署在 Caddy 反向代理之后：信任 X-Forwarded-For，确保限流按真实客户端 IP 计数
-  trustProxy: true,
+  // 部署在 Caddy 反向代理之后：只信任回环/私网代理写入的 X-Forwarded-For，
+  // 确保限流按真实客户端 IP 计数，同时防止公网直连伪造 XFF 绕过限流/审计 IP
+  trustProxy: (address: string) => isTrustedProxyAddress(address),
   // 单次请求体上限 1 MB，防止大体积 payload 占用内存/带宽
   bodyLimit: 1_048_576,
 });
@@ -192,8 +194,9 @@ async function registerRoutes() {
         timestamp: Date.now(),
       });
     }
+    let hostId: string;
     try {
-      verifyHostTokenActive(token);
+      hostId = verifyHostTokenActive(token).sub;
     } catch {
       return reply.code(401).send({
         success: false,
@@ -202,7 +205,8 @@ async function registerRoutes() {
         timestamp: Date.now(),
       });
     }
-    const active = transferRegistry.getActive();
+    // 多租户隔离：只返回属于当前 Host 的活跃传输（sessionId/clientId 属用户数据）
+    const active = transferRegistry.getActive().filter((t) => t.hostId === hostId);
     return {
       active_count: active.length,
       active: active.map((t) => ({

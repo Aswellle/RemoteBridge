@@ -29,6 +29,28 @@ function singleHeader(value: string | string[] | undefined): string | undefined 
   return Array.isArray(value) ? value[0] : value;
 }
 
+// Host 返回的元数据会进入 HTTP 响应头，必须拒绝 CR/LF/NUL 防止响应头注入
+function sanitizeHeaderValue(value: unknown, maxLength = 512): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  if (value.length === 0 || value.length > maxLength) return undefined;
+  if (/[\r\n\0]/.test(value)) return undefined;
+  return value;
+}
+
+const ACTIVE_PREVIEW_EXT_RE = /\.(?:html?|xhtml|svg|xml|js|mjs|cjs|css)$/i;
+const ACTIVE_PREVIEW_MIME_RE = /^(?:text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|text\/javascript|application\/javascript|text\/css)/i;
+
+/**
+ * 预览响应不允许主动内容（HTML/SVG/JS/CSS/XML）以可执行 MIME 或内联方式返回：
+ * 文件来自用户主机，可能被伪造为 .pdf 实为 HTML；强制 octet-stream + attachment，
+ * 即使浏览器直接打开也只触发下载，不会在 Relay/Web 同源执行脚本。
+ */
+function isActivePreviewContent(fileName: string | undefined, contentType: string | undefined): boolean {
+  if (fileName && ACTIVE_PREVIEW_EXT_RE.test(fileName)) return true;
+  if (contentType && ACTIVE_PREVIEW_MIME_RE.test(contentType.trim())) return true;
+  return false;
+}
+
 /**
  * 取本实例上的 Host socket；本地没有时用归属表区分「真离线」和「在别的实例」。
  *
@@ -99,6 +121,8 @@ async function tunnelFromHost(
   clientId?: string,
   sessionId?: string,
   hostId?: string,
+  previewFileName?: string,
+  fileSize?: number,
 ): Promise<void> {
   const token = new URL(hostUrl).searchParams.get('token');
   if (!token) {
@@ -126,6 +150,26 @@ async function tunnelFromHost(
       .headers(corsHdrs)
       .send(JSON.stringify({ error: { code: 'INVALID_RANGE', message: 'Range 头格式错误或 end < start' } }));
     return undefined;
+  }
+
+  // Host READY 已给出文件大小：在向 Host 发起隧道请求前即可判断 Range 是否可满足，
+  // 不可满足直接回 416（否则 Host 拒绝 INVALID_RANGE 会被映射成 502）。
+  if (
+    range &&
+    typeof fileSize === 'number' &&
+    Number.isFinite(fileSize) &&
+    fileSize >= 0
+  ) {
+    const unsatisfiable = validateRangeAgainstSize(range, fileSize);
+    if (unsatisfiable) {
+      reply.code(416)
+        .header('Accept-Ranges', 'bytes')
+        .header('Content-Range', `bytes */${fileSize}`)
+        .header('Content-Type', 'application/json; charset=utf-8')
+        .headers(corsHdrs)
+        .send(JSON.stringify({ error: { code: 'RANGE_NOT_SATISFIABLE', message: 'Range 超出文件大小' } }));
+      return undefined;
+    }
   }
 
 
@@ -176,16 +220,41 @@ async function tunnelFromHost(
             const totalSize = chunk.totalSize ?? 0;
             const rangeStart = chunk.rangeStart ?? 0;
             const rangeEnd = chunk.rangeEnd ?? 0;
+            if (
+              !Number.isInteger(totalSize) || totalSize < 0 ||
+              !Number.isInteger(rangeStart) || rangeStart < 0 ||
+              !Number.isInteger(rangeEnd) || rangeEnd < rangeStart
+            ) {
+              reply.log.error({ transferId, totalSize, rangeStart, rangeEnd }, 'Host 返回了非法 Range 元数据，终止响应');
+              cancelFileTransfer(transferId, 'proxy_closed');
+              raw.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8', ...corsHdrs });
+              raw.end(JSON.stringify({ error: { code: 'PROXY_ERROR', message: '主机返回了非法的文件元数据' } }));
+              finish();
+              return;
+            }
             const contentLength = rangeEnd - rangeStart + 1;
+            let contentType = sanitizeHeaderValue(extraHeaders['Content-Type'] || chunk.contentType) || 'application/octet-stream';
             const headers: Record<string, string | number> = {
-              'Content-Type': extraHeaders['Content-Type'] || chunk.contentType || 'application/octet-stream',
+              'Content-Type': contentType,
               'Accept-Ranges': 'bytes',
               // 预览内容按扩展名声明类型；不允许浏览器再自行嗅探，否则一个
               // 扩展名是 .pdf、内容是 HTML 的文件在被直接打开时可能被当成页面
               'X-Content-Type-Options': 'nosniff',
+              'Referrer-Policy': 'no-referrer',
               ...corsHdrs,
               ...extraHeaders,
             };
+            // 预览响应统一加 CSP sandbox + no-referrer；主动内容强制下载
+            if (previewFileName !== undefined) {
+              headers['Content-Security-Policy'] = 'sandbox';
+              headers['Referrer-Policy'] = 'no-referrer';
+              if (isActivePreviewContent(previewFileName, contentType)) {
+                contentType = 'application/octet-stream';
+                headers['Content-Type'] = contentType;
+                const safeName = encodeURIComponent(previewFileName.split(/[/\\]/).pop() || 'preview');
+                headers['Content-Disposition'] = `attachment; filename*=UTF-8''${safeName}`;
+              }
+            }
             // Host 未声明 totalSize 时不能按 0 长度声明 Content-Length——
             // 后续真实字节会触发 ERR_HTTP_CONTENT_LENGTH_MISMATCH；改用
             // chunked 响应（不声明长度）
@@ -197,8 +266,10 @@ async function tunnelFromHost(
               headers['Content-Length'] = 0;
             }
             // 客户端续传时用 If-Range 回传这些校验器；下一次请求也要能读到
-            if (validators.etag) headers['ETag'] = validators.etag;
-            if (validators.lastModified) headers['Last-Modified'] = validators.lastModified;
+            const etag = sanitizeHeaderValue(validators.etag);
+            const lastModified = sanitizeHeaderValue(validators.lastModified);
+            if (etag) headers['ETag'] = etag;
+            if (lastModified) headers['Last-Modified'] = lastModified;
             if (isPartial) {
               headers['Content-Range'] = `bytes ${rangeStart}-${rangeEnd}/${totalSize}`;
             }
@@ -452,6 +523,8 @@ async function proxyFileRequest(
       payload.sub,
       sessionId,
       hostId,
+      isDownload ? undefined : fileName,
+      typeof resp.fileSize === 'number' ? resp.fileSize : undefined,
     );
   } catch (err: any) {
     request.log.error({ err }, isDownload ? '代理下载失败' : '代理预览失败');
@@ -529,30 +602,31 @@ export async function proxyRoutes(fastify: FastifyInstance): Promise<void> {
         return reply.code(403).send({ success: false, data: null, error: { code: 'RESOURCE_FORBIDDEN', message: '资源与当前会话不匹配' }, timestamp: Date.now() });
       }
 
-      // 3. 原子消费：下载仅一次，预览按 maxUses 复用
-      const grant = resourceRegistry.consume(resourceId, payload.sub, payload.sessionId);
-      if (!grant) {
-        return reply.code(404).send({ success: false, data: null, error: { code: 'RESOURCE_NOT_FOUND', message: '资源不存在或已过期' }, timestamp: Date.now() });
-      }
-
-      const resolvedGrantHost = await resolveHostSocketOrReply(grant.hostId);
+      // 3. 先向 Host 请求新的单次令牌，成功后再原子消费授权：
+      //    Host 离线/拒绝/超时等失败路径不消耗单次下载授权，客户端可安全重试；
+      //    并发请求同时到达时也只有一个能消费成功（其余返回 404），不会双重下载。
+      const resolvedGrantHost = await resolveHostSocketOrReply(resource.hostId);
       if ('error' in resolvedGrantHost) {
         sendHostUnavailable(reply, resolvedGrantHost.error);
         return;
       }
       const hostWs = resolvedGrantHost.ws;
       const requestId = randomUUID();
-      const isDownload = grant.mode === 'download';
+      const isDownload = resource.mode === 'download';
       const respPromise = waitForHostResponse(requestId,
         isDownload ? WSMessageType.RESP_DOWNLOAD_READY : WSMessageType.RESP_PREVIEW_READY,
         isDownload ? [WSMessageType.RESP_DOWNLOAD_ERROR] : [WSMessageType.RESP_PREVIEW_ERROR], 10000,
-        { hostId: grant.hostId, sessionId: grant.sessionId });
-      sendWSMessage(hostWs, { type: isDownload ? WSMessageType.CMD_REQUEST_DOWNLOAD : WSMessageType.CMD_REQUEST_PREVIEW, payload: { filePath: grant.filePath, requestId, clientId: payload.sub, sessionId: grant.sessionId }, timestamp: Date.now(), sessionId: grant.sessionId });
+        { hostId: resource.hostId, sessionId: resource.sessionId });
+      sendWSMessage(hostWs, { type: isDownload ? WSMessageType.CMD_REQUEST_DOWNLOAD : WSMessageType.CMD_REQUEST_PREVIEW, payload: { filePath: resource.filePath, requestId, clientId: payload.sub, sessionId: resource.sessionId }, timestamp: Date.now(), sessionId: resource.sessionId });
       try {
         const resp = (await respPromise) as any;
+        const grant = resourceRegistry.consume(resourceId, payload.sub, payload.sessionId);
+        if (!grant) {
+          return reply.code(404).send({ success: false, data: null, error: { code: 'RESOURCE_NOT_FOUND', message: '资源不存在或已过期' }, timestamp: Date.now() });
+        }
         try { await db.insert(securityLogs).values({ id: randomUUID(), hostId: grant.hostId, clientId: payload.sub, eventType: isDownload ? 'ACCESS_DOWNLOAD' : 'ACCESS_PREVIEW', detail: JSON.stringify({ action: isDownload ? 'proxy_download' : 'proxy_preview', resourceId, sessionId: grant.sessionId }), ipAddress: request.ip || 'unknown', createdAt: Math.floor(Date.now() / 1000) }); } catch { /* non-fatal */ }
         const fileUrl = isDownload ? resp.downloadUrl : resp.previewUrl;
-        const fileName = resp.fileName || grant.filePath.split(/[/\\]/).pop() || 'download';
+        const fileName = resp.fileName || resource.filePath.split(/[/\\]/).pop() || 'download';
         const extraHeaders: Record<string, string> = isDownload ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`, 'Content-Type': 'application/octet-stream' } : { 'Cache-Control': 'no-store' };
         await tunnelFromHost(
           hostWs,
@@ -566,6 +640,8 @@ export async function proxyRoutes(fastify: FastifyInstance): Promise<void> {
           payload.sub,
           grant.sessionId,
           grant.hostId,
+          isDownload ? undefined : fileName,
+          typeof resp.fileSize === 'number' ? resp.fileSize : undefined,
         );
       } catch (err: any) {
         request.log.error({ err }, isDownload ? '资源代理下载失败' : '资源代理预览失败');

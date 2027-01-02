@@ -120,8 +120,8 @@ export default function ClientsPage({ onViewSecurityAudit }: { onViewSecurityAud
     viewTabRefs.current[next]?.focus();
   }, [activeSection, selectView]);
 
-  // 初始加载 + 10s 轮询（不注册 onClientJoined/onClientLeft 事件，
-  // 避免覆盖 App.tsx 已注册的同名监听器导致主页客户端状态丢失）
+  // 初始加载 + 10s 轮询（不注册 onClientJoined 事件；onClientLeft 订阅走返回的取消函数，
+  // 与 App.tsx 的同名监听器互不影响）
   useEffect(() => {
     let alive = true;
     loadClients();
@@ -147,7 +147,7 @@ export default function ClientsPage({ onViewSecurityAudit }: { onViewSecurityAud
     };
   }, [loadClients, loadAccessLogs]);
 
-  // 会话被吊销 / 客户端离开时立即刷新（用订阅返回的取消函数，不影响 App 的监听器）
+  // 会话被吊销 / 客户端离开时立即刷新（订阅返回的取消函数只移除自身，不影响 App 的监听器）
   useEffect(() => {
     const unsubLeft = window.electronAPI.onClientLeft?.(() => { void loadClients(true); });
     const unsubRevoked = window.electronAPI.onSessionRevoked?.((payload: any) => {

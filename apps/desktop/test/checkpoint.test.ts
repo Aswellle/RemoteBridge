@@ -13,7 +13,7 @@ describe('CheckpointPolicy', () => {
   });
 
   it('triggers on the byte threshold', () => {
-    let now = 0;
+    const now = 0;
     const policy = new CheckpointPolicy({ bytesThreshold: 1000, intervalMs: 10_000, now: () => now });
     expect(policy.shouldCheckpoint({ receivedOffset: 999 })).toBe(false);
     expect(policy.shouldCheckpoint({ receivedOffset: 1000 })).toBe(true);

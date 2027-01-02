@@ -1,14 +1,10 @@
 import { DEFAULT_JWT_SECRET } from './jwt';
+import { logger } from './logger';
 
 // ===== JWT 密钥强度校验 =====
 // 仅在 NODE_ENV=production 时生效：拒绝默认/缺失/过短/相同/由 JWT_SECRET 派生的密钥启动，
 // 避免 jwt.ts 中的开发回退值（DEFAULT_JWT_SECRET、`${JWT_SECRET}-refresh`）被带入生产环境。
 const MIN_SECRET_LENGTH = 32;
-
-// 简单控制台 logger，与本文件现有风格一致（无外部依赖）
-const logger = {
-  warn: (...args: unknown[]) => console.warn('[secrets]', ...args),
-};
 
 function isDerivedRefreshSecret(jwtSecret: string, refreshSecret: string | undefined): boolean {
   return !refreshSecret || refreshSecret === `${jwtSecret}-refresh`;

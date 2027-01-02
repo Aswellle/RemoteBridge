@@ -164,6 +164,10 @@ class OpfsDownloadSink implements DownloadSink {
       await this.staging.discard();
       return;
     }
+    // 回退到 Blob 导出前先检查内存上限，避免大文件 readAll 直接撑爆标签页
+    if (this.staging.bytesWritten() > BLOB_SINK_MAX_BYTES) {
+      throw new DownloadSinkLimitError(BLOB_SINK_MAX_BYTES);
+    }
     const chunks = await this.staging.readAll();
     saveBlob(new Blob(chunks as BlobPart[]), this.fileName);
     await this.staging.discard();

@@ -183,14 +183,14 @@ export class P2pTransferManager {
   handleCancel(payload: CmdP2pTransferCancelPayload): void {
     const download = this.downloads.get(payload.transferId);
     if (download) {
-      if (payload.sessionId && download.sessionId !== payload.sessionId) return;
+      if (!payload.sessionId || download.sessionId !== payload.sessionId) return;
       download.controller.abort();
       this.downloads.delete(payload.transferId);
       return;
     }
     const uploadSession = this.uploads.get(payload.transferId);
     if (uploadSession !== undefined) {
-      if (payload.sessionId && uploadSession !== payload.sessionId) return;
+      if (!payload.sessionId || uploadSession !== payload.sessionId) return;
       this.uploads.delete(payload.transferId);
       void this.options.cancelUpload(payload.transferId, 'P2P 传输已取消');
     }
@@ -204,7 +204,16 @@ export class P2pTransferManager {
 
   private async stopUpload(payload: CmdP2pUploadStopPayload): Promise<void> {
     const { transferId, sessionId, clientId } = payload;
-    this.uploads.delete(transferId);
+    const ownerSession = this.uploads.get(transferId);
+    if (ownerSession !== undefined) {
+      // 只有该上传所属会话才能把它从 P2P 活动表里移除；其他会话的 STOP
+      // 不能打断/解绑别人的上传（pauseUpload 的归属校验是第二道防线）。
+      if (!sessionId || ownerSession !== sessionId) {
+        this.sendError(transferId, 'TRANSFER_FORBIDDEN', '无权操作该上传任务', sessionId, clientId);
+        return;
+      }
+      this.uploads.delete(transferId);
+    }
     try {
       let snapshot = await this.options.pauseUpload(transferId, clientId, sessionId);
       // 通道关闭与 CMD_P2P_UPLOAD_STOP 可能并发触发暂停：第一个调用完成
@@ -468,27 +477,57 @@ export class P2pTransferManager {
   private async startUpload(payload: CmdP2pTransferStartPayload): Promise<void> {
     const upload = payload.upload;
     const { transferId, sessionId, clientId } = payload;
-    if (!upload) {
-      this.sendError(transferId, 'INVALID_P2P_START', '缺少上传元数据', sessionId, clientId);
+    if (!upload || !sessionId || !clientId) {
+      this.sendError(transferId, 'INVALID_P2P_START', '缺少上传元数据或会话信息', sessionId, clientId);
       return;
     }
-    const channel = this.channels.get(sessionId ?? '');
+    // 协议约定 transferId 必须等于 uploadId；不一致时 DataChannel 帧与
+    // 上传状态机的键会错位，可被用来覆盖/注入其他会话的 uploadId。
+    if (upload.uploadId !== transferId) {
+      this.sendError(transferId, 'INVALID_P2P_START', 'transferId 必须与 uploadId 一致', sessionId, clientId);
+      return;
+    }
+    const channel = this.channels.get(sessionId);
     if (!channel || !channel.transport.isOpen()) {
       this.sendError(transferId, 'P2P_CHANNEL_NOT_OPEN', 'P2P 数据通道尚未建立', sessionId, clientId);
       return;
     }
+    // transferId 所有权冲突：已有会话持有该 P2P 上传，或 WS/其他传输已锁定
+    if (
+      this.uploads.has(transferId) ||
+      this.uploadQueues.has(transferId) ||
+      transferTransportRegistry.has(transferId)
+    ) {
+      this.sendError(transferId, 'TRANSFER_BUSY', '该上传任务已被占用', sessionId, clientId);
+      return;
+    }
 
-    this.uploads.set(transferId, sessionId ?? '');
     const started = await this.options.beginUpload({
       ...upload,
       clientId,
       sessionId,
     }, 'p2p');
     if (!started) {
-      this.uploads.delete(transferId);
       this.sendError(transferId, 'UPLOAD_REJECTED', '上传初始化被拒绝', sessionId, clientId);
       return;
     }
+    // 初始化期间通道可能已关闭/被替换或管理器已销毁：此时不能登记所有权，
+    // 直接取消刚建立的上传，避免留下无主的活动上传。
+    const currentChannel = this.channels.get(sessionId);
+    if (this.disposed || currentChannel !== channel || !currentChannel.transport.isOpen()) {
+      await this.options.cancelUpload(transferId, 'P2P 通道已关闭').catch(() => {});
+      this.sendError(transferId, 'P2P_CHANNEL_NOT_OPEN', 'P2P 数据通道尚未建立', sessionId, clientId);
+      return;
+    }
+    // 异步初始化期间同一 transferId 可能被并发请求抢占：只有先成功登记
+    // 所有权的会话可以继续；后来者取消自己的上传（不同 uploadId 场景不会到这里，
+    // 同 uploadId 已被 beginUpload 的重复检查/传输注册表拒绝）。
+    if (this.uploads.has(transferId)) {
+      await this.options.cancelUpload(transferId, '该上传任务已被占用').catch(() => {});
+      this.sendError(transferId, 'TRANSFER_BUSY', '该上传任务已被占用', sessionId, clientId);
+      return;
+    }
+    this.uploads.set(transferId, sessionId);
     this.sendControl({
       type: WSMessageType.RESP_P2P_TRANSFER_ACCEPTED,
       payload: { transferId, mode: 'upload', clientId, sessionId },

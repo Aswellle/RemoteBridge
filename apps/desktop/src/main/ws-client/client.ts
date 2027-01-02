@@ -10,7 +10,8 @@ interface RelayClientConfig {
   hostToken: string;
   onMessage?: (message: WSMessage) => void;
   onConnect?: () => void;
-  onDisconnect?: () => void;
+  /** 底层连接关闭；willReconnect 表示本客户端是否已调度自动重连，authFailure 表示 4001 交由身份恢复 */
+  onDisconnect?: (info: { code: number; willReconnect: boolean; authFailure: boolean }) => void;
   onError?: (error: Error) => void;
   /** 认证失败（close 4001，token 过期/被吊销）。设置后 4001 不再盲目重连，由回调走重新注册流程 */
   onAuthFailure?: () => void;
@@ -29,6 +30,11 @@ export class RelayClient {
   private reconnectAttempts = 0;
   private isConnecting = false;
   private messageHandlers = new Map<string, (payload: unknown) => void>();
+  /**
+   * 追加消息监听器（同一类型可有多个，互不覆盖）。
+   * 用于 peer/setup 这类可插拔模块，避免覆盖 handlers.ts 注册的主处理器。
+   */
+  private extraMessageHandlers = new Map<string, Set<(payload: unknown) => void>>();
   private binaryHandlers = new Array<(data: Buffer) => void>();
   private closeListeners = new Set<(error?: Error) => void>();
   private rttSamples: number[] = [];
@@ -53,6 +59,10 @@ export class RelayClient {
       return;
     }
 
+    // 新连接重新计量 RTT / 心跳，避免展示上一次连接的旧值
+    this.rttSamples = [];
+    this.lastPongAt = null;
+    this.pendingPings.clear();
     this.isConnecting = true;
 
     try {
@@ -63,12 +73,15 @@ export class RelayClient {
       const wsUrl = this.config.relayUrl.includes('?')
         ? `${this.config.relayUrl}&type=host`
         : `${this.config.relayUrl}?type=host`;
-      this.ws = new WebSocket(wsUrl, {
+      const ws = new WebSocket(wsUrl, {
         headers: { Authorization: `Bearer ${this.config.hostToken}` },
         // Host 只接收小型控制消息；上传二进制帧由 Relay 转发，单帧远小于此上限
         maxPayload: 1024 * 1024,
       });
-      this.ws.on('open', () => {
+      this.ws = ws;
+      ws.on('open', () => {
+        // 已被新连接替换或主动断开后，旧 socket 的迟到事件一律忽略
+        if (this.ws !== ws) return;
         log.info('已连接到 Relay Server');
         this.reconnectAttempts = 0;
         this.reconnectDelay = 1000;
@@ -87,7 +100,8 @@ export class RelayClient {
         this.startPingLoop();
       });
 
-      this.ws.on('message', (data, isBinary) => {
+      ws.on('message', (data, isBinary) => {
+        if (this.ws !== ws) return;
         // V2: Route binary frames to binary handlers (upload chunks)
         if (isBinary) {
           for (const handler of this.binaryHandlers) {
@@ -108,11 +122,16 @@ export class RelayClient {
           log.error('解析或校验消息失败:', err);
         }
       });
-      this.ws.on('close', (code, reason) => {
+      ws.on('close', (code, reason) => {
         log.info(`连接关闭: ${code} - ${reason}`);
+        if (this.ws !== ws) return;
         this.isConnecting = false;
         this.stopPingLoop();
-        this.config.onDisconnect?.();
+        // 4001 = token 被拒（过期/主机记录丢失）。拿同一个旧 token 重连只会无限 4001 ——
+        // 交给恢复回调重新校验/注册身份；其余非 1000 关闭都会调度自动重连
+        const authFailure = code === 4001 && !!this.config.onAuthFailure;
+        const willReconnect = !authFailure && code !== 1000;
+        this.config.onDisconnect?.({ code, willReconnect, authFailure });
 
         // 通知 transport 等订阅者：底层连接已断开（重连会换新 socket）
         for (const listener of [...this.closeListeners]) {
@@ -123,21 +142,20 @@ export class RelayClient {
           }
         }
 
-        // 4001 = token 被拒（过期/主机记录丢失）。
-        // 拿同一个旧 token 重连只会无限 4001 —— 交给恢复回调重新校验/注册身份
-        if (code === 4001 && this.config.onAuthFailure) {
-          this.config.onAuthFailure();
+        if (authFailure) {
+          this.config.onAuthFailure!();
           return;
         }
 
         // 非正常关闭时持续重连（Host 是常驻代理，放弃重连等于永久离线）
-        if (code !== 1000) {
+        if (willReconnect) {
           this.scheduleReconnect();
         }
       });
 
-      this.ws.on('error', (error) => {
+      ws.on('error', (error) => {
         log.error('WebSocket 错误:', error);
+        if (this.ws !== ws) return;
         this.isConnecting = false;
         this.config.onError?.(error as Error);
       });
@@ -178,6 +196,18 @@ export class RelayClient {
     const handler = this.messageHandlers.get(message.type);
     if (handler) {
       handler(message.payload);
+    }
+
+    // 追加监听器：彼此隔离，单个抛错不影响其他监听器与主处理器
+    const extras = this.extraMessageHandlers.get(message.type);
+    if (extras) {
+      for (const extra of [...extras]) {
+        try {
+          extra(message.payload);
+        } catch (err) {
+          log.error(`追加消息处理器异常 (${message.type}):`, err);
+        }
+      }
     }
   }
 
@@ -233,6 +263,23 @@ export class RelayClient {
     this.messageHandlers.set(type, handler as (payload: unknown) => void);
   }
 
+  // ===== 追加消息处理器（不覆盖已有同类型处理器，返回取消订阅函数） =====
+  addMessageListener<T = unknown>(type: string, handler: (payload: T) => void): () => void {
+    let set = this.extraMessageHandlers.get(type);
+    if (!set) {
+      set = new Set();
+      this.extraMessageHandlers.set(type, set);
+    }
+    const wrapped = handler as (payload: unknown) => void;
+    set.add(wrapped);
+    return () => {
+      const current = this.extraMessageHandlers.get(type);
+      if (!current) return;
+      current.delete(wrapped);
+      if (current.size === 0) this.extraMessageHandlers.delete(type);
+    };
+  }
+
   // ===== 注册二进制消息处理器（V2 Upload Chunk） =====
   onBinary(handler: (data: Buffer) => void): void {
     this.binaryHandlers.push(handler);
@@ -269,6 +316,10 @@ export class RelayClient {
   disconnect(): void {
     this.stopPingLoop();
     this.pendingPings.clear();
+    this.rttSamples = [];
+    this.lastPongAt = null;
+    this.reconnectAttempts = 0;
+    this.isConnecting = false;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

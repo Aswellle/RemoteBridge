@@ -129,7 +129,7 @@ describe('Desktop 状态透明与桌面交互习惯', () => {
 
     // 切到共享目录后，侧栏底部仍能看到主机存在感
     await act(async () => {
-      Array.from(container.querySelectorAll('nav button')).find((b) => b.textContent?.includes('共享目录'))!.click();
+      (Array.from(container.querySelectorAll('nav button')).find((b) => b.textContent?.includes('共享目录')) as HTMLElement).click();
     });
     await settle();
     const presence = container.querySelector('aside button[title="查看主机连接详情"]') as HTMLButtonElement;
@@ -140,7 +140,7 @@ describe('Desktop 状态透明与桌面交互习惯', () => {
     await emitStatus({ status: 'auth_recovering' });
     await act(async () => { presence.click(); });
     await settle();
-    expect(container.querySelector('#host-availability-heading')?.textContent).toContain('重新验证主机身份');
+    expect(container.querySelector('#host-availability-heading')?.textContent).toBe('连接凭证需要更新，正在恢复…');
 
     await emitStatus({ status: 'connected' });
     expect(container.querySelector('#host-availability-heading')?.textContent).toBe('主机已就绪，可远程访问');
@@ -172,7 +172,7 @@ describe('Desktop 状态透明与桌面交互习惯', () => {
   it('托盘生成连接码动作与 Ctrl+数字快捷键工作', async () => {
     const container = await renderApp();
     await act(async () => {
-      Array.from(container.querySelectorAll('nav button')).find((b) => b.textContent?.includes('设置'))!.click();
+      (Array.from(container.querySelectorAll('nav button')).find((b) => b.textContent?.includes('设置')) as HTMLElement).click();
     });
     await settle();
 

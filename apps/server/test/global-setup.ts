@@ -16,27 +16,68 @@ const STARTUP_TIMEOUT_MS = 30000;
 let serverProcess: ChildProcess | null = null;
 let tempDataDir: string | null = null;
 
-function checkHealth(): Promise<boolean> {
+interface RelayHealth {
+  ok: boolean;
+  uptime?: number;
+}
+
+function fetchHealth(): Promise<RelayHealth | null> {
   return new Promise((resolve) => {
     const req = http.get(
       { host: '127.0.0.1', port: PORT, path: '/health', timeout: 1000 },
       (res) => {
-        res.resume();
-        resolve(res.statusCode === 200);
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { body += chunk; });
+        res.on('end', () => {
+          if (res.statusCode !== 200) {
+            resolve(null);
+            return;
+          }
+          try {
+            const parsed = JSON.parse(body) as { uptime?: number };
+            resolve({ ok: true, uptime: typeof parsed.uptime === 'number' ? parsed.uptime : undefined });
+          } catch {
+            resolve({ ok: true });
+          }
+        });
       },
     );
-    req.on('error', () => resolve(false));
+    req.on('error', () => resolve(null));
     req.on('timeout', () => {
       req.destroy();
-      resolve(false);
+      resolve(null);
     });
   });
+}
+
+function latestSourceMtimeMs(): number {
+  const serverRoot = path.resolve(__dirname, '..');
+  let latest = 0;
+  const walk = (target: string): void => {
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(target);
+    } catch {
+      return;
+    }
+    if (stat.isDirectory()) {
+      for (const entry of fs.readdirSync(target)) {
+        walk(path.join(target, entry));
+      }
+      return;
+    }
+    if (stat.mtimeMs > latest) latest = stat.mtimeMs;
+  };
+  walk(path.join(serverRoot, 'src'));
+  walk(path.join(serverRoot, 'package.json'));
+  return latest;
 }
 
 async function waitForHealth(logs: string[]): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < STARTUP_TIMEOUT_MS) {
-    if (await checkHealth()) return;
+    if (await fetchHealth()) return;
     if (serverProcess && serverProcess.exitCode !== null) {
       throw new Error(`relay 进程提前退出（code ${serverProcess.exitCode}）:\n${logs.join('')}`);
     }
@@ -46,7 +87,20 @@ async function waitForHealth(logs: string[]): Promise<void> {
 }
 
 export async function setup(): Promise<void> {
-  if (await checkHealth()) {
+  const existing = await fetchHealth();
+  if (existing) {
+    // 复用已有 relay 前确认它不是改动源码之前启动的陈旧进程，否则测试会
+    // 悄悄跑在旧代码上（例如仍带有已修复的缺陷）。无法获取 uptime 时按可复用处理。
+    if (existing.uptime !== undefined) {
+      const startedAt = Date.now() - existing.uptime * 1000;
+      const latestMtime = latestSourceMtimeMs();
+      if (latestMtime > 0 && startedAt < latestMtime - 1000) {
+        throw new Error(
+          `检测到 :${PORT} 上已有运行中的 relay，但它启动于源码最后一次修改之前（可能运行的是旧代码）。` +
+          '请停止该进程后重新运行测试，或先重启开发用 relay。',
+        );
+      }
+    }
     return;
   }
 

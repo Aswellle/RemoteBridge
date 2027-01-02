@@ -37,6 +37,8 @@ services:
       TURN_MAX_BPS: ${TURN_MAX_BPS:-0}
       TURN_BPS_CAPACITY: ${TURN_BPS_CAPACITY:-0}
       TURN_DENY_PRIVATE_PEERS: ${TURN_DENY_PRIVATE_PEERS:-1}
+      # bridge 网络下 coturn 独占容器 IP；开启后允许同一 TURN 上 relay↔relay hairpin。
+      TURN_ALLOW_OWN_PEER_IP: ${TURN_ALLOW_OWN_PEER_IP:-1}
       TURN_VERBOSE: ${TURN_VERBOSE:-0}
       TURN_CERT_DIR: ${TURN_CERT_DIR:-/etc/coturn/certs}
     volumes:

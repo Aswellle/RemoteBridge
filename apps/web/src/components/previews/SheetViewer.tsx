@@ -22,6 +22,8 @@ interface SheetViewerProps {
   url: string;
   fileName: string;
   fileExt: string;
+  /** 只读目录不允许导出；默认允许以兼容既有调用方 */
+  downloadAllowed?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -108,7 +110,7 @@ function parseDelimited(text: string, delimiter: string): string[][] {
 /* ------------------------------------------------------------------ */
 /*  Component                                                          */
 /* ------------------------------------------------------------------ */
-export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps) {
+export default function SheetViewer({ url, fileName, fileExt, downloadAllowed = true }: SheetViewerProps) {
   /* ---------- fetch & parse ---------- */
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -314,13 +316,15 @@ export default function SheetViewer({ url, fileName, fileExt }: SheetViewerProps
         </select>
 
         {/* export */}
-        <button
-          onClick={handleExport}
-          className="inline-flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
-        >
-          <Download className="w-4 h-4" aria-hidden="true" />
-          导出 CSV
-        </button>
+        {downloadAllowed && (
+          <button
+            onClick={handleExport}
+            className="inline-flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+            导出 CSV
+          </button>
+        )}
       </div>
 
       {/* ============ Capped Warning ============ */}

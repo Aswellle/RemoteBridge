@@ -15,6 +15,7 @@ import {
   applyTrustConfiguration,
   getTrustSnapshot,
   isCaApiAvailable,
+  resolveRelayTlsVerifyTarget,
   validateCertificateFile,
   type TrustSnapshot,
 } from '../security/tls-trust';
@@ -188,10 +189,16 @@ export function registerTlsHandlers(
     return { success: true, trust: buildTrustInfo() };
   });
 
-  // 用当前信任配置校验一次 Relay 端点
+  // 用当前信任配置校验一次 Relay 端点（目标限定为已保存的 Relay 主机/端口）
   ipcMain.handle('tls:verify-relay', async (_, apiUrl: string) => {
-    const target = typeof apiUrl === 'string' && apiUrl.trim() ? apiUrl.trim() : config.getRelayApiUrl();
-    const result = await verifyRelayTls(target);
-    return { ...result, target };
+    const resolved = resolveRelayTlsVerifyTarget(apiUrl, {
+      apiUrl: getRelayApi(),
+      wsUrl: getRelayUrl(),
+    });
+    if (!resolved.ok) {
+      return { ok: false, error: resolved.error, target: typeof apiUrl === 'string' ? apiUrl : '' };
+    }
+    const result = await verifyRelayTls(resolved.target);
+    return { ...result, target: resolved.target };
   });
 }

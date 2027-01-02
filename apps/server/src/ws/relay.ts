@@ -249,10 +249,22 @@ export function notifyAndDisconnectClient(
   payload: unknown,
   code: number = 4003,
   reason: string = 'Session revoked',
+  expectedSessionId?: string,
 ): boolean {
   const clientWs = getClientSocket(clientId);
   if (!clientWs) { logger.error({ clientId }, 'notifyAndDisconnectClient: client not in rooms'); return false; }
   if (clientWs.readyState !== WebSocket.OPEN) { logger.error({ clientId, readyState: clientWs.readyState }, 'notifyAndDisconnectClient: client socket not open'); return false; }
+
+  // 同一 clientId 可能已经用新会话重新连上：只断开被吊销的那个会话的连接，
+  // 不能把新会话的连接踢下线。
+  const expectedSession = expectedSessionId ?? (payload as { sessionId?: string } | undefined)?.sessionId;
+  if (expectedSession) {
+    const meta = getConnMeta(clientWs);
+    if (meta?.sessionId !== expectedSession) {
+      logger.debug({ clientId, expectedSession, actualSession: meta?.sessionId }, 'notifyAndDisconnectClient: socket belongs to another session');
+      return false;
+    }
+  }
 
   sendWSMessage(clientWs, { type, payload, timestamp: Date.now() });
   logger.debug({ clientId, type }, 'notifyAndDisconnectClient: sent message to client, scheduling close');

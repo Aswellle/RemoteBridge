@@ -73,6 +73,7 @@ function createManager() {
   let pc!: FakePeerConnection;
   const paths: string[] = [];
   const channels: string[] = [];
+  const errors: unknown[] = [];
   const manager = new BrowserPeerManager({
     sessionId: 'session-1',
     clientId: 'client-1',
@@ -84,8 +85,9 @@ function createManager() {
     },
     onPathChange: (path) => paths.push(path),
     onDataChannel: (dc) => channels.push(dc.label),
+    onError: (err) => errors.push(err),
   });
-  return { manager, sent, paths, channels, getPc: () => pc };
+  return { manager, sent, paths, channels, errors, getPc: () => pc };
 }
 
 function answerPayload(): RtcSignalPayload {
@@ -278,8 +280,8 @@ describe('BrowserPeerManager', () => {
     expect(pc.iceCandidates.map((entry) => entry.candidate)).toEqual(['candidate:gen2']);
   });
 
-  it('answers a host-initiated offer', async () => {
-    const { manager, sent, channels, getPc } = createManager();
+  it('rejects a host-initiated offer (browser-offer / host-answer only)', async () => {
+    const { manager, sent, errors, getPc } = createManager();
     await manager.handleSignal({
       version: 1,
       kind: 'offer',
@@ -290,13 +292,10 @@ describe('BrowserPeerManager', () => {
       sentAt: Date.now(),
     });
 
-    const pc = getPc();
-    expect(pc.remoteDescriptions[0]).toMatchObject({ type: 'offer', sdp: 'remote-offer' });
-    expect(sent[0]).toMatchObject({ kind: 'answer', description: { type: 'answer', sdp: 'answer-sdp' } });
-
-    const channel = new FakeDataChannel('rb-file-v1');
-    pc.triggerRemoteChannel(channel);
-    expect(channels).toEqual(['rb-file-v1']);
+    // 未创建 PeerConnection、未发送 answer、未触发数据通道
+    expect(getPc()).toBeUndefined();
+    expect(sent).toHaveLength(0);
+    expect(errors).toHaveLength(1);
   });
 });
 

@@ -54,6 +54,8 @@ export class WebSocketManager {
    */
   private connectionId: string | null = null;
   private hasOpenedOnce = false;
+  /** 每次 doConnect/disconnect 递增，用于丢弃换票期间已过期的建连结果 */
+  private connectGeneration = 0;
 
   constructor(
     private url: string,
@@ -90,6 +92,7 @@ export class WebSocketManager {
       this.reconnectTimer = null;
     }
     this.stopped = false;
+    const generation = ++this.connectGeneration;
 
     // 以 sessionId 在 localStorage 中的存在作为"已有会话"的判断依据
     const sessionId = typeof window !== 'undefined' ? localStorage.getItem('sessionId') : null;
@@ -122,17 +125,20 @@ export class WebSocketManager {
     // SEC: fetchWsTicket 期间用户可能已点击断开（disconnect 置位 stopped=true）。
     // 此时必须中止建连，否则会在用户主动断开后仍创建 WS 并翻转 store 为 connected，
     // 形成僵尸连接；后续再次 connect 会建第二条 WS，导致双连接与状态不一致。
-    if (this.stopped) {
-      logger.info('doConnect: 票据获取后检测到主动断开，中止建连');
+    if (this.stopped || generation !== this.connectGeneration) {
+      logger.info('doConnect: 票据获取后检测到连接已失效，中止建连');
       return;
     }
 
     // 带上 Web 端版本号：Relay 会把它记录在内存连接注册表中，供 Host 端的
     // "已连接客户端"与版本信息展示（不回写数据库，无需迁移）
     const wsUrl = `${this.url}?ticket=${encodeURIComponent(ticket)}&type=client&ver=${encodeURIComponent(APP_VERSION)}`;
-    this.ws = new WebSocket(wsUrl);
+    const ws = new WebSocket(wsUrl);
+    this.ws = ws;
 
-    this.ws.onopen = () => {
+    ws.onopen = () => {
+      // 已被新连接替换/主动断开后，旧 socket 的迟到事件一律忽略
+      if (this.ws !== ws || generation !== this.connectGeneration) return;
       logger.info('WebSocket 连接成功');
       const isReconnect = this.hasOpenedOnce;
       this.hasOpenedOnce = true;
@@ -140,7 +146,7 @@ export class WebSocketManager {
       this.reconnectDelay = 1000;
       this.connectionId = crypto.randomUUID();
       this.store.getState().setConnectionStatus('connected');
-      this.store.getState().setWsInstance(this.ws);
+      this.store.getState().setWsInstance(ws);
       // 断线重连成功后主动刷新当前目录（含非根子目录）：
       // 此前只在收到 HOST_ONLINE 且目录为空时才补拉，WS 单独抖动重连后列表会长期停留在过期内容
       if (isReconnect) {
@@ -190,11 +196,17 @@ export class WebSocketManager {
               });
               return;
             }
+            const hostId = this.store.getState().hostInfo?.hostId;
+            if (!hostId) {
+              // 没有 hostId 就无法做 Host 身份签名校验，fail-closed 留在 Legacy WSS
+              logger.warn('缺少 Host 身份标识，P2P 关闭，继续使用 Legacy WSS');
+              return;
+            }
             startWebPeerSession({
               sessionId,
               clientId: getOrCreateClientId(),
               ...(this.connectionId ? { connectionId: this.connectionId } : {}),
-              hostId: this.store.getState().hostInfo?.hostId,
+              hostId,
               iceConfig,
               // TURN 凭证短时有效：重建 Peer 前强制刷新，避免拿过期凭证重连
               refreshIceConfig: async () => {
@@ -239,7 +251,8 @@ export class WebSocketManager {
       }
     };
 
-    this.ws.onmessage = (event) => {
+    ws.onmessage = (event) => {
+      if (this.ws !== ws) return;
       // Relay 只会发送小型 JSON 控制消息；超限消息直接忽略，避免无界解析
       if (typeof event.data === 'string' && event.data.length > 1024 * 1024) {
         logger.warn('WebSocket 消息超过大小上限，已忽略');
@@ -253,8 +266,11 @@ export class WebSocketManager {
       }
     };
 
-    this.ws.onclose = (event) => {
+    ws.onclose = (event) => {
+      // 旧 socket 的迟到 close 不能覆盖新连接的状态，也不能触发重复重连
+      if (this.ws !== ws) return;
       logger.info('WebSocket 连接关闭:', event.code, event.reason);
+      this.ws = null;
       // 控制面断开先保留 DataChannel：数据面是独立链路，短暂抖动不应打断
       // 正在传输的文件；用户主动断开或会话吊销则立即关闭 P2P。
       if (this.stopped || event.code === 4003) {
@@ -286,7 +302,8 @@ export class WebSocketManager {
       this.scheduleReconnect();
     };
 
-    this.ws.onerror = (error) => {
+    ws.onerror = (error) => {
+      if (this.ws !== ws) return;
       logger.error('WebSocket 错误:', error);
       this.store.getState().setConnectionStatus('error');
     };
@@ -307,24 +324,34 @@ export class WebSocketManager {
 
       case WSMessageType.RESP_DIR_LIST: {
         // path 为 null 表示白名单根列表；只有成功返回才提交 currentPath
-        const dirPayload = message.payload as { path?: string | null; entries?: unknown };
-        this.store.getState().setCurrentPath(dirPayload.path ?? null);
+        const dirPayload = message.payload as { path?: string | null; entries?: unknown; requestId?: string };
         // 异常响应（entries 缺失/非数组）不得进 store——FileList .map 会白屏
         const entries = Array.isArray(dirPayload.entries) ? dirPayload.entries : [];
-        this.store.getState().setDirEntries(entries);
         // 根白名单（path === null）条目携带各共享目录的 permission，同步到 sharedRoots
-        // 供子目录（FileEntry.permission 为 undefined）推算只读/可下载权限
+        // 供缺少条目权限（旧版 Host）时推算只读/可下载权限
         if (dirPayload.path == null) {
           this.store.getState().setSharedRoots?.(entries);
+          // 后台静默刷新（HOST_DIRS_UPDATED）：只同步根权限，不覆盖当前正在浏览的目录与错误态
+          if (this.store.getState().consumeRootsRefresh?.(dirPayload.requestId)) {
+            break;
+          }
         }
+        this.store.getState().setCurrentPath(dirPayload.path ?? null);
+        this.store.getState().setDirEntries(entries);
         this.store.getState().setDirError?.(null);
+        this.store.getState().setRequestedPath?.(null);
         this.store.getState().setIsLoadingDir(false);
         break;
       }
 
       case WSMessageType.RESP_DIR_ERROR: {
+        const errPayload = message.payload as { requestId?: string; code?: string; message?: string };
+        // 后台静默刷新根白名单失败：保持现有权限与目录视图，不弹错也不影响 loading 态
+        if (this.store.getState().consumeRootsRefresh?.(errPayload.requestId)) {
+          break;
+        }
         this.store.getState().setIsLoadingDir(false);
-        const rawMsg = (message.payload as any).message || '目录访问被拒绝';
+        const rawMsg = errPayload.message || '目录访问被拒绝';
         const failedPath = this.store.getState().requestedPath ?? this.store.getState().currentPath;
         this.store.getState().setDirError?.({ path: failedPath, message: rawMsg });
         logger.error('目录访问错误:', rawMsg);
@@ -362,6 +389,11 @@ export class WebSocketManager {
             'accepted',
             payload.seq,
           );
+          break;
+        }
+        // 幂等重投可能把同一条 Host 消息再次送到：按 id 去重，但仍回送达确认
+        if (direction === 'host_to_client' && this.store.getState().messages.some((m) => m.id === messageId)) {
+          this.store.getState().reportMessageDelivered(messageId);
           break;
         }
 
@@ -442,10 +474,15 @@ export class WebSocketManager {
         // 消息停在「已保存」。Host 回来后补投一次，幂等键保证不会重复落库
         this.store.getState().redeliverMessageOutbox();
         // 主机离线期间发出的目录请求只会收到 PEER_OFFLINE，列表仍是空的；
-        // 主机回来后自动补一次，用户不用手动刷新页面
+        // 主机回来后自动补一次，用户不用手动刷新页面。
+        // 若离线前目录请求失败留下了 dirError，按失败目标（根列表 path 为 null）重试并清错
         {
-          const { isLoadingDir, currentPath, dirEntries, listAllowed, listDir } = this.store.getState();
-          if (currentPath) {
+          const { isLoadingDir, currentPath, dirEntries, dirError, listAllowed, listDir } =
+            this.store.getState();
+          if (dirError) {
+            if (dirError.path) listDir(dirError.path);
+            else listAllowed();
+          } else if (currentPath) {
             if (isLoadingDir || dirEntries.length === 0) listDir(currentPath);
           } else if (isLoadingDir || dirEntries.length === 0) {
             listAllowed();
@@ -463,13 +500,34 @@ export class WebSocketManager {
         });
         break;
 
-      case WSMessageType.SESSION_REVOKED:
+      case WSMessageType.SESSION_REVOKED: {
+        // 同一 clientId 可能已建立新会话：只处理当前会话的吊销通知，
+        // 避免旧会话迟到的 SESSION_REVOKED 把新会话踢下线。
+        const revokedSessionId = (message.payload as { sessionId?: string } | undefined)?.sessionId;
+        const currentSessionId = this.store.getState().sessionId;
+        if (revokedSessionId && currentSessionId && revokedSessionId !== currentSessionId) {
+          break;
+        }
         closeWebPeerSession('session revoked');
         this.terminateSession('revoked', '会话已被主机吊销');
         break;
+      }
 
       case WSMessageType.RESP_UPLOAD_ACK: {
         const p = message.payload as RespUploadAckPayload;
+        // 迟到的 ACK 不得把已取消/失败的终态翻转成 completed
+        const ackMessages = this.store.getState().messages;
+        const ackCurrent = Array.isArray(ackMessages)
+          ? ackMessages.find((m) => m.uploadId === p.uploadId)
+          : undefined;
+        if (
+          ackCurrent &&
+          (ackCurrent.uploadStatus === 'error' ||
+            ackCurrent.uploadStatus === 'skipped' ||
+            ackCurrent.uploadStatus === 'completed')
+        ) {
+          break;
+        }
         this.store.getState().updateFileMessage(p.uploadId, {
           uploadStatus: 'completed',
           savedPath: p.savedPath,
@@ -546,10 +604,13 @@ export class WebSocketManager {
       }
 
       case WSMessageType.HOST_DIRS_UPDATED: {
-        // Host 目录/权限发生变更：若当前正在浏览根白名单列表则立即刷新，否则静默记录
-        const { currentPath, listAllowed } = this.store.getState();
+        // Host 目录/权限发生变更：根视图直接重新拉取；浏览子目录时静默刷新根白名单，
+        // 让权限徽章与下载/只读入口立即与 Host 最新权限同步，且不打断当前目录
+        const { currentPath, listAllowed, refreshSharedRoots } = this.store.getState();
         if (currentPath === null) {
           listAllowed();
+        } else {
+          refreshSharedRoots?.();
         }
         break;
       }
@@ -557,9 +618,12 @@ export class WebSocketManager {
       case WSMessageType.ERROR: {
         // Relay 无法投递（PEER_OFFLINE）或限流时只会回 ERROR，不会回 RESP_DIR_ERROR。
         // 之前这里没有分支，目录请求的 loading 态就永远清不掉，文件页停在“加载中…”。
+        // 只有确有目录请求在途（isLoadingDir）时才把 ERROR 记成目录错误：
+        // 消息限流/上传失败等无关 ERROR 不应让文件页显示「无法打开该目录」。
         const p = message.payload as { code?: string; message?: string };
+        const wasLoadingDir = this.store.getState().isLoadingDir;
         this.store.getState().setIsLoadingDir(false);
-        if (this.store.getState().requestedPath !== undefined) {
+        if (wasLoadingDir) {
           this.store.getState().setDirError?.({
             path: this.store.getState().requestedPath ?? this.store.getState().currentPath,
             message: p?.message || (p?.code === 'PEER_OFFLINE' ? '远程主机未连接，暂时无法打开目录' : '目录请求失败，请稍后重试'),
@@ -633,6 +697,8 @@ export class WebSocketManager {
 
   disconnect(): void {
     this.stopped = true;
+    // 使仍在换票中的 doConnect 失效
+    this.connectGeneration++;
     closeWebPeerSession('user disconnected');
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);

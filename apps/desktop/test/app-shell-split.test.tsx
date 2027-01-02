@@ -19,6 +19,7 @@ describe('Desktop AppShell 页面拆分', () => {
   let host: HTMLDivElement | null = null;
   let listeners: Map<string, (data: unknown) => void>;
   let registrations: Record<string, number>;
+  let unsubscribed: string[];
 
   const electronAPI = {
     isFirstLaunch: vi.fn(),
@@ -53,6 +54,7 @@ describe('Desktop AppShell 页面拆分', () => {
   beforeEach(() => {
     listeners = new Map();
     registrations = {};
+    unsubscribed = [];
     electronAPI.removeAllListeners.mockImplementation((channel: string) => {
       listeners.delete(channel);
     });
@@ -87,7 +89,10 @@ describe('Desktop AppShell 页面拆分', () => {
     const register = (channel: string, cb: (data: unknown) => void) => {
       registrations[channel] = (registrations[channel] ?? 0) + 1;
       listeners.set(`event:${channel}`, cb);
-      return () => {};
+      return () => {
+        unsubscribed.push(`event:${channel}`);
+        listeners.delete(`event:${channel}`);
+      };
     };
     electronAPI.onConnectionStatus.mockImplementation((cb: (data: unknown) => void) =>
       register('connection-status', cb),
@@ -192,11 +197,12 @@ describe('Desktop AppShell 页面拆分', () => {
       root!.unmount();
     });
     root = null;
-    expect(electronAPI.removeAllListeners.mock.calls.map((call) => call[0]).sort()).toEqual([
+    expect(unsubscribed.sort()).toEqual([
       'event:client-joined',
       'event:connection-status',
       'event:new-message',
       'event:update-status',
     ]);
+    expect(electronAPI.removeAllListeners).not.toHaveBeenCalled();
   });
 });

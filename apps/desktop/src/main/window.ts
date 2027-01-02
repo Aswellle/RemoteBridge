@@ -89,10 +89,23 @@ export function createWindow(): BrowserWindow {
   mainWindow.webContents.on('will-navigate', (event, url) => {
     // Chromium 回调的 url 是 file:///C:/... 正斜杠形式；path.join 在 Windows
     // 上产生反斜杠，startsWith 永远不匹配（方向安全但自导航全被拒）。
-    // 用 pathToFileURL 生成同源形式的前缀
-    const allowedPrefix =
-      devServerUrl || pathToFileURL(path.join(__dirname, '../renderer/index.html')).href;
-    if (!url.startsWith(allowedPrefix)) {
+    // 必须解析 URL 比较 origin/pathname，不能用字符串前缀——否则
+    // http://localhost:5173.evil.com 之类的地址会通过 startsWith 校验。
+    let allowed: boolean;
+    try {
+      const target = new URL(url);
+      if (devServerUrl) {
+        const dev = new URL(devServerUrl);
+        allowed = target.origin === dev.origin &&
+          (dev.pathname === '/' || target.pathname.startsWith(dev.pathname));
+      } else {
+        const fileUrl = pathToFileURL(path.join(__dirname, '../renderer/index.html'));
+        allowed = target.protocol === 'file:' && target.pathname === fileUrl.pathname;
+      }
+    } catch {
+      allowed = false;
+    }
+    if (!allowed) {
       event.preventDefault();
     }
   });

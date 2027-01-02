@@ -94,7 +94,6 @@ export function AboutSettings({ sysInfo }: AboutSettingsProps) {
     const res = await window.electronAPI.downloadUpdate().catch(() => null);
     if (res && !res.success) setCheckError(res.error || '下载更新失败，请稍后重试');
   };
-  const handleInstall = () => window.electronAPI.installUpdate();
   const handleRetry = async () => {
     setChecking(true);
     setCheckError('');

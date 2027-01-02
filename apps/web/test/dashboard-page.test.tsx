@@ -12,10 +12,13 @@ import { flushSync } from 'react-dom';
 
 const mocks = vi.hoisted(() => {
   const connect = vi.fn();
+  const wsDisconnect = vi.fn();
+  const disconnectSession = vi.fn();
+  const routerPush = vi.fn();
   const setConnectionStatus = vi.fn();
   const state = {
     connectionStatus: 'disconnected' as 'disconnected' | 'connecting' | 'connected' | 'error',
-    hostInfo: null as { name?: string; os?: string } | null,
+    hostInfo: null as { name?: string; os?: string; online?: boolean } | null,
     messages: [] as Array<{
       id: string;
       type: string;
@@ -30,13 +33,16 @@ const mocks = vi.hoisted(() => {
     setConnectionStatus,
     connect,
   };
-  return { connect, setConnectionStatus, state };
+  return { connect, wsDisconnect, disconnectSession, routerPush, setConnectionStatus, state };
 });
 
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children?: ReactNode } & Record<string, unknown>) => (
     <a href={href} {...rest}>{children}</a>
   ),
+}));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: mocks.routerPush, replace: vi.fn() }),
 }));
 
 vi.mock('framer-motion', async () => {
@@ -68,12 +74,12 @@ vi.mock('framer-motion', async () => {
 });
 
 vi.mock('@/hooks/useWebSocket', () => ({
-  useWebSocket: () => ({ connect: mocks.connect, disconnect: vi.fn(), send: vi.fn() }),
+  useWebSocket: () => ({ connect: mocks.connect, disconnect: mocks.wsDisconnect, send: vi.fn() }),
 }));
 
 vi.mock('@/store/app-store', () => {
   const useAppStore = (selector: (s: typeof mocks.state) => unknown) => selector(mocks.state);
-  useAppStore.getState = () => mocks.state;
+  useAppStore.getState = () => ({ ...mocks.state, disconnect: mocks.disconnectSession });
   return { useAppStore };
 });
 
@@ -137,17 +143,23 @@ describe('DashboardPage 未连接状态', () => {
     mocks.state.connectionStatus = 'connecting';
     mocks.state.sessionId = 'session-1';
     const container = await renderPage();
-    expect(container.textContent).toContain('正在连接远程主机…');
+    expect(container.textContent).toContain('正在连接中继服务器…');
     expect(findButton(container, '重试连接')).toBeUndefined();
-    const link = Array.from(container.querySelectorAll('a')).find((a) => a.textContent?.includes('返回连接页'));
-    expect(link?.getAttribute('href')).toBe('/');
+    const back = findButton(container, '返回连接页');
+    expect(back).toBeTruthy();
+    expect(container.querySelector('a[href="/"]')).toBeNull();
+    // 返回连接页需先结束会话，避免 / 因 sessionId 立刻跳回 /dashboard
+    await act(async () => { back!.click(); });
+    expect(mocks.wsDisconnect).toHaveBeenCalledTimes(1);
+    expect(mocks.disconnectSession).toHaveBeenCalledTimes(1);
+    expect(mocks.routerPush).toHaveBeenCalledWith('/');
   });
 
   it('断线时展示自动重连说明，重试按钮会先切到连接中再触发重连', async () => {
     mocks.state.connectionStatus = 'disconnected';
     mocks.state.sessionId = 'session-1';
     const container = await renderPage();
-    expect(container.textContent).toContain('连接已断开，正在重连…');
+    expect(container.textContent).toContain('连接暂时中断，正在自动重连…');
 
     const retry = findButton(container, '重试连接');
     expect(retry).toBeTruthy();
@@ -165,7 +177,7 @@ describe('DashboardPage 未连接状态', () => {
     mocks.state.connectionStatus = 'error';
     mocks.state.sessionId = 'session-1';
     const container = await renderPage();
-    expect(container.textContent).toContain('连接出错');
+    expect(container.textContent).toContain('暂时无法连接到中继服务器');
     expect(container.textContent).toContain('中继服务器');
     expect(findButton(container, '重试连接')).toBeTruthy();
 
@@ -173,6 +185,16 @@ describe('DashboardPage 未连接状态', () => {
       findButton(container, '重试连接')!.click();
     });
     expect(mocks.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('主机离线（WS 在线但 hostInfo.online=false）时展示离线说明且不提供重试', async () => {
+    mocks.state.connectionStatus = 'connected';
+    mocks.state.sessionId = 'session-1';
+    mocks.state.hostInfo = { name: '书房主机', os: 'Windows 11', online: false };
+    const container = await renderPage();
+    expect(container.textContent).toContain('远程主机暂时离线');
+    expect(findButton(container, '重试连接')).toBeUndefined();
+    expect(container.textContent).toContain('返回连接页');
   });
 
   it('已连接时渲染概览统计与快速操作', async () => {

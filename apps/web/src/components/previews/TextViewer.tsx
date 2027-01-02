@@ -218,10 +218,12 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
     // 等于内容高度，窗口化随之失效
     <div className="flex flex-col flex-1 min-h-0">
       {/* 工具栏 */}
-      {/* P1-08: 大文件分段预览提示 */}
-      {isPartial && onDownload && (
+      {/* P1-08: 大文件分段预览提示（只读目录同样提示内容不完整，仅去掉下载引导） */}
+      {isPartial && (
         <div className="px-4 py-2 bg-warning/10 border-b border-warning/30 text-xs text-warning">
-          ⚠️ 文件过大，仅显示前 1MB 内容。完整内容请下载后查看。
+          {onDownload
+            ? '⚠️ 文件过大，仅显示前 1MB 内容。完整内容请下载后查看。'
+            : '⚠️ 文件过大，仅显示前 1MB 内容。该文件所在的共享目录为只读权限，无法下载完整内容。'}
         </div>
       )}
 
@@ -326,7 +328,7 @@ export default function TextViewer({ rawBytes, fileName, isPartial, onDownload }
         <span className="min-w-0 truncate" title={fileName}>{fileName} · {ext.toUpperCase()}</span>
         <div className="flex shrink-0 items-center gap-2">
           <span>{content.length.toLocaleString()} 字符</span>
-          {isPartial && (
+          {isPartial && onDownload && (
             <button
               onClick={onDownload}
               className="rounded bg-secondary px-2 py-0.5 text-xs transition-colors hover:bg-primary hover:text-primary-foreground pointer-coarse:min-h-[44px] pointer-coarse:px-3"

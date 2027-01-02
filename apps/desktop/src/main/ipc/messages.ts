@@ -115,7 +115,15 @@ export function registerMessagesHandlers(): void {
       }
     }
     try {
-      config.setUploadPaths(paths);
+      // 只持久化白名单内的五个键，丢弃渲染层附带的任意额外字段
+      const sanitized: UploadPaths = {
+        images: (paths as UploadPaths).images,
+        videos: (paths as UploadPaths).videos,
+        documents: (paths as UploadPaths).documents,
+        archives: (paths as UploadPaths).archives,
+        markdown: (paths as UploadPaths).markdown,
+      };
+      config.setUploadPaths(sanitized);
       return { success: true };
     } catch (error: any) {
       log.error('保存上传路径失败:', error);

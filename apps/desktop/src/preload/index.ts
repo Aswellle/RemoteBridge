@@ -1,20 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
-// 每个推送频道同一时刻只保留一个订阅者（与旧 removeAllListeners 语义一致），
-// 但返回精确移除自身的取消函数——新订阅者不再静默顶掉旧订阅者且留下孤儿监听
-const channelUnsubscribers = new Map<string, () => void>();
+// 同一推送频道允许多个订阅者并存（App 全局监听与页面级监听互不影响）；
+// 返回的取消函数只移除本次注册的监听器，不会顶掉其它订阅者
 function subscribeChannel(channel: string, handler: (data: any) => void): () => void {
-  channelUnsubscribers.get(channel)?.();
   const listener = (_evt: Electron.IpcRendererEvent, data: any) => handler(data);
   ipcRenderer.on(channel, listener);
-  const unsubscribe = (): void => {
+  return () => {
     ipcRenderer.removeListener(channel, listener);
-    if (channelUnsubscribers.get(channel) === unsubscribe) {
-      channelUnsubscribers.delete(channel);
-    }
   };
-  channelUnsubscribers.set(channel, unsubscribe);
-  return unsubscribe;
 }
 
 // ===== 暴露给渲染进程的 API =====
@@ -237,7 +230,6 @@ export interface ElectronAPI {
   getRelayStatus: () => Promise<{
     connected: boolean;
     connecting?: boolean;
-    reconnectAttempts?: number;
     lastPongAt?: number | null;
   }>;
   generatePin: (expiresIn: number) => Promise<{ success: boolean; data?: { pin: string; expiresAt: number }; error?: string }>;

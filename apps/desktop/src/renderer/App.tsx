@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { ElectronAPI, SettingsData, UpdateStatus } from '../preload/index';
+import { describeHostRelayState } from '@remotebridge/shared';
 import { applyTheme } from './theme';
 import SecurityLogs from './pages/SecurityLogs';
 import MessagesPage from './pages/Messages';
@@ -28,18 +29,10 @@ import type {
 } from './pages/HostStatus';
 import { getPlatformName } from './format';
 import {
-  Badge,
   Button,
   ConfirmDialog,
   Dialog,
-  DataList,
-  DataRow,
-  EmptyState,
-  IconButton,
-  Input,
-  PageHeader,
   Skeleton,
-  StatusDot,
   ToastContainer,
   showToast,
 } from './components/ui';
@@ -275,8 +268,6 @@ export default function App() {
   const [lastPongAt, setLastPongAt] = useState<number | null>(null);
   const [relayUrl, setRelayUrl] = useState('');
   const [connectionError, setConnectionError] = useState<string | null>(null);
-  // 用户主动点「断开连接」时为 true：此时收到 disconnected 是预期结果，回到 idle 而非自动重连
-  const userDisconnectRef = useRef(false);
   const connectionStatusRef = useRef<HostConnectionStatus>('idle');
   connectionStatusRef.current = connectionStatus;
   const mainContentRef = useRef<HTMLElement>(null);
@@ -398,23 +389,21 @@ export default function App() {
 
   // 监听连接状态
   useEffect(() => {
-    window.electronAPI.onConnectionStatus((data: any) => {
+    const unsubConnection = window.electronAPI.onConnectionStatus((data: any) => {
       const raw: string = data?.status ?? 'disconnected';
       let next: HostConnectionStatus;
       if (raw === 'connected') next = 'connected';
       else if (raw === 'connecting') next = 'connecting';
       else if (raw === 'reconnecting' || raw === 'auth_recovering') next = raw;
       else if (raw === 'error') next = 'error';
-      // 主进程只在用户主动断开时推送 disconnected（非主动掉线推 reconnecting），
-      // 直接归一为 idle，避免多次断开通知间隔内 ref 被提前复位而误判成自动重连。
-      else next = raw === 'disconnected' || userDisconnectRef.current ? 'idle' : 'reconnecting';
+      // 主进程按真实关闭原因推送：主动断开/无自动重连场景推 disconnected，
+      // 确实调度了自动重连才推 reconnecting；disconnected 直接归一为 idle。
+      else next = raw === 'disconnected' ? 'idle' : 'reconnecting';
 
-      userDisconnectRef.current = false;
       setConnectionStatus(next);
       setConnectionError(next === 'error' && typeof data?.error === 'string' ? data.error : null);
 
       if (next === 'connected') {
-        userDisconnectRef.current = false;
         // 连接（或重连）成功后立即刷新客户端列表，不等下一次 10s 轮询
         refreshClients();
         setPinExpired(false);
@@ -430,11 +419,11 @@ export default function App() {
       }
     });
 
-    window.electronAPI.onClientJoined(() => {
+    const unsubClientJoined = window.electronAPI.onClientJoined(() => {
       refreshClients();
     });
 
-    window.electronAPI.onNewMessage((data: any) => {
+    const unsubNewMessage = window.electronAPI.onNewMessage((data: any) => {
       incomingSeqRef.current += 1;
       setLatestIncoming({ seq: incomingSeqRef.current, data });
       // 只有带发送方标识的会话消息计未读；系统消息不进入任何会话未读
@@ -451,9 +440,10 @@ export default function App() {
     });
 
     return () => {
-      window.electronAPI.removeAllListeners('event:connection-status');
-      window.electronAPI.removeAllListeners('event:client-joined');
-      window.electronAPI.removeAllListeners('event:new-message');
+      // 使用返回的取消函数精确移除自身监听，避免抹掉其它组件的同频道订阅
+      if (typeof unsubConnection === 'function') unsubConnection();
+      if (typeof unsubClientJoined === 'function') unsubClientJoined();
+      if (typeof unsubNewMessage === 'function') unsubNewMessage();
     };
   }, []);
 
@@ -498,8 +488,10 @@ export default function App() {
   // 订阅更新状态推送 + 启动时同步当前状态
   useEffect(() => {
     window.electronAPI.getUpdateStatus?.().then(setUpdateStatus).catch(() => {});
-    window.electronAPI.onUpdateStatus?.((s: UpdateStatus) => setUpdateStatus(s));
-    return () => { window.electronAPI.removeAllListeners('event:update-status'); };
+    const unsubscribe = window.electronAPI.onUpdateStatus?.((s: UpdateStatus) => setUpdateStatus(s));
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
   }, []);
 
   const handleDownloadUpdate = () => { window.electronAPI.downloadUpdate?.().catch(() => {}); };
@@ -507,7 +499,6 @@ export default function App() {
 
   // 注册 Host
   const handleRegister = async () => {
-    userDisconnectRef.current = false;
     setConnectionStatus('connecting');
     setConnectionError(null);
     try {
@@ -542,13 +533,11 @@ export default function App() {
 
   // 断开连接（真正断开 Relay WS，而不只是重置 UI）
   const handleDisconnect = async () => {
-    userDisconnectRef.current = true;
     try {
       await window.electronAPI.disconnectRelay?.();
     } catch (err) {
       console.error('断开连接失败:', err);
     }
-    userDisconnectRef.current = false;
     setConnectionStatus('idle');
     setGeneratedPin('');
     setPinError('');
@@ -647,7 +636,7 @@ export default function App() {
     return () => {
       if (typeof unsub === 'function') unsub();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // 仅在挂载时订阅一次托盘事件；回调通过 ref 读取最新处理函数
   }, []);
 
   const handleGeneratePinRef = useRef(handleGeneratePin);
@@ -685,8 +674,9 @@ export default function App() {
     activeMessageClientRef.current = clientId;
   }, []);
   const webVersion: string | undefined = onlineClients.find((c: any) => c.version)?.version;
+  const relayStatusView = describeHostRelayState(connectionStatus);
   return (
-    <div className="flex flex-col h-screen bg-background text-foreground">
+    <div className="flex flex-col h-dvh bg-background text-foreground">
       {/* 键盘用户首选跳转链接：侧栏有 6 个导航按钮，跳过它直接到主内容 */}
       <a
         href="#main-content"
@@ -695,11 +685,11 @@ export default function App() {
         跳到主要内容
       </a>
       <div className="sr-only" aria-live="polite" aria-atomic="true" role="status">
-        {connectionStatus === 'connected' && '已连接到 Relay 服务器'}
-        {connectionStatus === 'connecting' && '正在连接 Relay'}
-        {connectionStatus === 'reconnecting' && '连接中断，正在自动重连'}
-        {connectionStatus === 'auth_recovering' && '正在恢复主机身份凭证'}
-        {connectionStatus === 'error' && `连接失败${connectionError ? `：${connectionError}` : ''}`}
+        {connectionStatus === 'idle' || connectionStatus === 'disconnected'
+          ? ''
+          : connectionStatus === 'error'
+            ? `${relayStatusView.label}${connectionError ? `：${connectionError}` : ''}`
+            : relayStatusView.label}
       </div>
       <UpdateBanner
         status={updateStatus}
@@ -721,9 +711,10 @@ export default function App() {
         <nav className="flex-1 mt-2" aria-label="主导航">
           {isLoading ? (
             // 导航骨架屏
-            <div className="space-y-2 px-4 py-2">
-              {[...Array(5)].map((_, i) => (
-                <Skeleton key={i} className="h-10 w-full" />
+            <div className="px-4 py-2">
+              {/* 与真实导航同数量、同高度：骨架屏换了形状会让侧栏在加载完成时跳动 */}
+              {Array.from({ length: 6 }, (_, i) => (
+                <Skeleton key={i} className="h-11 w-full" />
               ))}
             </div>
           ) : (
@@ -800,11 +791,7 @@ export default function App() {
                 connectionStatus === 'connected' ? 'text-foreground'
                   : connectionStatus === 'error' ? 'text-danger-text' : 'text-warning'
               }`}>
-                {connectionStatus === 'connected' ? '已连接'
-                  : connectionStatus === 'connecting' ? '连接中'
-                    : connectionStatus === 'reconnecting' ? '重连中'
-                      : connectionStatus === 'auth_recovering' ? '恢复中'
-                        : connectionStatus === 'error' ? '异常' : '未连接'}
+                {relayStatusView.label}
               </span>
             </div>
             <div className="mt-1.5 flex items-center gap-2 text-xs">
@@ -813,7 +800,7 @@ export default function App() {
               <span className="ml-auto tabular-nums text-foreground">{onlineClientCount}</span>
             </div>
             {connectionStatus === 'connected' && generatedPin && pinTimeLeft !== null && (
-              <p className="mt-1.5 text-[11px] tabular-nums text-accent-text">
+              <p className="mt-1.5 tabular-nums text-xs text-accent-text">
                 连接码有效中 · 剩 {Math.floor(pinTimeLeft / 60)}:{String(pinTimeLeft % 60).padStart(2, '0')}
               </p>
             )}
@@ -834,7 +821,7 @@ export default function App() {
                 <ArrowRight className="size-3 shrink-0" aria-hidden="true" />
                 <span className="shrink-0">本机</span>
                 <span
-                  className="min-w-0 flex-1 truncate text-right font-mono text-[11px] leading-4 text-foreground"
+                  className="min-w-0 flex-1 truncate text-right font-mono text-xs leading-4 text-foreground"
                   title={systemInfo?.hostname || undefined}
                 >
                   {systemInfo?.hostname || '—'}

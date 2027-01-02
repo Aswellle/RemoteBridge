@@ -109,7 +109,8 @@ describe('peer restart interop', () => {
     /** 浏览器侧信令是串行队列，必须显式等待才能观察中间状态 */
     let browserQueue: Promise<void> = Promise.resolve();
 
-    let browser!: BrowserPeerManager;
+    // 先构造 host（回调闭包引用 browser），再构造 browser 并回填到闭包可见的容器
+    const browserRef: { current?: BrowserPeerManager } = {};
 
     const host = new PeerManager({
       createPeerConnection: (_name, config) => {
@@ -121,7 +122,7 @@ describe('peer restart interop', () => {
         hostSignals.push(payload);
         // Host → Browser
         if (payload.kind === 'answer' || payload.kind === 'restart-accepted') {
-          browserQueue = browserQueue.then(() => browser.handleSignal(payload));
+          browserQueue = browserQueue.then(() => browserRef.current!.handleSignal(payload));
         }
         return true;
       },
@@ -129,7 +130,7 @@ describe('peer restart interop', () => {
       logger: { info: () => {}, warn: () => {}, error: () => {} },
     });
 
-    browser = new BrowserPeerManager({
+    browserRef.current = new BrowserPeerManager({
       sessionId: 'session-1',
       clientId: 'client-1',
       sendSignal: (payload) => {
@@ -154,7 +155,7 @@ describe('peer restart interop', () => {
 
     return {
       host,
-      browser: () => browser,
+      browser: () => browserRef.current!,
       hostSignals,
       browserSignals,
       hostPeers,

@@ -12,6 +12,7 @@ import { initTheme } from '@/lib/theme';
 import { ResumeUploadsPrompt } from '@/components/ResumeUploadsPrompt';
 import { GlobalTransferChip, GlobalTransferDialog, SidebarTransferEntry } from '@/components/GlobalTransferCenter';
 import { useDialogA11y } from '@/components/ui/Dialog';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { deriveWebConnectionView } from '@remotebridge/shared';
 import { useHydrated } from '@/hooks/useHydrated';
 
@@ -37,7 +38,7 @@ function SidebarContent({
   unreadCount,
   transferEntry,
   onNavClick,
-  onDisconnect,
+  onRequestDisconnect,
   onReturnToConnect,
   onClose,
 }: {
@@ -49,17 +50,15 @@ function SidebarContent({
   unreadCount: number;
   transferEntry?: React.ReactNode;
   onNavClick: () => void;
-  onDisconnect: () => void;
+  /** 请求断开当前连接：由布局层弹出确认框，trigger 用于关闭后归还焦点 */
+  onRequestDisconnect: (trigger: HTMLElement | null) => void;
+  /** 未连接时直接返回连接页：此时没有活动会话，无需确认 */
   onReturnToConnect: () => void;
   onClose: () => void;
 }) {
-  const [confirmingReturn, setConfirmingReturn] = useState(false);
   // SSR 预渲染时 sessionId/hostInfo 为空，客户端首帧会从 localStorage 恢复；
   // 使用 hydrated 门控避免服务端/客户端首屏文本不一致导致 hydration mismatch
   const hydrated = useHydrated();
-
-  // 连接状态变化时重置确认步骤（避免重连后还留着确认框）
-  useEffect(() => { setConfirmingReturn(false); }, [connectionStatus]);
 
   const isActive = (item: (typeof NAV_ITEMS)[0]) => {
     if (item.exact) return pathname === item.href;
@@ -164,40 +163,21 @@ function SidebarContent({
           })()}
         </div>
 
-        {connectionStatus === 'connected' && !confirmingReturn && (
+        {connectionStatus === 'connected' ? (
           <button
-            onClick={onDisconnect}
+            type="button"
+            onClick={(event) => onRequestDisconnect(event.currentTarget)}
+            aria-haspopup="dialog"
             className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-destructive/20 hover:bg-destructive/25 text-danger-text text-sm rounded-lg transition-colors pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Unlink className="w-4 h-4" aria-hidden="true" />
             断开连接
           </button>
-        )}
-
-        {confirmingReturn ? (
-          <div className="space-y-2 mt-2">
-            <p className="text-xs text-muted-foreground text-center">断开当前连接并切换设备？</p>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setConfirmingReturn(false)}
-                className="flex-1 px-2 py-1.5 text-xs rounded-lg bg-secondary hover:bg-secondary/80 text-foreground transition-colors pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                取消
-              </button>
-              <button
-                onClick={onReturnToConnect}
-                className="flex-1 px-2 py-1.5 text-xs rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground transition-colors pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                断开并返回连接页
-              </button>
-            </div>
-          </div>
         ) : (
           <button
-            onClick={() => connectionStatus === 'connected' ? setConfirmingReturn(true) : onReturnToConnect()}
-            className={`mt-2 w-full px-3 py-2 text-foreground text-sm rounded-lg border border-primary/30 transition-colors pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
-              connectionStatus === 'connected' ? 'bg-primary/10 hover:bg-primary/20' : 'bg-primary/20 hover:bg-primary/30'
-            }`}
+            type="button"
+            onClick={onReturnToConnect}
+            className="w-full px-3 py-2 text-foreground text-sm rounded-lg border border-border bg-secondary/60 transition-colors hover:bg-secondary pointer-coarse:min-h-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             返回连接页
           </button>
@@ -234,6 +214,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const transferOpen = transferOpenAt === pathname;
   const transferTriggerRef = useRef<HTMLButtonElement | null>(null);
   const closeTransfer = useCallback(() => setTransferOpenAt(null), []);
+
+  // 断开连接会结束会话，而重新进入必须由主机端重新生成连接码，属于不可逆操作：
+  // 侧栏（桌面与移动抽屉）只发起请求，统一在布局层弹确认框，与设置页同一套文案与交互。
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
+  const disconnectReturnFocusRef = useRef<HTMLElement | null>(null);
+
+  const requestDisconnect = useCallback((trigger: HTMLElement | null) => {
+    // 抽屉里的触发按钮会随抽屉关闭而卸载：此时把焦点还给汉堡按钮
+    disconnectReturnFocusRef.current = trigger?.closest('#mobile-nav-drawer')
+      ? hamburgerRef.current
+      : trigger;
+    setSidebarOpen(false);
+    setConfirmingDisconnect(true);
+  }, []);
 
   const openTransfer = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -280,6 +274,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     initTheme();
   }, []);
 
+  // 连接状态变化后收起确认框：别处已断开或会话被撤销时它已无意义
+  useEffect(() => {
+    setConfirmingDisconnect(false);
+  }, [connectionStatus]);
+
   // 进入 dashboard 时若已有会话（含刷新页面后从 localStorage 恢复的会话）则建立 WS 连接
   // sessionId 存在说明已认证（token 在 httpOnly cookie 中，无需 JS 可读，02a-S11）
   useEffect(() => {
@@ -324,7 +323,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           unreadCount={unreadCount}
           transferEntry={transferEntry}
           onNavClick={handleNavClick}
-          onDisconnect={handleDisconnect}
+          onRequestDisconnect={requestDisconnect}
           onReturnToConnect={handleDisconnect}
           onClose={() => setSidebarOpen(false)}
         />
@@ -378,7 +377,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 hostOnline={hostOnline}
                 unreadCount={unreadCount}
                 onNavClick={handleNavClick}
-                onDisconnect={handleDisconnect}
+                onRequestDisconnect={requestDisconnect}
                 onReturnToConnect={handleDisconnect}
                 onClose={() => setSidebarOpen(false)}
               />
@@ -411,6 +410,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             returnFocusRef={transferTriggerRef}
           />
         </>
+      )}
+
+      {confirmingDisconnect && (
+        <ConfirmDialog
+          title="断开当前连接？"
+          description="断开后需要重新输入桌面端生成的连接码才能再次连接，进行中的传输会被取消。"
+          confirmLabel="断开并返回连接页"
+          tone="danger"
+          returnFocusRef={disconnectReturnFocusRef}
+          onConfirm={() => {
+            setConfirmingDisconnect(false);
+            handleDisconnect();
+          }}
+          onCancel={() => setConfirmingDisconnect(false)}
+        />
       )}
     </div>
   );

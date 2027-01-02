@@ -263,10 +263,11 @@ export async function getBrowserIceConfigAsync(
       };
     } catch (err) {
       logger.warn('获取 Server ICE 配置失败，使用构建期 STUN 配置:', err);
-      // 拿不到服务端结论时不阻止 P2P：ICE 配置本身仍受 relay policy 约束
+      // 拿不到服务端灰度结论时 fail-closed：不能绕过 kill switch / rollout，
+      // 文件传输继续走 Legacy WSS。
       return {
         config: getBrowserIceConfig(),
-        p2pAllowed: true,
+        p2pAllowed: false,
         region: null,
         availableRegions: [],
       };

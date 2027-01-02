@@ -107,7 +107,7 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
               <button
                 type="button"
                 onClick={clearCompletedDownloads}
-                className="flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-secondary rounded transition-colors pointer-coarse:min-h-[44px]"
+                className="flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-secondary rounded transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 title="仅清除状态为已完成的下载记录，不影响上传与失败/取消的任务"
               >
                 <Trash2 className="w-3 h-3" aria-hidden="true" />
@@ -158,9 +158,10 @@ export default function TransferCenter({ onClose }: { onClose?: () => void }) {
       {/* Transfer List：仅列表区域滚动，条目溢出时才出现纵向滚动条 */}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {filtered.length === 0 ? (
-          <div className="flex h-full min-h-40 flex-col items-center justify-center px-4 py-8 text-muted-foreground">
+          <div className="flex h-full min-h-40 flex-col items-center justify-center px-4 py-8 text-center text-muted-foreground">
             <HardDrive className="mb-2 h-12 w-12 opacity-30" aria-hidden="true" />
             <p className="text-sm">暂无传输任务</p>
+            <p className="mt-1 max-w-[16rem] text-xs">上传或下载文件后，进度、速度与失败原因会显示在这里</p>
           </div>
         ) : (
           <div className="[&>*+*]:border-t [&>*+*]:border-border">
@@ -257,8 +258,9 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
               />
               {isActive && (
                 <button
+                  type="button"
                   onClick={onCancel}
-                  className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-danger-text transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex items-center justify-center p-1 hover:bg-secondary rounded text-muted-foreground hover:text-danger-text transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   title="取消"
                   aria-label={`取消 ${transfer.fileName} 的传输`}
                 >
@@ -268,8 +270,9 @@ function TransferItem({ transfer, onCancel, onRetry }: TransferItemProps) {
               {isCompleted && <CheckCircle className="w-4 h-4 text-success" aria-hidden="true" />}
               {isError && (transfer.kind === 'download' || hasRetryableUpload(transfer.id)) && (
                 <button
+                  type="button"
                   onClick={onRetry}
-                  className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-accent-text transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex items-center justify-center p-1 hover:bg-secondary rounded text-muted-foreground hover:text-accent-text transition-colors pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   title="重试"
                   aria-label={`重试 ${transfer.fileName} 的传输`}
                 >
@@ -376,7 +379,7 @@ function TransportBadge({
         : '经 Relay 中继传输';
   return (
     <span
-      className={`px-1.5 py-0.5 text-[10px] leading-none rounded border ${
+      className={`px-1.5 py-0.5 text-xs leading-none rounded border ${
         isP2p
           ? 'border-success/40 text-success bg-success/10'
           : 'border-border text-muted-foreground bg-secondary/60'

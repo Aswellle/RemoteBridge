@@ -9,15 +9,21 @@ import { validatePath } from '../src/main/security/path-guard';
 // Use a base directory outside the system blocked list so paths resolve cleanly.
 // Prefer a path on a non-system drive; fall back to a sibling of the home dir.
 function pickSafeBase(): string {
-  // D:\ exists on this dev box and is outside all system blocked dirs.
-  const dDrive = 'D:\\rb-test-tmp';
-  try {
-    mkdirSync(dDrive, { recursive: true });
-    return dDrive;
-  } catch {
-    // Fall back to a subdir of the user's home (not under AppData).
-    return path.join(os.homedir(), 'rb-test-tmp');
+  // On Windows prefer D:\ (outside all system blocked dirs); on POSIX use a temp
+  // directory under the home dir (os.tmpdir() is under /private or /var on macOS,
+  // both of which are system-protected, and a literal "D:\..." would pollute cwd).
+  const parents = process.platform === 'win32'
+    ? ['D:\\rb-test-tmp', path.join(os.homedir(), 'rb-test-tmp')]
+    : [path.join(os.homedir(), 'rb-test-tmp')];
+  for (const parent of parents) {
+    try {
+      mkdirSync(parent, { recursive: true });
+      return fs.mkdtempSync(path.join(parent, 'run-'));
+    } catch {
+      // try next candidate
+    }
   }
+  return fs.mkdtempSync(path.join(os.homedir(), 'rb-test-tmp-'));
 }
 const SAFE_BASE = pickSafeBase();
 
@@ -103,6 +109,10 @@ describe.skipIf(!symlinksSupported)('validatePath — symlink resolution (SEC: s
     const result = validatePath(requestedPath, allowedDirs);
     expect(result).toEqual({ allowed: false, reason: 'NOT_IN_WHITELIST' });
   });
+});
+
+afterAll(() => {
+  if (SAFE_BASE) rmSync(SAFE_BASE, { recursive: true, force: true });
 });
 
 // Graceful skip message when symlinks can't be created on this platform.

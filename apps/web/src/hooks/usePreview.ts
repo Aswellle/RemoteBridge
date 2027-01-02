@@ -99,29 +99,8 @@ export function usePreview() {
             const payload = message.payload as RespPreviewReadyPayload;
             cleanup();
 
-            const needsProxy = payload.previewUrl.includes('127.0.0.1') ||
-              payload.previewUrl.includes('localhost');
-
-            // 非代理路径（直连可达）：直接使用 Host 返回的 URL
-            if (!needsProxy) {
-              if (currentRequestIdRef.current !== requestId) return;
-              setPreviewState({
-                previewUrl: payload.previewUrl,
-                rawBytes: null,
-                fileName: payload.fileName,
-                fileSize: payload.fileSize,
-                extension: payload.extension,
-                category: payload.category,
-                expiresAt: payload.expiresAt,
-                isPartial: false,
-
-                loading: false,
-                error: null,
-              });
-              return;
-            }
-
-            // sessionId 编码与 preview-stream.ts 保持一致（当前为 UUID，防格式变化）
+            // Relay 转发前会剥离 Host 本机 previewUrl（含单次令牌），预览统一走
+            // Relay 代理；sessionId 编码与 preview-stream.ts 保持一致（当前为 UUID，防格式变化）
             const proxyUrl = `${RELAY_API_BASE}/proxy/preview/${sessionId ? encodeURIComponent(sessionId) : ''}?filePath=${encodeURIComponent(filePath)}`;
 
             // P1-08: 大文件分段预览 — 超过阈值时使用 Range 头获取部分内容

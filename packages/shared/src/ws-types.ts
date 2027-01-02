@@ -115,7 +115,7 @@ export interface FileEntry {
   modifiedAt: number;
   extension: string;
   isPreviewable: boolean;
-  /** 仅在白名单根列表（CMD_LIST_ALLOWED 响应）中携带；普通目录/文件条目为 undefined */
+  /** Host 计算的有效下载权限：根列表条目为共享根自身权限，普通目录条目按真实路径与任一可下载根匹配（与下载授权同源）；旧版 Host 可能为 undefined */
   permission?: 'readonly' | 'download';
 }
 
@@ -155,7 +155,11 @@ export interface CmdRequestPreviewPayload extends RelayRoutingFields {
 
 export interface RespPreviewReadyPayload extends RelayRoutingFields {
   requestId: string;
-  previewUrl: string;
+  /**
+   * Host 本机文件服务器地址（含单次令牌）。仅 Relay 侧代理使用；
+   * Relay 转发给 Client 前会剥离该字段，浏览器应使用 resourceId 走代理。
+   */
+  previewUrl?: string;
   fileName: string;
   fileSize: number;
   extension: string;
@@ -184,7 +188,11 @@ export interface CmdRequestDownloadPayload extends RelayRoutingFields {
 
 export interface RespDownloadReadyPayload extends RelayRoutingFields {
   requestId: string;
-  downloadUrl: string;
+  /**
+   * Host 本机文件服务器地址（含单次令牌）。仅 Relay 侧代理使用；
+   * Relay 转发给 Client 前会剥离该字段，浏览器应使用 resourceId 走代理。
+   */
+  downloadUrl?: string;
   fileName: string;
   fileSize: number;
   expiresAt: number;
@@ -351,6 +359,8 @@ export interface ClientJoinedPayload {
   clientId: string;
   clientLabel: string;
   timestamp: number;
+  /** Host 重连时 Relay 补发的在线客户端快照（非新加入事件，Host 不弹通知） */
+  resync?: boolean;
 }
 
 export interface ClientLeftPayload {

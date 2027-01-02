@@ -260,10 +260,23 @@ export function setupWebSocket(app: FastifyInstance): void {
         const clientMeta = getConnMeta(clientWs);
         if (clientMeta?.hostId === meta.id) {
           rebindClientToHost(clientId, meta.id);
+          const now = Date.now();
           sendWSMessage(clientWs, {
             type: WSMessageType.HOST_ONLINE,
-            payload: { hostId: meta.id, timestamp: Date.now() },
-            timestamp: Date.now(),
+            payload: { hostId: meta.id, timestamp: now },
+            timestamp: now,
+          });
+          // Host 重连/重启后需要重建在线客户端视图（托盘计数等）：向 Host 补发带 resync 标记的
+          // CLIENT_JOINED 快照，Host 端只同步本地状态，不触发「新客户端已连接」通知
+          sendWSMessage(socket, {
+            type: WSMessageType.CLIENT_JOINED,
+            payload: {
+              clientId,
+              clientLabel: clientMeta.clientLabel ?? '',
+              timestamp: now,
+              resync: true,
+            },
+            timestamp: now,
           });
         }
       });
@@ -298,7 +311,10 @@ export function setupWebSocket(app: FastifyInstance): void {
           }
           try {
             const decoded = decodeFileChunkFrame(data as Buffer);
-            void binaryFrameLimiter.run(() => resolveFileTunnelBinaryFrame(decoded, meta.id));
+            void binaryFrameLimiter.run(() => resolveFileTunnelBinaryFrame(decoded, meta.id))
+              .catch((err: unknown) => {
+                app.log.error({ err }, '处理文件隧道二进制帧失败');
+              });
           } catch (err) {
             app.log.error('解析文件隧道二进制帧失败:', err as any);
           }
@@ -451,6 +467,33 @@ function notifyUploadRelayFailure(
   });
 }
 
+/**
+ * 校验会话归属：Host 只能读写自己名下、且属于目标 Client 的有效会话。
+ * 用于 Host 发起的 MSG_TEXT 落库与 RESP_UPLOAD_ACK 文件历史落库，
+ * 防止恶意 Host 伪造 sessionId 向其他租户的会话注入历史消息。
+ */
+async function findOwnedSession(
+  sessionId: string,
+  hostId: string,
+  clientId?: string,
+): Promise<{ id: string; hostId: string; clientId: string } | undefined> {
+  if (!sessionId) return undefined;
+  const rows = await db
+    .select({
+      id: sessions.id,
+      hostId: sessions.hostId,
+      clientId: sessions.clientId,
+      revokedAt: sessions.revokedAt,
+    })
+    .from(sessions)
+    .where(eq(sessions.id, sessionId))
+    .limit(1);
+  const row = rows[0];
+  if (!row || row.revokedAt || row.hostId !== hostId) return undefined;
+  if (clientId && row.clientId !== clientId) return undefined;
+  return { id: row.id, hostId: row.hostId, clientId: row.clientId };
+}
+
 // ===== 客户端会话校验（吊销检查 + clientLabel 加载） =====
 async function validateClientSession(
   socket: WebSocket,
@@ -539,12 +582,39 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
       // 它发消息只带目标 clientId —— sessionId 必须从目标 Client 的连接元数据反查。
       // 不补这个字段的话，Host→Client 的消息会因 sessionId 为空而从不持久化，
       // Web 端拉历史永远看不到主机发来的消息。
-      if (meta.type === 'host' && !message.sessionId) {
-        const targetClientId = (message.payload as { clientId?: string } | undefined)?.clientId;
+      const payload = message.payload as {
+        content?: string;
+        messageId?: string;
+        idempotencyKey?: string;
+        clientTimestamp?: number;
+        clientId?: string;
+      };
+      if (meta.type === 'host') {
+        // Host 发消息必须指定目标 clientId，且该 Client 必须在线且属于本 Host；
+        // sessionId 以目标 Client 连接元数据为准，Host 不能自行指定他人会话。
+        const targetClientId = payload.clientId;
         const targetWs = targetClientId ? getClientSocket(targetClientId) : undefined;
         const targetMeta = targetWs ? getConnMeta(targetWs) : undefined;
-        if (targetMeta?.sessionId) {
-          message.sessionId = targetMeta.sessionId;
+        if (targetWs) {
+          if (!targetMeta || targetMeta.hostId !== meta.id) {
+            sendWSMessage(socket, {
+              type: WSMessageType.ERROR,
+              payload: { code: 'FORBIDDEN', message: '目标客户端不属于当前主机' },
+              timestamp: Date.now(),
+            });
+            return;
+          }
+          if (message.sessionId && message.sessionId !== targetMeta.sessionId) {
+            sendWSMessage(socket, {
+              type: WSMessageType.ERROR,
+              payload: { code: 'FORBIDDEN', message: '会话与目标客户端不匹配' },
+              timestamp: Date.now(),
+            });
+            return;
+          }
+          if (targetMeta.sessionId) {
+            message.sessionId = targetMeta.sessionId;
+          }
         }
       }
 
@@ -553,14 +623,20 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
       // 历史拉取时才能按 id 去重，否则"在线收到 + 历史加载"会出现同一条消息两个 id。
       // 顺序不能反过来：先投递再落库的话，进程在写库前退出就会「对端已收到、
       // 历史里没有」，重连后拉不到这条消息。
-      const payload = message.payload as {
-        content?: string;
-        messageId?: string;
-        idempotencyKey?: string;
-        clientTimestamp?: number;
-      };
       const direction = meta.type === 'host' ? 'host_to_client' : 'client_to_host';
       const sessionId = meta.sessionId || message.sessionId || '';
+
+      if (meta.type === 'host' && sessionId) {
+        const owned = await findOwnedSession(sessionId, meta.id, payload.clientId);
+        if (!owned) {
+          sendWSMessage(socket, {
+            type: WSMessageType.ERROR,
+            payload: { code: 'FORBIDDEN', message: '无权向该会话发送消息' },
+            timestamp: Date.now(),
+          });
+          return;
+        }
+      }
 
       if (sessionId && payload.content) {
         // 每连接限速：认证后的连接可高频灌消息，90 天保留期内表无界增长
@@ -802,18 +878,24 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
       // 上传的多个分块共享这个 id，天然防止 RESP_UPLOAD_ACK 重复处理时重复插入）。
       if (message.type === WSMessageType.RESP_UPLOAD_ACK) {
         try {
-          const uploadPayload = message.payload as { uploadId?: string; fileName?: string; sessionId?: string };
+          const uploadPayload = message.payload as { uploadId?: string; fileName?: string; sessionId?: string; clientId?: string };
           const now = Math.floor(Date.now() / 1000);
           const sessionId = message.sessionId || uploadPayload.sessionId || '';
           if (sessionId && uploadPayload.fileName && uploadPayload.uploadId) {
-            await db.insert(messages).values({
-              id: uploadPayload.uploadId,
-              sessionId,
-              direction: 'client_to_host',
-              content: uploadPayload.fileName,
-              type: 'file',
-              createdAt: now,
-            }).onConflictDoNothing();
+            // 只允许把文件历史写入该 Host 自己名下、且属于目标 Client 的有效会话
+            const owned = meta.type === 'host'
+              ? await findOwnedSession(sessionId, meta.id, uploadPayload.clientId)
+              : undefined;
+            if (owned) {
+              await db.insert(messages).values({
+                id: uploadPayload.uploadId,
+                sessionId,
+                direction: 'client_to_host',
+                content: uploadPayload.fileName,
+                type: 'file',
+                createdAt: now,
+              }).onConflictDoNothing();
+            }
           }
         } catch (err) {
           logger.error({ err }, '持久化文件上传消息失败');
@@ -822,6 +904,19 @@ async function handleMessage(socket: WebSocket, message: WSMessage, meta: Connec
       // 先检查是否为服务端（代理）发起的请求 —— 命中则消费，不向 Client 中继
       if (resolvePendingRequest(message, meta.id)) {
         break;
+      }
+      // 面向 Client 的下载/预览响应：剥离 Host 本机文件服务器 URL（内含单次令牌），
+      // 浏览器只能拿 opaque resourceId 经 Relay 代理访问，令牌不再下发到前端。
+      if (
+        meta.type === 'host' &&
+        (message.type === WSMessageType.RESP_DOWNLOAD_READY ||
+          message.type === WSMessageType.RESP_PREVIEW_READY)
+      ) {
+        const p = message.payload as { downloadUrl?: string; previewUrl?: string };
+        if (p && typeof p === 'object') {
+          delete p.downloadUrl;
+          delete p.previewUrl;
+        }
       }
       // Host 响应，转发给对应的 Client（必须验证 Client 属于该 Host）
       if (meta.type === 'host') {

@@ -22,7 +22,13 @@ function getExpirySeconds(token: string): number | null {
 }
 
 export function daysUntilHostTokenExpiry(): number | null {
-  const token = config.getHostToken();
+  let token: string;
+  try {
+    token = config.getHostToken();
+  } catch (err: any) {
+    log.warn('读取 Host token 失败（safeStorage 解密异常）:', err?.message ?? err);
+    return null;
+  }
   if (!token) return null;
   const exp = getExpirySeconds(token);
   if (exp == null) return null;
@@ -31,7 +37,13 @@ export function daysUntilHostTokenExpiry(): number | null {
 
 // ===== 向 Relay 请求新 token =====
 async function rotateToken(relayApi: string): Promise<boolean> {
-  const currentToken = config.getHostToken();
+  let currentToken: string;
+  try {
+    currentToken = config.getHostToken();
+  } catch (err: any) {
+    log.warn('读取 Host token 失败，跳过本次轮换:', err?.message ?? err);
+    return false;
+  }
   if (!currentToken) return false;
   try {
     const res = await axios.post(

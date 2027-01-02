@@ -26,6 +26,7 @@ import { LocalRelaySettings } from './LocalRelaySettings';
 import { FileHandlingSettings } from './FileHandlingSettings';
 import { AboutSettings } from './AboutSettings';
 import type { SettingsSectionId } from './types';
+import type { ProtectedPathPlatform } from '@remotebridge/shared';
 import type { InstantFeedbackState } from './SaveModelHint';
 import {
   validateRelayPort,
@@ -366,7 +367,7 @@ export default function SettingsShell() {
         });
       }
       const invalidCategory = (Object.keys(normalized) as (keyof UploadPaths)[]).find(
-        (cat) => !validateAbsoluteDirectoryPath(normalized[cat]).valid,
+        (cat) => !validateAbsoluteDirectoryPath(normalized[cat], true, sysInfo?.platform as ProtectedPathPlatform | undefined).valid,
       );
       if (invalidCategory) {
         setPathsSaveStatus('error');
@@ -556,6 +557,7 @@ export default function SettingsShell() {
 
           {activeSection === 'fileHandling' && (
             <FileHandlingSettings
+              platform={sysInfo?.platform}
               paths={uploadPaths}
               defaults={uploadPathDefaults}
               onPathsChange={setUploadPaths}

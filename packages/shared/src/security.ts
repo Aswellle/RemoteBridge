@@ -25,59 +25,15 @@ function getNodeFs(): typeof Fs | null {
   }
   return _fs;
 }
-// ===== 系统保护目录黑名单 =====
-// 绝对禁止远程访问的系统目录
-export const SYSTEM_BLOCKED_DIRS: Record<string, string[]> = {
-  win32: [
-    'C:\\Windows',
-    'C:\\Windows\\System32',
-    'C:\\Program Files',
-    'C:\\Program Files (x86)',
-    'C:\\ProgramData',
-    // 注意: %APPDATA% 和 %LOCALAPPDATA% 需要在运行时解析
-  ],
-  darwin: [
-    '/System',
-    '/Library',
-    '/usr',
-    '/etc',
-    '/bin',
-    '/sbin',
-    '/private',
-    '/var',
-  ],
-  linux: [
-    '/etc',
-    '/bin',
-    '/sbin',
-    '/usr',
-    '/lib',
-    '/lib64',
-    '/boot',
-    '/sys',
-    '/proc',
-    '/root',
-    '/dev',
-  ],
-};
-
-// ===== Windows 特殊目录解析 =====
-// 返回新数组，避免重复调用污染 SYSTEM_BLOCKED_DIRS.win32 本身
-export function getWindowsBlockedDirs(): string[] {
-  const dirs = [...SYSTEM_BLOCKED_DIRS.win32];
-  const appData = process.env.APPDATA;
-  const localAppData = process.env.LOCALAPPDATA;
-
-  if (appData) dirs.push(appData);
-  if (localAppData) dirs.push(localAppData);
-
-  return dirs;
-}
-
-// ===== 按平台获取系统黑名单目录 =====
-export function getBlockedDirsForPlatform(platform: 'win32' | 'darwin' | 'linux'): string[] {
-  return platform === 'win32' ? getWindowsBlockedDirs() : SYSTEM_BLOCKED_DIRS[platform] || [];
-}
+// 黑名单定义迁移到浏览器安全的 system-paths.ts，这里原样再导出以保持既有导入路径
+import { getBlockedDirsForPlatform } from './system-paths';
+export {
+  SYSTEM_BLOCKED_DIRS,
+  getWindowsBlockedDirs,
+  getBlockedDirsForPlatform,
+  isSystemProtectedPath,
+  type ProtectedPathPlatform,
+} from './system-paths';
 
 
 /**

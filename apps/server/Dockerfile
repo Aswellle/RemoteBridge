@@ -35,6 +35,20 @@ COPY apps/server apps/server
 RUN pnpm --filter @remotebridge/shared build \
     && pnpm --filter @remotebridge/server build
 
+# ---- prod-deps: production-only dependency tree for the runner image ----
+# The builder installs devDependencies (typescript, eslint, vitest, ...) to compile;
+# installing the runtime tree separately keeps those out of the shipped image.
+FROM base AS prod-deps
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 make g++ \
+    && rm -rf /var/lib/apt/lists/*
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY packages/shared/package.json packages/shared/package.json
+COPY apps/server/package.json apps/server/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY apps/desktop/package.json apps/desktop/package.json
+RUN pnpm install --frozen-lockfile --prod --filter @remotebridge/server...
+
 # ---- runner: minimal runtime image ----
 FROM base AS runner
 ENV NODE_ENV=production
@@ -46,7 +60,10 @@ RUN addgroup --system --gid 1001 relaygroup \
     && mkdir -p /data \
     && chown relayuser:relaygroup /data
 
-COPY --from=builder --chown=relayuser:relaygroup /app /app
+# 仅拷贝生产依赖树与编译产物（dist），不携带 devDependencies 与源码
+COPY --from=prod-deps --chown=relayuser:relaygroup /app /app
+COPY --from=builder --chown=relayuser:relaygroup /app/packages/shared/dist /app/packages/shared/dist
+COPY --from=builder --chown=relayuser:relaygroup /app/apps/server/dist /app/apps/server/dist
 WORKDIR /app/apps/server
 
 VOLUME ["/data"]

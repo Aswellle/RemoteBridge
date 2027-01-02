@@ -336,41 +336,45 @@ describe('download-manager — conditional Range resume', () => {
   });
 });
 
-describe('download-manager — direct-connect URL scheme guard', () => {
-  it('completes a direct-connect http download without going through fetch', async () => {
+describe('download-manager — resourceId only (Host URL stripped by relay)', () => {
+  it('ignores a Host downloadUrl and requires a valid resourceId', async () => {
     seedDownload('d-direct');
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-
-    await handleDownloadReady(ready('d-direct', {
-      downloadUrl: 'http://192.168.1.5:8080/download?token=t',
-    }) as never);
-
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(download('d-direct')?.status).toBe('completed');
-  });
-
-  it('rejects a javascript: download URL instead of clicking the anchor', async () => {
-    seedDownload('d-js-url');
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
+    await handleDownloadReady(ready('d-direct', {
+      downloadUrl: 'http://192.168.1.5:8080/download?token=t',
+      resourceId: undefined,
+    }) as never);
+
+    expect(clickSpy).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(download('d-direct')?.status).toBe('error');
+    expect(download('d-direct')?.error).toContain('resourceId');
+  });
+
+  it('never clicks a Host-supplied javascript: URL', async () => {
+    seedDownload('d-js-url');
+    vi.stubGlobal('fetch', vi.fn());
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
     await handleDownloadReady(ready('d-js-url', {
       downloadUrl: 'javascript:fetch("/api").then(r=>r.text())',
+      resourceId: undefined,
     }) as never);
 
     expect(clickSpy).not.toHaveBeenCalled();
     expect(download('d-js-url')?.status).toBe('error');
-    expect(download('d-js-url')?.error).toContain('http(s)');
   });
 
-  it('rejects a malformed download URL', async () => {
+  it('rejects a malformed resourceId even when downloadUrl is present', async () => {
     seedDownload('d-bad-url');
     vi.stubGlobal('fetch', vi.fn());
 
     await handleDownloadReady(ready('d-bad-url', {
-      downloadUrl: 'http://[invalid',
+      downloadUrl: 'http://127.0.0.1/download?token=t',
+      resourceId: '../evil',
     }) as never);
 
     expect(download('d-bad-url')?.status).toBe('error');

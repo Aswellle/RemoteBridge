@@ -50,6 +50,21 @@ function withRouting(payload: Record<string, unknown>, req: { clientId?: string;
   };
 }
 
+// ===== 下载权限判定（真实路径）=====
+// CMD_LIST_DIR 的条目权限与 CMD_REQUEST_DOWNLOAD 授权必须同源：都基于 realpath 后的真实路径，
+// 只要落在任一 permission === 'download' 的白名单根内即可下载（嵌套根/符号链接行为与下载一致）。
+export function isRealPathDownloadAllowed(
+  realFilePath: string,
+  allowedDirs: Array<{ path: string; permission?: string }>,
+): boolean {
+  const normalizedFile = normalizePathForComparison(realFilePath);
+  return allowedDirs.some((d) => {
+    if (d.permission !== 'download') return false;
+    const normalizedDir = normalizePathForComparison(d.path);
+    return normalizedFile === normalizedDir || normalizedFile.startsWith(normalizedDir + path.sep);
+  });
+}
+
 // ===== 设置目录浏览 WS 处器 =====
 export function setupDirWsHandlers(_mainWindow: BrowserWindow | null): void {
   const client = getRelayClient();
@@ -183,6 +198,13 @@ export function setupDirWsHandlers(_mainWindow: BrowserWindow | null): void {
         try {
           const stat = await fs.stat(fullPath);
           const ext = entry.isDirectory() ? '' : path.extname(entry.name).slice(1).toLowerCase();
+          // 按真实路径判定有效下载权限（与 CMD_REQUEST_DOWNLOAD 同源），符号链接按其目标所在根判定
+          let realPath = fullPath;
+          try {
+            realPath = await fs.realpath(fullPath);
+          } catch {
+            // realpath 失败时退回词法路径，交由下载授权最终把关
+          }
 
           return {
             name: entry.name,
@@ -193,6 +215,9 @@ export function setupDirWsHandlers(_mainWindow: BrowserWindow | null): void {
             extension: ext,
             // PDF 由浏览器内置 PDF 阅读器流式加载，无需 10MB 内存限制；其他格式需全量读入内存，受限
             isPreviewable: isPreviewableFile(ext) && (ext === 'pdf' || stat.size <= PREVIEW_MAX_SIZE),
+            permission: isRealPathDownloadAllowed(realPath, allowedDirs as any[])
+              ? ('download' as const)
+              : ('readonly' as const),
           };
         } catch {
           // 无权限等情况，跳过
@@ -288,14 +313,7 @@ export function setupDirWsHandlers(_mainWindow: BrowserWindow | null): void {
         });
         return;
       }
-      const normalizedFile = normalizePathForComparison(realFilePath);
-      const dir = (allowedDirs as any[]).find((d: any) => {
-        if (d.permission !== 'download') return false;
-        const normalizedDir = normalizePathForComparison(d.path);
-        return normalizedFile === normalizedDir || normalizedFile.startsWith(normalizedDir + path.sep);
-      });
-
-      if (!dir) {
+      if (!isRealPathDownloadAllowed(realFilePath, allowedDirs as any[])) {
         client.send({
           type: WSMessageType.RESP_DOWNLOAD_ERROR,
           sessionId,

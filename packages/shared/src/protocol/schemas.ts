@@ -773,11 +773,13 @@ function validateRespTransferStatePayload(payload: unknown): RespTransferStatePa
 
 function validateClientJoinedPayload(payload: unknown): ClientJoinedPayload {
   const p = asPayloadObject(payload, WSMessageType.CLIENT_JOINED);
-  return {
+  const result: ClientJoinedPayload = {
     clientId: asNonEmptyString(p.clientId, 'clientId'),
     clientLabel: asString(p.clientLabel, 'clientLabel', LIMITS.name),
     timestamp: asNonNegativeInt(p.timestamp, 'timestamp', Number.MAX_SAFE_INTEGER),
   };
+  if (p.resync === true) result.resync = true;
+  return result;
 }
 
 function validateClientLeftPayload(payload: unknown): ClientLeftPayload {

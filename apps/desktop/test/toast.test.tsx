@@ -6,6 +6,7 @@
  * - info / success / warning 使用 polite 的 role="status"，error 使用 assertive 的 role="alert"；
  * - 容器只作 region，不再叠加 live 语义导致重复播报；
  * - 重复提示合并并重新计时，同屏数量受限，保留主动关闭与动作按钮；
+ * - 错误提示与带动作的提示不自动消失，必须由用户关闭；
  * - 卸载时清理全部计时器，无卸载后状态更新。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -98,6 +99,34 @@ describe('ToastContainer', () => {
     act(() => {
       vi.advanceTimersByTime(4000);
     });
+    expect(items(container)).toHaveLength(0);
+  });
+
+  it('错误提示与带动作的提示不会自动消失，普通提示仍按时退场', async () => {
+    const container = await renderContainer();
+    act(() => {
+      showToast('success', '已保存');
+      showToast('error', '连接失败', '请检查设置');
+      showToast('warning', '需要处理', undefined, { label: '去设置', onClick: () => {} });
+    });
+    expect(items(container)).toHaveLength(3);
+
+    // 远超 8s 停留时长：只有普通提示退场，失败原因与补救入口仍在
+    act(() => {
+      vi.advanceTimersByTime(60000);
+    });
+    const text = container.textContent ?? '';
+    expect(text).not.toContain('已保存');
+    expect(text).toContain('连接失败');
+    expect(text).toContain('需要处理');
+
+    // 只能由用户主动关闭
+    const closeButtons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[aria-label="关闭通知"]'),
+    );
+    expect(closeButtons).toHaveLength(2);
+    act(() => closeButtons[0].click());
+    act(() => closeButtons[1].click());
     expect(items(container)).toHaveLength(0);
   });
 

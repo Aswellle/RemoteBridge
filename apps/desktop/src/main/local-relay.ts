@@ -237,7 +237,17 @@ function spawnLocalRelay(port: number): { success: boolean; error?: string } {
     return { success: false, error: msg };
   }
 
-  const { secret, refreshSecret } = ensureJwtSecrets();
+  let secrets: { secret: string; refreshSecret: string };
+  try {
+    secrets = ensureJwtSecrets();
+  } catch (err: any) {
+    const msg = '无法读取本地 Relay 密钥：系统密钥链不可用或密文已损坏，请检查系统密钥环后重试（原配置未被覆盖）';
+    log.error('读取本地 Relay 密钥失败:', err);
+    pushLog(`[本地 Relay] ${msg}`);
+    setStatus('error', msg);
+    return { success: false, error: msg };
+  }
+  const { secret, refreshSecret } = secrets;
   currentPort = port;
 
   const env: NodeJS.ProcessEnv = {
@@ -273,6 +283,8 @@ function spawnLocalRelay(port: number): { success: boolean; error?: string } {
       });
       proc.on('spawn', () => pushLog(`[本地 Relay] 进程已启动`));
       proc.on('exit', (code: number) => {
+        // 已被新进程替换时旧进程的迟到 exit 不能清理新进程状态
+        if (relayProc !== proc) return;
         stopHealthPoll();
         pushLog(`[本地 Relay] 进程退出 (code: ${code})`);
         relayProc = null;
@@ -309,6 +321,7 @@ function spawnLocalRelay(port: number): { success: boolean; error?: string } {
         setStatus('error', msg);
       });
       proc.on('exit', (code) => {
+        if (relayProc !== proc) return;
         stopHealthPoll();
         pushLog(`[本地 Relay] 进程退出 (code: ${code})`);
         relayProc = null;

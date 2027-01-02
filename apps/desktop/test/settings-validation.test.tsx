@@ -18,6 +18,7 @@ import {
   validateAbsoluteDirectoryPath,
   validateRelayPort,
   validateRelayUrlForMode,
+  validateRelayApiForMode,
   validateHttpUrl,
   validateWsUrl,
 } from '../src/renderer/settings/validation';
@@ -108,12 +109,31 @@ describe('Desktop 设置内联校验与危险操作防护', () => {
     expect(validateAbsoluteDirectoryPath('/home/user/files').valid).toBe(true);
     expect(validateAbsoluteDirectoryPath('C:\\Windows\\System32').valid).toBe(false);
     expect(validateAbsoluteDirectoryPath('').valid).toBe(true); // 空值回落默认路径
+
+    // 与主进程 isLoopbackHostname 同口径：127.* 中只有 127.0.0.1 算本机回环
+    expect(validateRelayUrlForMode('ws://127.0.0.2:3002/ws', 'local').valid).toBe(false);
+    expect(validateRelayApiForMode('http://127.0.0.2:3002/api/v1', 'local').valid).toBe(false);
+    expect(validateRelayUrlForMode('ws://localhost:3002/ws', 'local').valid).toBe(true);
+    expect(validateRelayUrlForMode('ws://[::1]:3002/ws', 'local').valid).toBe(true);
+
+    // 系统目录黑名单与主进程一致，POSIX 路径不再因分隔符归一失效
+    expect(validateAbsoluteDirectoryPath('/etc').valid).toBe(false);
+    expect(validateAbsoluteDirectoryPath('/etc/ssh').valid).toBe(false);
+    expect(validateAbsoluteDirectoryPath('/usr/local').valid).toBe(false);
+    expect(validateAbsoluteDirectoryPath('/bin/sh').valid).toBe(false);
+    expect(validateAbsoluteDirectoryPath('/var/log', true, 'darwin').valid).toBe(false);
+    expect(validateAbsoluteDirectoryPath('/private/tmp', true, 'darwin').valid).toBe(false);
+    expect(validateAbsoluteDirectoryPath('/root/data', true, 'linux').valid).toBe(false);
+    expect(validateAbsoluteDirectoryPath('/dev/shm', true, 'linux').valid).toBe(false);
+    expect(validateAbsoluteDirectoryPath('C:\\ProgramData\\app').valid).toBe(false);
+    expect(validateAbsoluteDirectoryPath('C:\\Program Files (x86)\\app').valid).toBe(false);
+    expect(validateAbsoluteDirectoryPath('/private/tmp', true, 'linux').valid).toBe(true);
   });
 
   it('非法 Relay URL 草稿内联报错并禁用保存，改回合法后可保存', async () => {
     const container = await mount(<SettingsShell />);
     await act(async () => {
-      Array.from(container.querySelectorAll('nav button')).find((b) => b.textContent?.trim() === '连接')!.click();
+      (Array.from(container.querySelectorAll('nav button')).find((b) => b.textContent?.trim() === '连接') as HTMLElement).click();
     });
     const input = container.querySelector<HTMLInputElement>('#relay-url')!;
     await setInput(input, 'not-a-url');
@@ -130,7 +150,7 @@ describe('Desktop 设置内联校验与危险操作防护', () => {
   it('传输策略非 auto 时不展示 P2P 恐吓警告，本地中继状态用词区分「运行中」', async () => {
     const container = await mount(<SettingsShell />);
     await act(async () => {
-      Array.from(container.querySelectorAll('nav button')).find((b) => b.textContent?.trim() === '连接')!.click();
+      (Array.from(container.querySelectorAll('nav button')).find((b) => b.textContent?.trim() === '连接') as HTMLElement).click();
     });
     expect(container.textContent).not.toContain('若不想暴露，选择');
     expect(container.textContent).toContain('不会向对端暴露本机直连 IP');

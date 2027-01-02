@@ -8,16 +8,17 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov', 'html'],
-      // Vitest 5 会把 coverage.include 当作“纳入所有匹配文件”，从而把未引用模块
-      // 计入分母；不设置 include 时只统计测试实际导入的源码，与升级前口径一致。
+      // 显式纳入全部 src 源码（含尚未被测试直接导入的模块），避免只统计
+      // 被引用文件导致覆盖率虚高；index.ts 仅为 barrel 导出。
+      include: ['src/**/*.ts'],
       exclude: ['src/index.ts'],
-      // Vitest 5（v4 起重写的 V8 provider）按 AST 精确重映射，覆盖率口径与 2.x
-      // 不同；新口径基线约 86/81/93/86，门槛略低于基线。
+      // Vitest 5（v4 起重写的 V8 provider）按 AST 精确重映射；当前基线约
+      // 92/85/95/94，门槛略低于基线以防止回退。
       thresholds: {
-        statements: 80,
-        branches: 75,
-        functions: 85,
-        lines: 80,
+        statements: 90,
+        branches: 83,
+        functions: 93,
+        lines: 92,
       },
     },
   },

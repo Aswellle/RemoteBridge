@@ -25,6 +25,9 @@ const CONNECT_SRC = ["'self'", 'blob:', API_ORIGIN, WS_ORIGIN].filter(Boolean).j
 // 流式视频把代理 URL 直接交给 <video src>：media-src 不单独声明时会回落到
 // default-src 'self'，跨源（Web :3000 / Relay :3002）的媒体会被直接拒绝。
 const MEDIA_SRC = ["'self'", 'blob:', API_ORIGIN].filter(Boolean).join(' ');
+// PDF 流式预览把跨源代理 URL 交给 <iframe src>：frame-src 同样需要放行 API 源，
+// 否则 Web 与 Relay 分端口/分域名部署时 PDF 会被 CSP 拦成空白页。
+const FRAME_SRC = ["'self'", 'blob:', API_ORIGIN].filter(Boolean).join(' ');
 
 const nextConfig = {
   reactStrictMode: true,
@@ -45,9 +48,11 @@ const nextConfig = {
   // connect-src 只放行构建时配置的 Relay API/WS 源（同源由 'self' 覆盖），
   // 避免为本地分端口场景直接放开 http(s)/ws(s) 全集。
   // 重点是 object-src / frame-ancestors / frame-src / base-uri / form-action:
-  // PDF 预览走 blob: iframe(见 PdfViewer.tsx 的 sandbox 属性),blob: 文档默认继承
-  // 创建者文档的 CSP —— 这里的 script-src 同样会作用于该 iframe,与 sandbox
-  // 共同防止"伪装成 .pdf 的 HTML/JS"以同源身份读取本应用的 localStorage。
+  // PDF 预览走 iframe（为兼容 Chrome 内置 PDF 阅读器未设 sandbox），允许
+  // 'self'/blob:/API 源；blob: 文档默认继承创建者文档的 CSP，因此这里的
+  // script-src 仍作用于该 iframe。主动内容防护依赖：Host 校验文件签名、
+  // PdfViewer 探测失败 fail-closed、Relay 预览响应强制 CSP sandbox /
+  // Referrer-Policy no-referrer 并对 HTML/SVG/JS/CSS/XML 强制附件下载。
   async headers() {
     return [
       {
@@ -63,7 +68,7 @@ const nextConfig = {
               "font-src 'self' data:",
               `connect-src ${CONNECT_SRC}`,
               `media-src ${MEDIA_SRC}`,
-              "frame-src 'self' blob:",
+              `frame-src ${FRAME_SRC}`,
               "object-src 'none'",
               "frame-ancestors 'none'",
               "base-uri 'self'",

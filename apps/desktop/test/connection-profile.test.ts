@@ -52,6 +52,26 @@ describe('connection profile migration', () => {
     expect(profile.mode).toBe('local');
   });
 
+  it('canonicalizes localhost / ::1 to 127.0.0.1 for local mode', () => {
+    const profile = migrateLegacyRelayConfig({
+      relayUrl: 'ws://localhost:3002/ws',
+      relayApiUrl: 'http://[::1]:3002/api/v1',
+    });
+    expect(profile.mode).toBe('local');
+    expect(profile.wsUrl).toBe('ws://127.0.0.1:3002/ws');
+    expect(profile.apiUrl).toBe('http://127.0.0.1:3002/api/v1');
+
+    const normalized = normalizeConnectionProfile({
+      mode: 'local',
+      wsUrl: 'ws://localhost:3002/ws',
+      apiUrl: 'http://localhost:3002/api/v1',
+      transferPolicy: 'legacy-ws',
+      rtcEnabled: false,
+    });
+    expect(normalized?.wsUrl).toBe('ws://127.0.0.1:3002/ws');
+    expect(normalized?.apiUrl).toBe('http://127.0.0.1:3002/api/v1');
+  });
+
   it('derives local only when both hosts are loopback', () => {
     expect(deriveModeFromUrls('wss://localhost/ws', 'https://localhost/api/v1')).toBe('local');
     expect(deriveModeFromUrls('ws://[::1]:3002/ws', 'http://[::1]:3002/api/v1')).toBe('local');

@@ -1,7 +1,7 @@
 import { app, ipcMain, BrowserWindow } from 'electron';
 import axios from 'axios';
 import os from 'os';
-import { createRelayClient, getRelayClient } from '../ws-client/client';
+import { createRelayClient, getRelayClient, type RelayClient } from '../ws-client/client';
 import { setupMessageHandlers } from '../ws-client/handlers';
 import { setupDirWsHandlers } from '../ws-client/dir-handlers';
 import { setupFileTunnelHandler } from '../ws-client/file-tunnel';
@@ -58,32 +58,43 @@ function connectRelay(
   hostId: string,
   hostToken: string,
 ): Promise<void> {
+  const clientRef: { current: RelayClient | null } = { current: null };
+  // 旧客户端实例在替换后仍可能收到迟到的 close/error 回调，只有当前实例才允许改写连接状态
+  const isCurrentClient = () => clientRef.current !== null && getRelayClient() === clientRef.current;
   const client = createRelayClient({
     relayUrl: getRelayUrl(),
     hostId,
     hostToken,
     onConnect: () => {
+      if (!isCurrentClient()) return;
       getMainWindow()?.webContents.send('event:connection-status', { status: 'connected' });
       updateTrayStatus('connected');
     },
-    onDisconnect: () => {
+    onDisconnect: (info) => {
+      if (!isCurrentClient()) return;
+      // 4001 身份失败交给 onAuthFailure 推送 auth_recovering，这里不先闪一下未连接/重连中
+      if (info.authFailure) return;
       // 非用户主动断开的 socket 关闭会自动重连：先告知渲染端「重连中」，避免闪现成「未连接」引导重新注册。
       // 主动断开的标志保持到下次发起连接再清除：client.disconnect() 之后底层 socket 的 close
       // 事件可能晚于 IPC 返回才触发，提前清零会把迟到的关闭回调误报成 reconnecting。
+      // 只有确实调度了自动重连（willReconnect）才显示重连中；1000 正常关闭等无重连场景回到未连接。
       const manual = manualDisconnectInProgress;
-      getMainWindow()?.webContents.send('event:connection-status', {
-        status: manual ? 'disconnected' : 'reconnecting',
-      });
-      updateTrayStatus(manual ? 'disconnected' : 'reconnecting');
+      const status = manual ? 'disconnected' : info.willReconnect ? 'reconnecting' : 'disconnected';
+      getMainWindow()?.webContents.send('event:connection-status', { status });
+      updateTrayStatus(status);
     },
     onError: (error) => {
+      if (!isCurrentClient()) return;
       getMainWindow()?.webContents.send('event:connection-status', { status: 'error', error: error.message });
-      updateTrayStatus('disconnected');
+      updateTrayStatus('error');
     },
     onAuthFailure: () => {
+      if (!isCurrentClient()) return;
       scheduleAuthRecovery(getMainWindow, getRelayApi, getRelayUrl);
     },
   });
+
+  clientRef.current = client;
 
   // 设置消息处理器
   setupMessageHandlers(getMainWindow);
@@ -130,6 +141,9 @@ export async function ensureHostRegisteredAndConnected(
   getRelayUrl: () => string,
 ): Promise<{ success: boolean; data?: { hostId: string }; error?: string }> {
   try {
+    // 主动发起连接：取消排队中的身份恢复，避免 10s 后旧恢复流程重复发起连接
+    cancelAuthRecovery();
+    manualDisconnectInProgress = false;
     const relayApi = getRelayApi();
     let hostId = config.getHostId();
     let hostToken = config.getHostToken();
@@ -168,7 +182,6 @@ export async function ensureHostRegisteredAndConnected(
     }
 
     // 3. 连接 Relay
-    manualDisconnectInProgress = false;
     getMainWindow()?.webContents.send('event:connection-status', { status: 'connecting' });
     updateTrayStatus('connecting');
     await connectRelay(getMainWindow, getRelayApi, getRelayUrl, hostId, hostToken);
@@ -207,7 +220,6 @@ export function registerAuthHandlers(
     return {
       connected: !!client?.isConnected(),
       connecting: client?.isConnectingNow() ?? false,
-      reconnectAttempts: client?.getReconnectAttempts() ?? 0,
       lastPongAt: client?.getLastPongAt() ?? null,
     };
   });
@@ -217,6 +229,10 @@ export function registerAuthHandlers(
     if (client && client.isConnected?.()) return true;
     // 主动触发连接（如果客户端尚未连接且有 connect 方法）
     if (client && !client.isConnected?.() && client.connect) {
+      // 这里是用户主动触发的建连（例如点击生成连接码）：清除主动断开标记并取消排队中的身份恢复，
+      // 避免迟到的 close 被误判为手动断开，或恢复定时器随后重复发起连接
+      manualDisconnectInProgress = false;
+      cancelAuthRecovery();
       try { await client.connect(); } catch { /* 等待轮询继续 */ }
     }
     const start = Date.now();

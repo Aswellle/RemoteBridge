@@ -5,6 +5,8 @@ import { messages, sessions } from '../db/schema';
 import { eq, and, desc, gt, asc } from 'drizzle-orm';
 import { extractTokenFromRequest, verifyAccessToken } from '../utils/jwt';
 import { verifyHostTokenActive } from '../utils/host-token-check';
+import { checkClientSession } from '../utils/session-auth';
+import { authOrIpRateLimitKey } from '../utils/rate-limit-key';
 import { sendToClient, sendToHost } from '../ws/relay';
 import { insertMessageRecord, markSessionMessagesRead } from '../ws/message-outbox';
 import { WSMessageType, MESSAGE_TYPES , MAX_MESSAGE_TEXT_LENGTH } from '@remotebridge/shared';
@@ -84,8 +86,27 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
     }
 
     // 验证权限（只能查看自己的会话）
+    // Client 令牌必须与会话三方绑定一致（sub/clientId、hostId、sessionId），
+    // 否则任意 Host 只要让客户端用 victim 的 clientId 连接，就能拿到其历史消息。
     const isHost = payload.type === 'host' && payload.sub === session[0].hostId;
-    const isClient = payload.type === 'client' && payload.sub === session[0].clientId;
+    let isClient = false;
+    if (
+      payload.type === 'client' &&
+      payload.sub === session[0].clientId &&
+      payload.hostId === session[0].hostId &&
+      payload.sessionId === sessionId
+    ) {
+      const status = await checkClientSession(payload);
+      if (status === 'revoked') {
+        return reply.code(403).send({
+          success: false,
+          data: null,
+          error: { code: 'SESSION_REVOKED', message: '会话已被吊销' },
+          timestamp: Date.now(),
+        });
+      }
+      isClient = status === 'active';
+    }
 
     if (!isHost && !isClient) {
       return reply.code(403).send({
@@ -176,6 +197,24 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
       });
     }
 
+    const sessionStatus = await checkClientSession(payload);
+    if (sessionStatus === 'revoked') {
+      return reply.code(403).send({
+        success: false,
+        data: null,
+        error: { code: 'SESSION_REVOKED', message: '会话已被吊销' },
+        timestamp: Date.now(),
+      });
+    }
+    if (sessionStatus !== 'active') {
+      return reply.code(401).send({
+        success: false,
+        data: null,
+        error: { code: 'INVALID_TOKEN', message: '认证令牌无效或已过期' },
+        timestamp: Date.now(),
+      });
+    }
+
     const clientId: string = payload.sub;
     const hostId: string = payload.hostId;
     const page = Math.max(1, parseInt(request.query.page || '1', 10));
@@ -229,7 +268,15 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.post<{
     Params: { sessionId: string };
     Body: { content: string; type?: string; idempotencyKey?: string };
-  }>('/messages/:sessionId', async (request, reply) => {
+  }>('/messages/:sessionId', {
+    config: {
+      rateLimit: {
+        max: 120,
+        timeWindow: '1 minute',
+        keyGenerator: authOrIpRateLimitKey,
+      },
+    },
+  }, async (request, reply) => {
     // 验证 JWT
     const token = extractTokenFromRequest(request.headers);
     if (!token) {
@@ -318,8 +365,27 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
     }
 
     // 验证权限
+    // 同 GET：Client 令牌必须与会话三方绑定一致，避免自建 Host + 冒用 clientId
+    // 跨租户读取/写入他人的会话。
     const isHost = payload.type === 'host' && payload.sub === session[0].hostId;
-    const isClient = payload.type === 'client' && payload.sub === session[0].clientId;
+    let isClient = false;
+    if (
+      payload.type === 'client' &&
+      payload.sub === session[0].clientId &&
+      payload.hostId === session[0].hostId &&
+      payload.sessionId === sessionId
+    ) {
+      const status = await checkClientSession(payload);
+      if (status === 'revoked') {
+        return reply.code(403).send({
+          success: false,
+          data: null,
+          error: { code: 'SESSION_REVOKED', message: '会话已被吊销' },
+          timestamp: Date.now(),
+        });
+      }
+      isClient = status === 'active';
+    }
 
     if (!isHost && !isClient) {
       return reply.code(403).send({
@@ -420,6 +486,15 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
   // 已读状态属于「谁读的」：只允许该会话的 Client 调用，Host 不需要已读语义。
   fastify.post<{ Params: { sessionId: string } }>(
     '/messages/:sessionId/read',
+    {
+      config: {
+        rateLimit: {
+          max: 120,
+          timeWindow: '1 minute',
+          keyGenerator: authOrIpRateLimitKey,
+        },
+      },
+    },
     async (request, reply) => {
       const token = extractTokenFromRequest(request.headers);
       if (!token) {
@@ -468,7 +543,39 @@ export async function messagesRoutes(fastify: FastifyInstance): Promise<void> {
       }
 
       // 只允许会话自身的 Client 标记，避免任意客户端改写他人已读状态
-      if (session[0].clientId !== payload.sub) {
+      // 令牌必须绑定到当前会话且会话仍有效（吊销后不能继续写已读状态）。
+      if (
+        session[0].clientId !== payload.sub ||
+        session[0].hostId !== payload.hostId ||
+        payload.sessionId !== sessionId
+      ) {
+        return reply.code(403).send({
+          success: false,
+          data: null,
+          error: { code: 'FORBIDDEN', message: '无权操作此会话' },
+          timestamp: Date.now(),
+        });
+      }
+
+      if (session[0].revokedAt) {
+        return reply.code(403).send({
+          success: false,
+          data: null,
+          error: { code: 'SESSION_REVOKED', message: '会话已被吊销' },
+          timestamp: Date.now(),
+        });
+      }
+
+      const sessionStatus = await checkClientSession(payload);
+      if (sessionStatus === 'revoked') {
+        return reply.code(403).send({
+          success: false,
+          data: null,
+          error: { code: 'SESSION_REVOKED', message: '会话已被吊销' },
+          timestamp: Date.now(),
+        });
+      }
+      if (sessionStatus !== 'active') {
         return reply.code(403).send({
           success: false,
           data: null,

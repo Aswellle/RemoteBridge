@@ -50,10 +50,6 @@ vi.mock('@/hooks/useFileStream', () => ({
   useFileStream: () => ({ blobUrl: null, error: null, progress: 0, fetchFile: vi.fn() }),
 }));
 
-vi.mock('@/hooks/useFileStream', () => ({
-  useFileStream: () => ({ blobUrl: null, error: null, progress: 0, fetchFile: vi.fn() }),
-}));
-
 vi.mock('@/lib/share-file', async (importOriginal) => {
   const orig = await importOriginal<typeof import('@/lib/share-file')>();
   return {
@@ -124,5 +120,22 @@ describe('FilePreview 只读权限展示与操作入口', () => {
     expect(badge).toBeUndefined();
     expect(el.querySelector('[aria-label="分享文件"]')).toBeTruthy();
     expect(el.querySelector('[aria-label="下载文件"]')).toBeTruthy();
+  });
+
+  it('新标签页打开：只读文件传 download=0，可下载文件传 download=1', () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+
+    const ro = renderPreview('/home/user/ro/note.txt');
+    act(() => {
+      (ro.querySelector('[aria-label="新标签页打开"]') as HTMLButtonElement).click();
+    });
+    expect(openSpy).toHaveBeenLastCalledWith(expect.stringContaining('download=0'), '_blank', 'noopener');
+
+    const rw = renderPreview('/home/user/rw/note.txt');
+    act(() => {
+      (rw.querySelector('[aria-label="新标签页打开"]') as HTMLButtonElement).click();
+    });
+    expect(openSpy).toHaveBeenLastCalledWith(expect.stringContaining('download=1'), '_blank', 'noopener');
+    openSpy.mockRestore();
   });
 });

@@ -310,7 +310,11 @@ export async function resolveFileTunnelMessage(message: WSMessage, senderHostId?
   transfer.receivedBytes += chunkData.length;
   if (seq !== undefined) transfer.expectedSeq = seq + 1;
   if (payload.totalSize !== undefined && payload.rangeStart !== undefined && payload.rangeEnd !== undefined) {
-    transfer.expectedBytes = payload.rangeEnd - payload.rangeStart + 1;
+    // 空文件 Host 发单帧 eof（rangeStart=rangeEnd=0、totalSize=0），实际字节数为 0，
+    // 不能按闭区间 +1 算成 1，否则完成时必然报 integrity mismatch。
+    transfer.expectedBytes = payload.totalSize === 0
+      ? 0
+      : payload.rangeEnd >= payload.rangeStart ? payload.rangeEnd - payload.rangeStart + 1 : 0;
   }
 
   transfer.state = TransferState.STREAMING;
@@ -352,7 +356,10 @@ export async function resolveFileTunnelBinaryFrame(decoded: DecodedFileChunkFram
   transfer.receivedBytes += decoded.data.length;
   transfer.expectedSeq = decoded.seq + 1;
   if (decoded.totalSize !== undefined && decoded.rangeStart !== undefined && decoded.rangeEnd !== undefined) {
-    transfer.expectedBytes = decoded.rangeEnd - decoded.rangeStart + 1;
+    // 空文件单帧 eof 的实际字节数为 0（见 JSON 路径同注释）
+    transfer.expectedBytes = decoded.totalSize === 0
+      ? 0
+      : decoded.rangeEnd >= decoded.rangeStart ? decoded.rangeEnd - decoded.rangeStart + 1 : 0;
   }
 
   transfer.state = TransferState.STREAMING;

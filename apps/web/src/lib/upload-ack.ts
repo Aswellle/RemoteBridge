@@ -120,6 +120,20 @@ export function releaseUploadAckTracker(uploadId: string): void {
   trackers.delete(uploadId);
 }
 
+/**
+ * 为一次新的上传尝试创建全新的 ACK 跟踪器（重置 offset 基准）。
+ * 重连续传时旧的 streamUpload 循环可能仍在等待窗口，不能复用旧 tracker
+ * 的 sent/acked 计数，否则新起点会被旧 ACK 账本污染。
+ */
+export function startUploadAttemptTracker(
+  uploadId: string,
+  startOffset = 0,
+): UploadAckTracker {
+  const tracker = new UploadAckTracker({ transferId: uploadId, startOffset });
+  trackers.set(uploadId, tracker);
+  return tracker;
+}
+
 /** WS 消息入口调用；返回 false 表示没有对应的活跃上传 */
 export function resolveUploadAck(payload: RespP2pTransferAckPayload): boolean {
   const tracker = trackers.get(payload.transferId);

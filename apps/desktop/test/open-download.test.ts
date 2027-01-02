@@ -43,7 +43,7 @@ vi.mock('../src/main/file-server/token-manager', () => ({
       token: { filePath: mockFilePath, clientId: 'client-1' },
     };
   }),
-  markTokenUsed: vi.fn(),
+  consumeDownloadToken: vi.fn(() => true),
 }));
 
 vi.mock('../src/main/file-server/server', () => ({
@@ -52,7 +52,7 @@ vi.mock('../src/main/file-server/server', () => ({
 
 let mockFilePath = '';
 import { openAuthorizedDownload } from '../src/main/transfer/open-download';
-import { markTokenUsed } from '../src/main/file-server/token-manager';
+import { consumeDownloadToken } from '../src/main/file-server/token-manager';
 
 describe('openAuthorizedDownload', () => {
   let dir = '';
@@ -71,7 +71,8 @@ describe('openAuthorizedDownload', () => {
 
   beforeEach(() => {
     mockState = { tokenValid: true, pathAllowed: true, toctouAllowed: true };
-    vi.mocked(markTokenUsed).mockClear();
+    vi.mocked(consumeDownloadToken).mockClear();
+    vi.mocked(consumeDownloadToken).mockReturnValue(true);
   });
 
   it('opens an authorized file and returns range metadata', async () => {
@@ -86,7 +87,7 @@ describe('openAuthorizedDownload', () => {
     expect(opened.start).toBe(0);
     expect(opened.end).toBe(9);
     expect(opened.fileName).toBe('file.bin');
-    expect(markTokenUsed).toHaveBeenCalledWith('token');
+    expect(consumeDownloadToken).toHaveBeenCalledWith('token', 'client-1');
     await opened.handle.close();
   });
 
@@ -99,7 +100,7 @@ describe('openAuthorizedDownload', () => {
       action: 'P2P_FETCH',
     });
     expect(opened).toMatchObject({ ok: false, code: 'INVALID_TOKEN', message: 'TOKEN_EXPIRED' });
-    expect(markTokenUsed).not.toHaveBeenCalled();
+    expect(consumeDownloadToken).not.toHaveBeenCalled();
   });
 
   it('rejects a path outside the whitelist', async () => {
@@ -110,7 +111,7 @@ describe('openAuthorizedDownload', () => {
       action: 'P2P_FETCH',
     });
     expect(opened).toMatchObject({ ok: false, code: 'PATH_FORBIDDEN' });
-    expect(markTokenUsed).not.toHaveBeenCalled();
+    expect(consumeDownloadToken).not.toHaveBeenCalled();
   });
 
   it('rejects when handle-level TOCTOU validation fails', async () => {

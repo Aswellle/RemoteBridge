@@ -119,14 +119,16 @@ export class TransferReceiverV2 {
       return { accepted: false, code: 'FRAME_OUT_OF_ORDER', message: 'eof 之后仍有数据帧' };
     }
 
-    this.expectedSeq += 1;
-    this.receivedOffset += frame.payload.byteLength;
-    if (frame.eof) {
-      this.eofSeen = true;
-      if (this.receivedOffset !== this.totalSize) {
-        return { accepted: false, code: 'OFFSET_OUT_OF_RANGE', message: 'eof 时字节数与总长度不一致' };
-      }
+    // 先完成全部校验再推进状态：被拒绝的 eof 帧不能把接收器留在
+    // 「已收到 eof / 序号已前进」但实际未接受的状态。
+    const nextReceivedOffset = this.receivedOffset + frame.payload.byteLength;
+    if (frame.eof && nextReceivedOffset !== this.totalSize) {
+      return { accepted: false, code: 'OFFSET_OUT_OF_RANGE', message: 'eof 时字节数与总长度不一致' };
     }
+
+    this.expectedSeq += 1;
+    this.receivedOffset = nextReceivedOffset;
+    if (frame.eof) this.eofSeen = true;
     return { accepted: true, duplicate: false, frame };
   }
 

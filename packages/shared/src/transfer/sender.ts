@@ -99,9 +99,9 @@ export class TransferSenderV2 {
     };
   }
 
-  /** 是否还有未发送字节（含需要发送的末尾空 eof 帧） */
+  /** 是否还有未发送字节（含需要发送的末尾空 eof 帧；零字节文件也要发 eof） */
   get hasPendingBytes(): boolean {
-    return this.offset < this.totalSize;
+    return !this.eofSent;
   }
 
   /** 所有字节已发送且已全部被接收端确认 */
