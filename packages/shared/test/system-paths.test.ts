@@ -25,6 +25,9 @@ describe('system-paths 共享路径黑名单', () => {
     expect(isSystemProtectedPath('C:\\Program Files (x86)\\App')).toBe(true);
     expect(isSystemProtectedPath('C:\\ProgramData\\x')).toBe(true);
     expect(isSystemProtectedPath('C:\\Windows2')).toBe(false);
+    // 尾部反斜杠按线性扫描裁剪，不依赖带回溯的 /\\+$/
+    expect(isSystemProtectedPath('C:\\Windows\\\\\\')).toBe(true);
+    expect(isSystemProtectedPath('D:\\data\\\\', 'win32')).toBe(false);
     expect(isSystemProtectedPath('D:\\data', 'win32')).toBe(false);
     expect(isSystemProtectedPath('/etc', 'win32')).toBe(false);
   });

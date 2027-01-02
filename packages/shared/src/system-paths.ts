@@ -71,7 +71,10 @@ const WINDOWS_DRIVE_PATH = /^[a-zA-Z]:/;
 
 function normalizeWindowsPathForCompare(inputPath: string): string {
   let value = inputPath.trim().replace(/\//g, '\\').toLowerCase();
-  value = value.replace(/\\+$/, '');
+  // 从尾部逐个扫描反斜杠，不用 /\\+$/：正则回溯在长串反斜杠上是多项式复杂度
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 0x5c) end--;
+  if (end < value.length) value = value.slice(0, end);
   if (/^[a-z]:$/.test(value)) value += '\\';
   return value;
 }
