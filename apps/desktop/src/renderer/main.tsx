@@ -24,7 +24,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, Error
   render() {
     if (this.state.error) {
       return (
-        <div className="flex h-screen flex-col items-center justify-center gap-4 bg-background p-8 text-center text-foreground">
+        <div className="flex h-dvh flex-col items-center justify-center gap-4 bg-background p-8 text-center text-foreground">
           <h1 className="text-lg font-semibold">界面渲染出错了</h1>
           <p className="max-w-md text-sm text-muted-foreground">
             界面遇到异常已停止渲染。你的共享目录与连接配置保存在本机，不会丢失；重新加载即可恢复。

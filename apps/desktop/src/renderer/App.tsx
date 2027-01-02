@@ -676,7 +676,7 @@ export default function App() {
   const webVersion: string | undefined = onlineClients.find((c: any) => c.version)?.version;
   const relayStatusView = describeHostRelayState(connectionStatus);
   return (
-    <div className="flex flex-col h-screen bg-background text-foreground">
+    <div className="flex flex-col h-dvh bg-background text-foreground">
       {/* 键盘用户首选跳转链接：侧栏有 6 个导航按钮，跳过它直接到主内容 */}
       <a
         href="#main-content"
@@ -711,9 +711,10 @@ export default function App() {
         <nav className="flex-1 mt-2" aria-label="主导航">
           {isLoading ? (
             // 导航骨架屏
-            <div className="space-y-2 px-4 py-2">
-              {[...Array(5)].map((_, i) => (
-                <Skeleton key={i} className="h-10 w-full" />
+            <div className="px-4 py-2">
+              {/* 与真实导航同数量、同高度：骨架屏换了形状会让侧栏在加载完成时跳动 */}
+              {Array.from({ length: 6 }, (_, i) => (
+                <Skeleton key={i} className="h-11 w-full" />
               ))}
             </div>
           ) : (
@@ -799,7 +800,7 @@ export default function App() {
               <span className="ml-auto tabular-nums text-foreground">{onlineClientCount}</span>
             </div>
             {connectionStatus === 'connected' && generatedPin && pinTimeLeft !== null && (
-              <p className="mt-1.5 text-[11px] tabular-nums text-accent-text">
+              <p className="mt-1.5 tabular-nums text-xs text-accent-text">
                 连接码有效中 · 剩 {Math.floor(pinTimeLeft / 60)}:{String(pinTimeLeft % 60).padStart(2, '0')}
               </p>
             )}
@@ -820,7 +821,7 @@ export default function App() {
                 <ArrowRight className="size-3 shrink-0" aria-hidden="true" />
                 <span className="shrink-0">本机</span>
                 <span
-                  className="min-w-0 flex-1 truncate text-right font-mono text-[11px] leading-4 text-foreground"
+                  className="min-w-0 flex-1 truncate text-right font-mono text-xs leading-4 text-foreground"
                   title={systemInfo?.hostname || undefined}
                 >
                   {systemInfo?.hostname || '—'}
