@@ -460,7 +460,7 @@ export default function DocViewer({ url, fileName, fileExt }: DocViewerProps) {
             {fileName}
           </span>
           {ext && (
-            <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-secondary text-muted-foreground">
+            <span className="text-xs uppercase px-1.5 py-0.5 rounded bg-secondary text-muted-foreground">
               {ext}
             </span>
           )}

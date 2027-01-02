@@ -86,7 +86,7 @@ export function FileHandlingSettings({
                     {CATEGORY_LABELS[cat]}
                     {isDefault && (
                       <span
-                        className="rounded-xs bg-surface-subtle px-1 py-0.5 text-[10px] leading-none text-muted-foreground"
+                        className="rounded-xs bg-surface-subtle px-1 py-0.5 text-xs leading-none text-muted-foreground"
                         title="当前使用平台默认路径"
                       >
                         默认

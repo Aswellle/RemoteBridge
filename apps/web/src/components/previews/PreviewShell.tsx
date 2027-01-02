@@ -97,7 +97,7 @@ export function ShortcutsHelp() {
       {KEYBINDINGS.map((b) => (
         <div key={b.key} className="flex justify-between gap-4">
           <span>{b.label}</span>
-          <kbd className="px-1.5 py-0.5 bg-secondary rounded text-[10px] font-mono">{b.key}</kbd>
+          <kbd className="px-1.5 py-0.5 bg-secondary rounded text-xs font-mono">{b.key}</kbd>
         </div>
       ))}
     </div>
